@@ -21,7 +21,7 @@ export const ACTIVITY_COLOR = {
   whatsapp: '#22c55e',
   task: '#06b6d4',
 };
-export const ACTIVITY_LABEL = { call: 'Call', email: 'Email', meeting: 'Meeting', note: 'Note', whatsapp: 'WhatsApp', task: 'Task' };
+export const ACTIVITY_LABEL = { call: 'Call', email: 'Email', meeting: 'Meeting', note: 'Note', whatsapp: 'WhatsApp', task: 'Task', linkedin: 'LinkedIn' };
 export const LOG_LABEL = { call: 'Log Call', email: 'Log Email', meeting: 'Log Meeting', note: 'Add Note', whatsapp: 'Log WhatsApp', task: 'Log Task' };
 export const PRIORITIES = ['critical', 'high', 'medium', 'low'];
 export const PRIORITY_LABEL = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' };

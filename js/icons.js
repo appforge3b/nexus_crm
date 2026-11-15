@@ -60,4 +60,4 @@ export function icon(name, size = 18) {
   return `<svg class="icon" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 }
 
-export const ACTIVITY_ICON = { call: 'call', email: 'email', meeting: 'meeting', note: 'note', whatsapp: 'whatsapp', task: 'task' };
+export const ACTIVITY_ICON = { call: 'call', email: 'email', meeting: 'meeting', note: 'note', whatsapp: 'whatsapp', task: 'task', linkedin: 'link' };

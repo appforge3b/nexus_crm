@@ -44,6 +44,7 @@ export function leadRows(contacts, activities) {
     createdAt: contact.createdAt ?? null,
     tags: Array.isArray(contact.tags) ? contact.tags : [],
     lists: Array.isArray(contact.listIds) ? contact.listIds : [],
+    outreach: contact.outreach && typeof contact.outreach === 'object' ? contact.outreach : {},
     touchCount: 0,
     lastTouchAt: null,
     lastDisposition: null,
@@ -106,6 +107,10 @@ export function bulkPatch(contact, action, value) {
     case 'removeList': return { listIds: without(contact.listIds, value) };
     case 'setLeadStatus': return { leadStatus: value };
     case 'setDoNotContact': return { doNotContact: Boolean(value) };
+    case 'enroll':
+      // Leads already in the campaign, or marked do-not-contact, are left alone.
+      if (contact.doNotContact || contact.outreach?.[value.campaignId]) return null;
+      return { outreach: { ...contact.outreach, [value.campaignId]: value.entry } };
     default: throw new Error(`unknown bulk action: ${action}`);
   }
 }
@@ -117,7 +122,9 @@ export function applyBulk(store, ids, action, values) {
     ids.forEach((id, index) => {
       const contact = store.peek('contacts', id);
       if (!contact) return;
-      store.update('contacts', id, bulkPatch(contact, action, values[index % values.length]));
+      const patch = bulkPatch(contact, action, values[index % values.length]);
+      if (!patch) return;
+      store.update('contacts', id, patch);
       updated += 1;
     });
   });

@@ -54,8 +54,9 @@ describe('the roster', () => {
     const tabs = [...view.querySelectorAll('[data-status-tab]')].map((tab) => tab.textContent.replace(/\s+/g, ' ').trim());
     expect(tabs[0]).toMatch(/All\s+2/);
     expect(tabs[1]).toMatch(/Prospects\s+1/);
-    expect(tabs[2]).toMatch(/Customers\s+0/);
-    expect(tabs[3]).toMatch(/Inactive\s+1/);
+    expect(tabs[2]).toMatch(/Active\s+0/);
+    expect(tabs[3]).toMatch(/Customers\s+0/);
+    expect(tabs[4]).toMatch(/Inactive\s+1/);
 
     const card = view.querySelector(`[data-contact-id="${contact.id}"]`);
     expect(card.textContent).toContain('AM');

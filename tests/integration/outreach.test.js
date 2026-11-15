@@ -260,3 +260,99 @@ describe('outreach leads in a cloud workspace', () => {
     expect(names()).toEqual(['Indexed Lead']);
   });
 });
+
+describe('saved views and lists', () => {
+  let app;
+  let tag;
+  const pick = (id) => {
+    const box = document.querySelector(`[data-lead-select="${id}"]`);
+    box.checked = true;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const typeName = (value) => {
+    const input = document.querySelector('[data-lead-name]');
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+
+  beforeEach(() => {
+    app = mount({ hash: '#/outreach' });
+    tag = app.store.create('tags', { name: 'tx', color: '#6366f1' });
+    for (const [name, tags] of [['Alpha Dental', [tag.id]], ['Beta Roofing', []], ['Gamma Law', [tag.id]]]) {
+      app.store.create('contacts', { name, email: '', phone: '', company: name, tags, status: 'prospect' });
+    }
+  });
+
+  it('saves the current filters as a named view, reopens it later, and deletes it', () => {
+    expect(document.querySelector('[data-action="lead-save-segment"]')).toBeNull();
+    click(facet('tx'));
+    click(facet('Never contacted'));
+    click('[data-action="lead-save-segment"]');
+    click('[data-action="lead-name-save"]');
+    expect(document.querySelector('.lead-naming [role="alert"]').textContent).toBe('Give this view a name');
+    typeName('Texas, never contacted');
+    click('[data-action="lead-name-save"]');
+
+    const [saved] = app.store.getAll('segments');
+    expect(saved).toMatchObject({ name: 'Texas, never contacted', filter: { tagsAll: [tag.id], touched: 'never' }, sort: 'name', dir: 'asc' });
+    expect(document.querySelector('.segment[data-active="true"]').textContent.trim()).toBe('Texas, never contacted');
+    expect(document.querySelector('[data-action="lead-save-segment"]')).toBeNull();
+
+    click('[data-action="lead-clear-filters"]');
+    expect(names()).toHaveLength(3);
+    expect(document.querySelector('.segment[data-active="true"]')).toBeNull();
+    click('[data-action="lead-open-segment"]');
+    expect(names()).toEqual(['Alpha Dental', 'Gamma Law']);
+    expect(filterFromHash()).toEqual({ tagsAll: [tag.id], touched: 'never' });
+
+  });
+
+  it('refuses a duplicate view name and removes a view after confirming', () => {
+    app.store.create('segments', { name: 'Texas', filter: { tagsAll: [tag.id] }, sort: 'name', dir: 'asc' });
+    click(facet('Never contacted'));
+    click('[data-action="lead-save-segment"]');
+    typeName('texas');
+    click('[data-action="lead-name-save"]');
+    expect(document.querySelector('.lead-naming [role="alert"]').textContent).toMatch(/already exists/);
+    expect(document.querySelector('[data-lead-name]').value).toBe('texas');
+    click('[data-action="lead-name-cancel"]');
+    expect(document.querySelector('.lead-naming')).toBeNull();
+
+    click('[data-action="lead-delete-segment"]');
+    click(document.querySelector('[role="alertdialog"] [data-action="confirm-yes"]'));
+    expect(app.store.getAll('segments')).toEqual([]);
+    expect(document.querySelector('.segment-bar')).toBeNull();
+  });
+
+  it('creates a list from selected leads, filters by it, and removes leads from it', () => {
+    const [alpha, beta] = app.store.getAll('contacts');
+    pick(alpha.id);
+    pick(beta.id);
+    setValue(document.querySelector('[data-lead-bulk="addList"]'), 'new');
+    expect(document.querySelector('.lead-naming').textContent).toMatch(/Name the new list/);
+    typeName('Wave 1');
+    click('[data-action="lead-name-save"]');
+
+    const [list] = app.store.getAll('lists');
+    expect(list.name).toBe('Wave 1');
+    expect(app.store.getById('contacts', alpha.id).listIds).toEqual([list.id]);
+    expect(app.store.getById('contacts', beta.id).listIds).toEqual([list.id]);
+    expect(count('Wave 1')).toBe('2');
+
+    click(facet('Wave 1'));
+    expect(names()).toEqual(['Alpha Dental', 'Beta Roofing']);
+    expect(document.querySelector('[data-filter-chip]').textContent.trim()).toBe('List: Wave 1');
+
+    pick(beta.id);
+    setValue(document.querySelector('[data-lead-bulk="removeList"]'), list.id);
+    expect(names()).toEqual(['Alpha Dental']);
+
+    click('[data-action="lead-clear-filters"]');
+    pick(app.store.getAll('contacts')[2].id);
+    setValue(document.querySelector('[data-lead-bulk="addList"]'), 'new');
+    typeName('wave 1');
+    click('[data-action="lead-name-save"]');
+    expect(document.querySelector('.lead-naming [role="alert"]').textContent).toMatch(/already exists/);
+    expect(app.store.getAll('lists')).toHaveLength(1);
+  });
+});

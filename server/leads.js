@@ -68,6 +68,10 @@ export function leadWhere(tenantId, rawFilter, { userId = null } = {}) {
   if (filter.source) add('l.source = ?', filter.source);
   if (filter.importBatch) add('l.import_batch_id = ?', filter.importBatch);
   if (filter.scoreMin != null) add('l.score >= ?', filter.scoreMin);
+  const enrolled = 'EXISTS (SELECT 1 FROM lead_campaigns c WHERE c.tenant_id = l.tenant_id AND c.contact_id = l.contact_id AND c.campaign_id = ?';
+  if (filter.campaign) add(`${enrolled})`, filter.campaign);
+  if (filter.campaign && filter.campaignState) add(`${enrolled} AND c.state = ?)`, filter.campaign, filter.campaignState);
+  if (filter.notCampaign) add(`NOT ${enrolled})`, filter.notCampaign);
   return { sql: where.join(' AND '), params };
 }
 
@@ -187,6 +191,12 @@ const ACTIONS = {
   removeList: { sql: removeFrom('$.listIds') },
   setLeadStatus: { sql: "json_set(data, '$.leadStatus', ?5)" },
   setDoNotContact: { sql: "json_set(data, '$.doNotContact', json(?5))" },
+  // ?5 is the campaign id and ?6 the starting state. Leads already in the campaign, or marked do-not-contact, are left alone.
+  enroll: {
+    sql: "json_set(CASE WHEN json_type(data, '$.outreach') = 'object' THEN data ELSE json_set(data, '$.outreach', json('{}')) END, '$.outreach.' || json_quote(?5), json(?6))",
+    where: "AND json_extract(data, '$.outreach.' || json_quote(?5)) IS NULL AND NOT COALESCE(json_extract(data, '$.doNotContact'), 0)",
+    extra: true,
+  },
 };
 
 async function bulkTargets(ctx, body) {
@@ -197,9 +207,11 @@ async function bulkTargets(ctx, body) {
   }
   if (!body.filter || typeof body.filter !== 'object') throw new HttpError(400, 'bad_target', 'Say which leads to change: ids or a filter');
   const where = leadWhere(ctx.auth.tenantId, body.filter, { userId: ctx.auth.user.id });
-  const { results } = await ctx.db.prepare(`SELECT l.contact_id FROM lead_index l WHERE ${where.sql} ORDER BY l.name COLLATE NOCASE, l.contact_id LIMIT ?`)
-    .bind(...where.params, MAX_BULK + 1).all();
-  if (results.length > MAX_BULK) throw new HttpError(413, 'too_many', `That matches more than ${MAX_BULK} leads. Narrow the filter first.`);
+  // `limit` takes the best-scored matches first, which is how a campaign releases its next wave.
+  const limit = Number.isInteger(body.limit) && body.limit > 0 ? Math.min(body.limit, MAX_BULK) : null;
+  const { results } = await ctx.db.prepare(`SELECT l.contact_id FROM lead_index l WHERE ${where.sql} ORDER BY l.score DESC, l.name COLLATE NOCASE, l.contact_id LIMIT ?`)
+    .bind(...where.params, limit ?? MAX_BULK + 1).all();
+  if (!limit && results.length > MAX_BULK) throw new HttpError(413, 'too_many', `That matches more than ${MAX_BULK} leads. Narrow the filter first.`);
   return results.map((row) => row.contact_id);
 }
 
@@ -221,6 +233,14 @@ async function bulkValues(ctx, body) {
     return [body.value];
   }
   if (action === 'setDoNotContact') return [body.value ? 'true' : 'false'];
+  if (action === 'enroll') {
+    const campaign = await ctx.db.prepare("SELECT 1 FROM records WHERE tenant_id = ?1 AND collection = 'campaigns' AND id = ?2 AND deleted = 0")
+      .bind(ctx.auth.tenantId, String(body.value ?? '')).first();
+    if (!campaign) throw new HttpError(400, 'bad_value', 'That campaign no longer exists');
+    const entry = body.entry && typeof body.entry === 'object' && !Array.isArray(body.entry) ? body.entry : null;
+    if (!entry || !['active', 'paused'].includes(entry.state) || !Number.isInteger(entry.step)) throw new HttpError(400, 'bad_value', 'Enrolment details are missing');
+    return [body.value];
+  }
   const value = typeof body.value === 'string' ? body.value.trim() : '';
   if (!value || value.length > 100) throw new HttpError(400, 'bad_value', 'Choose a tag or list');
   if (ACTIONS[action].needs === 'tags') {
@@ -248,13 +268,14 @@ export async function bulkLeads(ctx) {
 
   const update = `UPDATE records SET data = ${DATA_SET(ACTIONS[body.action].sql)}, version = version + 1,
     seq = (SELECT seq FROM tenants WHERE id = ?1), updated_at = ?2, updated_by = ?3
-    WHERE tenant_id = ?1 AND collection = 'contacts' AND deleted = 0 AND id IN (SELECT value FROM json_each(?4))`;
+    WHERE tenant_id = ?1 AND collection = 'contacts' AND deleted = 0 AND id IN (SELECT value FROM json_each(?4)) ${ACTIONS[body.action].where || ''}`;
+  const extra = ACTIONS[body.action].extra ? [JSON.stringify(body.entry)] : [];
   const statements = [db.prepare('UPDATE tenants SET seq = seq + 1 WHERE id = ?1').bind(auth.tenantId)];
   const updates = [];
   groups.forEach((group, index) => {
     for (let start = 0; start < group.length; start += BULK_CHUNK) {
       updates.push(statements.length);
-      statements.push(db.prepare(update).bind(auth.tenantId, now.toISOString(), auth.user.id, JSON.stringify(group.slice(start, start + BULK_CHUNK)), values[index]));
+      statements.push(db.prepare(update).bind(auth.tenantId, now.toISOString(), auth.user.id, JSON.stringify(group.slice(start, start + BULK_CHUNK)), values[index], ...extra));
     }
   });
   statements.push(...indexStatements(db, auth.tenantId, { contactIds: ids }));

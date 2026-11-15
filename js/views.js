@@ -49,6 +49,7 @@ import { templatesFrom } from './messaging.js';
 import { VOICE_LANGUAGES } from './voice.js';
 import { renderSheet } from './sheets.js';
 import { renderOutreach } from './outreach-views.js';
+import { LEAD_STATUSES, LEAD_STATUS_LABELS } from './lead-filter.js';
 import { renderCloudDataPanel, renderCloudOverlay, renderWorkspacePanels } from './cloud-views.js';
 import {
   ACTIVITY_COLOR,
@@ -639,10 +640,11 @@ function renderRoster(ctx, currency) {
   const counts = {
     all: contacts.length,
     prospect: contacts.filter((contact) => contact.status === 'prospect').length,
+    active: contacts.filter((contact) => contact.status === 'active').length,
     customer: contacts.filter((contact) => contact.status === 'customer').length,
     inactive: contacts.filter((contact) => contact.status === 'inactive').length,
   };
-  const tabs = [['all', 'All'], ['prospect', 'Prospects'], ['customer', 'Customers'], ['inactive', 'Inactive']];
+  const tabs = [['all', 'All'], ['prospect', 'Prospects'], ['active', 'Active'], ['customer', 'Customers'], ['inactive', 'Inactive']];
   return `
     <section data-view="roster" class="view">
       <header class="view-header roster-header stagger">
@@ -777,6 +779,9 @@ function renderContactPanel(ctx, contactId, currency) {
             ${contact.email ? `<li>${icon('email', 14)}<a href="mailto:${esc(contact.email)}">${esc(contact.email)}</a></li>` : ''}
             ${phoneItem(contact)}
             ${companyItem(contact, ctx.companies)}
+            ${contact.linkedin ? `<li>${icon('link', 14)}<a href="${esc(contact.linkedin)}" target="_blank" rel="noopener noreferrer">LinkedIn profile</a></li>` : ''}
+            <li data-lead-info>${icon('flag', 14)}<span>${esc(LEAD_STATUS_LABELS[contact.leadStatus] || LEAD_STATUS_LABELS.new)}${contact.doNotContact ? ' · <strong class="dnc-flag">Do not contact</strong>' : ''}</span></li>
+            ${ctx.team.length ? `<li>${icon('roster', 14)}<span>Owner: ${esc(ctx.team.find((member) => member.userId === contact.ownerId)?.name || (contact.ownerId ? 'Former member' : 'Unassigned'))}</span></li>` : ''}
             <li>${icon('calendar', 14)}<span>Added ${esc(formatMediumDate(calendarKey(contact.createdAt)))}</span></li>
           </ul>
         </section>
@@ -1441,6 +1446,10 @@ function renderModal(ctx) {
       ${field('Title', `<input data-field="title" value="${esc(c.title || '')}" placeholder="e.g. CTO">`)}
       ${editing ? field('Status', `<select data-field="status">${['prospect', 'active', 'customer', 'inactive'].map((status) => `<option value="${status}" ${c.status === status ? 'selected' : ''}>${status[0].toUpperCase()}${status.slice(1)}</option>`).join('')}</select>`) : ''}
       ${field('Source', `<input data-field="source" value="${esc(c.source || '')}" placeholder="Referral, conference…">`)}
+      ${field('LinkedIn', `<input data-field="linkedin" type="url" value="${esc(c.linkedin || '')}" placeholder="https://www.linkedin.com/in/…">`)}
+      ${field('Lead status', `<select data-field="leadStatus">${LEAD_STATUSES.map((status) => `<option value="${status}" ${(c.leadStatus || 'new') === status ? 'selected' : ''}>${LEAD_STATUS_LABELS[status]}</option>`).join('')}</select>`)}
+      ${ctx.team.length ? field('Owner', `<select data-field="ownerId"><option value="">Unassigned</option>${ctx.team.map((member) => `<option value="${esc(member.userId)}" ${c.ownerId === member.userId ? 'selected' : ''}>${esc(member.name || member.email)}</option>`).join('')}</select>`) : ''}
+      <label class="field check-field"><input type="checkbox" data-field="doNotContact" ${c.doNotContact ? 'checked' : ''}><span>Do not contact <em class="field-hint">Leaves this person out of outreach queues</em></span></label>
       <div class="field wide"><span>Tags</span><div class="tag-picker" data-field="tags">${tags.map((tag) => `<label class="tag-option" style="--tag:${esc(tag.color)}"><input type="checkbox" data-tag-option value="${esc(tag.id)}" ${(c.tags || []).includes(tag.id) ? 'checked' : ''}><span>${esc(tag.name)}</span></label>`).join('') || '<span class="muted small">No tags yet — create them in Settings.</span>'}</div></div>
       ${field('Notes', `<textarea data-field="notes" rows="3">${esc(c.notes || '')}</textarea>`, { wide: true })}
     </div>`;

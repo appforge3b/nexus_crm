@@ -40,6 +40,12 @@ const CONTACT_STATEMENTS = [
   `INSERT OR IGNORE INTO lead_lists (tenant_id, list_id, contact_id)
      SELECT r.tenant_id, t.value, r.id FROM records r, json_each(r.data, '$.listIds') t
      WHERE r.tenant_id = ?1 AND r.collection = 'contacts' AND r.deleted = 0 AND r.id IN ${IDS} AND t.type = 'text'`,
+`DELETE FROM lead_campaigns WHERE tenant_id = ?1 AND contact_id IN ${IDS}`,
+  `INSERT OR IGNORE INTO lead_campaigns (tenant_id, campaign_id, contact_id, state, step, next_due_at)
+     SELECT r.tenant_id, o.key, r.id, COALESCE(json_extract(o.value, '$.state'), 'active'),
+       CAST(COALESCE(json_extract(o.value, '$.step'), 0) AS INTEGER), json_extract(o.value, '$.nextDueAt')
+     FROM records r, json_each(r.data, '$.outreach') o
+     WHERE r.tenant_id = ?1 AND r.collection = 'contacts' AND r.deleted = 0 AND r.id IN ${IDS} AND o.type = 'object'`,
   `INSERT INTO lead_fts (rowid, name, company_name, email, title)
      SELECT rid, name, company_name, email, title FROM lead_index WHERE tenant_id = ?1 AND contact_id IN ${IDS}`,
 ];
@@ -104,6 +110,7 @@ export function clearIndexStatements(db, tenantId) {
     'DELETE FROM lead_tags WHERE tenant_id = ?1',
     'DELETE FROM lead_lists WHERE tenant_id = ?1',
     'DELETE FROM lead_activity WHERE tenant_id = ?1',
+    'DELETE FROM lead_campaigns WHERE tenant_id = ?1',
   ].map((sql) => db.prepare(sql).bind(tenantId));
 }
 

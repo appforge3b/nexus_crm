@@ -4,7 +4,7 @@ import { validateImport } from './validation.js';
 import { CURRENT_VERSION, migrate, needsMigration } from './migrate.js';
 
 export const STORAGE_KEY = 'nexus_data';
-export const COLLECTIONS = ['contacts', 'companies', 'deals', 'activities', 'customers', 'orders', 'tags'];
+export const COLLECTIONS = ['contacts', 'companies', 'deals', 'activities', 'customers', 'orders', 'tags', 'lists', 'segments', 'campaigns'];
 
 function emptyState() {
   return {
@@ -15,6 +15,9 @@ function emptyState() {
     customers: [],
     orders: [],
     tags: [],
+    lists: [],
+    segments: [],
+    campaigns: [],
     settings: defaultSettings(),
     version: CURRENT_VERSION,
   };

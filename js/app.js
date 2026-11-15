@@ -49,7 +49,7 @@ const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 const ANIMATE = typeof navigator !== 'undefined' && !/jsdom/i.test(navigator.userAgent || '');
 const TOAST_ICON = { success: 'bolt', error: 'warning', info: 'chronicle' };
 const cssValue = (value) => String(value).replace(/["\\]/g, '\\$&');
-const FOCUS_ATTRS = ['data-field', 'data-stage-id', 'data-tag-name', 'data-tag-color', 'data-move-stage', 'data-picker-for', 'data-template-name', 'data-template-body', 'data-stakeholder-role', 'data-cloud-field', 'data-member-role', 'data-lead-search', 'data-lead-tag-search'];
+const FOCUS_ATTRS = ['data-field', 'data-stage-id', 'data-tag-name', 'data-tag-color', 'data-move-stage', 'data-picker-for', 'data-template-name', 'data-template-body', 'data-stakeholder-role', 'data-cloud-field', 'data-member-role', 'data-lead-search', 'data-lead-tag-search', 'data-import-option', 'data-import-map', 'data-queue-message', 'data-queue-note', 'data-campaign-step', 'data-campaign-field'];
 
 let stopPrevious = () => {};
 
@@ -154,6 +154,8 @@ export function createApp({
     toast: (tone, message) => { pushToast(tone, message); render(); },
     confirm: (options) => { ui.confirm = options; render(); },
     navigate: (hash) => go(hash),
+    now: () => now(),
+    openDeal: (contactId) => { openModal({ type: 'deal', preset: { contactId } }); render(); },
   });
 
   function context() {
@@ -165,6 +167,7 @@ export function createApp({
     return {
       route,
       outreach: route.view === 'outreach' ? outreach.view(route) : null,
+      team: outreach.team(),
       now: now(),
       settings: cloud ? { ...store.getSettings(), userName: cloud.firstName() } : store.getSettings(),
       contacts: store.read('contacts'),
@@ -1304,7 +1307,12 @@ export function createApp({
         notes: read(dialog, 'notes'),
         status: read(dialog, 'status') || existing?.status || 'prospect',
         source: read(dialog, 'source').trim(),
+        linkedin: read(dialog, 'linkedin').trim(),
+        leadStatus: read(dialog, 'leadStatus') || existing?.leadStatus || 'new',
+        doNotContact: Boolean(dialog.querySelector('[data-field="doNotContact"]')?.checked),
       };
+      const ownerField = dialog.querySelector('[data-field="ownerId"]');
+      if (ownerField) data.ownerId = ownerField.value || null;
       const result = validateContact(data, { tags: store.read('tags') });
       if (!result.ok) return showFieldErrors(dialog, result.errors);
       ui.modal = null;

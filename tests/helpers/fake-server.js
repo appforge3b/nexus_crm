@@ -70,7 +70,7 @@ export function fakeServer({ me = null } = {}) {
       }
       if (method === 'POST' && url.pathname === '/api/import') {
         if ([...records.values()].some((r) => !r.deleted)) throw new ApiError(409, 'not_empty', 'Import is only available while the workspace is empty. Clear the data first.');
-        for (const collection of ['contacts', 'companies', 'deals', 'activities', 'customers', 'orders', 'tags']) {
+        for (const collection of ['contacts', 'companies', 'deals', 'activities', 'customers', 'orders', 'tags', 'lists', 'segments', 'campaigns']) {
           for (const item of body.document[collection] || []) server.seed(collection, item);
         }
         settings = body.document.settings;

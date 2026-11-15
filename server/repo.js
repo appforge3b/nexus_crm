@@ -2,7 +2,7 @@ import { HttpError } from './http.js';
 import { newId } from './crypto.js';
 import { clearIndexStatements, indexStatements } from './lead-index.js';
 
-export const COLLECTIONS = ['contacts', 'companies', 'deals', 'activities', 'customers', 'orders', 'tags'];
+export const COLLECTIONS = ['contacts', 'companies', 'deals', 'activities', 'customers', 'orders', 'tags', 'lists', 'segments', 'campaigns'];
 export const ROLES = ['owner', 'admin', 'member'];
 const INVITE_DAYS = 30;
 const CHUNK_BYTES = 900_000;

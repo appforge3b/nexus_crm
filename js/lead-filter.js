@@ -56,6 +56,9 @@ export function normalizeLeadFilter(raw) {
     dnc: oneOf(f.dnc, ['exclude', 'only'], ''),
     source: typeof f.source === 'string' ? f.source.slice(0, 200) : '',
     importBatch: typeof f.importBatch === 'string' ? f.importBatch.slice(0, 100) : '',
+    campaign: typeof f.campaign === 'string' ? f.campaign.slice(0, 100) : '',
+    campaignState: oneOf(f.campaignState, ['active', 'paused', 'finished', 'stopped'], ''),
+    notCampaign: typeof f.notCampaign === 'string' ? f.notCampaign.slice(0, 100) : '',
     scoreMin: f.scoreMin == null || f.scoreMin === '' || !Number.isFinite(score) ? null : score,
   };
 }
@@ -111,5 +114,9 @@ export function matchesLead(lead, rawFilter, { userId = null } = {}) {
   if (f.source && lead.source !== f.source) return false;
   if (f.importBatch && lead.importBatchId !== f.importBatch) return false;
   if (f.scoreMin != null && !((lead.score || 0) >= f.scoreMin)) return false;
+  const outreach = lead.outreach || {};
+  if (f.campaign && !outreach[f.campaign]) return false;
+  if (f.campaign && f.campaignState && outreach[f.campaign]?.state !== f.campaignState) return false;
+  if (f.notCampaign && outreach[f.notCampaign]) return false;
   return true;
 }

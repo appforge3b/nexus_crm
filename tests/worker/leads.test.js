@@ -301,3 +301,42 @@ describe('paged pull', () => {
     expect(stale.body.results.map((result) => result.version)).toEqual([2, 2]);
   });
 });
+
+describe('campaign enrolment', () => {
+  const campaign = { id: 'camp-1', name: 'Texas dentists', status: 'active', steps: [{ dayOffset: 0, channel: 'email' }, { dayOffset: 3, channel: 'call' }] };
+  const entry = { step: 0, state: 'active', nextDueAt: '2026-11-16', enrolledAt: '2026-11-15T10:00:00.000Z', wave: 1 };
+
+  it('enrols the best-scored leads for a wave once, skips do-not-contact, and filters by campaign', async () => {
+    const { owner } = await seeded();
+    await push(owner, [upsert('campaigns', campaign)]);
+
+    const wave = await bulk(owner, { filter: { notCampaign: 'camp-1' }, action: 'enroll', value: 'camp-1', entry, limit: 2 });
+    expect(wave.body.updated).toBe(2);
+    expect(names(await leads(owner, { campaign: 'camp-1' }))).toEqual(['12 Oaks Dental (office)', 'Summit Digital']);
+
+    const rest = await bulk(owner, { filter: { notCampaign: 'camp-1' }, action: 'enroll', value: 'camp-1', entry: { ...entry, wave: 2 } });
+    expect(rest.body.updated).toBe(1);
+    expect(names(await leads(owner, { campaign: 'camp-1' }))).toEqual(['12 Oaks Dental (office)', 'Bright Roofing (office)', 'Summit Digital']);
+    expect(names(await leads(owner, { notCampaign: 'camp-1' }))).toEqual(['Zed Plumbing']);
+
+    const again = await bulk(owner, { ids: ['c1', 'c4'], action: 'enroll', value: 'camp-1', entry: { ...entry, step: 1 } });
+    expect(again.body.updated).toBe(0);
+    const stored = (await json(await call('GET', '/api/data', { cookie: owner }))).body.records;
+    expect(stored.find((record) => record.id === 'c1').data.outreach).toEqual({ 'camp-1': entry });
+    expect(stored.find((record) => record.id === 'c2').data.outreach['camp-1'].wave).toBe(2);
+    expect(stored.find((record) => record.id === 'c4').data.outreach).toBeUndefined();
+
+    await push(owner, [upsert('contacts', contact('c1', '12 Oaks Dental (office)', { outreach: { 'camp-1': { ...entry, state: 'stopped', step: 1 } } }))]);
+    expect(names(await leads(owner, { campaign: 'camp-1', campaignState: 'active' }))).toEqual(['Bright Roofing (office)', 'Summit Digital']);
+    expect(names(await leads(owner, { campaign: 'camp-1', campaignState: 'stopped' }))).toEqual(['12 Oaks Dental (office)']);
+  });
+
+  it('refuses unknown campaigns and incomplete enrolments, and validates campaigns on save', async () => {
+    const { owner } = await seeded();
+    expect((await bulk(owner, { ids: ['c1'], action: 'enroll', value: 'nope', entry })).body.error).toBe('bad_value');
+    await push(owner, [upsert('campaigns', campaign)]);
+    expect((await bulk(owner, { ids: ['c1'], action: 'enroll', value: 'camp-1' })).body.error).toBe('bad_value');
+    const bad = await json(await push(owner, [upsert('campaigns', { id: 'x', name: '', steps: [] }), upsert('campaigns', { id: 'y', name: 'Ok', steps: [{ dayOffset: -1, channel: 'fax' }] })]));
+    expect(bad.body.rejected.map((item) => item.id)).toEqual(['x', 'y']);
+  });
+});

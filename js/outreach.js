@@ -1,6 +1,10 @@
 import { compactLeadFilter, normalizeLeadFilter } from './lead-filter.js';
 import { applyBulk, leadFacets, leadRows, queryLeads } from './leads-local.js';
 import { debounce } from './debounce.js';
+import { validateList, validateSegment } from './validation.js';
+import { createLeadImport } from './outreach-import.js';
+import { createCampaigns } from './outreach-campaigns.js';
+import { enrolment } from './campaigns.js';
 import { plural } from './view-helpers.js';
 
 const PAGE = 100;
@@ -37,7 +41,7 @@ const toggled = (list, value) => (list.includes(value) ? list.filter((item) => i
  * Controller for the Outreach area. In a cloud workspace the leads come from the server a page at a time
  * (server/leads.js); in the demo and local mode the same queries run over the local store (js/leads-local.js).
  */
-export function createOutreach({ store, cloud = null, render, toast, confirm, navigate }) {
+export function createOutreach({ store, cloud = null, render, toast, confirm, navigate, now, openDeal }) {
   const api = cloud?.api ?? null;
   const remote = Boolean(api);
   const userId = cloud?.state.me.user.id ?? null;
@@ -55,12 +59,19 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     busy: false,
     indexing: false,
     tagQuery: '',
+    naming: null,
+    nameDraft: '',
+    nameError: '',
   };
   let current = leadQuery();
   let token = 0;
   let localRows = null;
   let localIds = [];
   let membersRequested = false;
+  let pendingBulk = null;
+  const importer = createLeadImport({ store, cloud, render, toast, confirm, navigate, leadHash, now });
+  const campaigns = createCampaigns({ store, cloud, render, toast, confirm, navigate, leadHash, now, openDeal, team: () => state.members });
+  const TABS = ['leads', 'queue', 'campaigns', 'import'];
 
   store.subscribe(() => {
     if (remote) return;
@@ -130,7 +141,45 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     api.get('/api/members').then((result) => {
       state.members = result.members || [];
       render();
-    }, () => { membersRequested = false; });
+    }, () => {
+      // Try again later rather than on every redraw.
+      setTimeout(() => { membersRequested = false; }, 30_000);
+    });
+  }
+
+  const sameQuery = (segment) => leadHash({ filter: segment.filter, sort: segment.sort, dir: segment.dir }) === leadHash(current);
+
+  function saveName(value) {
+    const name = String(value ?? '').trim();
+    if (state.naming === 'segment') {
+      const data = { name, filter: current.filter, sort: current.sort, dir: current.dir };
+      const result = validateSegment(data);
+      if (!result.ok) return fail(result.errors[0].message);
+      if (store.read('segments').some((segment) => segment.name.trim().toLowerCase() === name.toLowerCase())) return fail('A saved view with that name already exists');
+      store.create('segments', data);
+      toast('success', `Saved view “${name}”`);
+    } else if (state.naming === 'list') {
+      const result = validateList({ name }, { lists: store.read('lists') });
+      if (!result.ok) return fail(result.errors[0].message);
+      const list = store.create('lists', { name, note: '' });
+      const run = pendingBulk;
+      pendingBulk = null;
+      state.naming = null;
+      state.nameError = '';
+      if (run) run(list.id);
+      else render();
+      return true;
+    }
+    state.naming = null;
+    state.nameError = '';
+    render();
+    return true;
+  }
+
+  function fail(message) {
+    state.nameError = message;
+    render();
+    return false;
   }
 
   function reload() {
@@ -159,11 +208,13 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
       let updated;
       if (remote) {
         const target = state.allMatching ? { filter: current.filter } : { ids: [...state.selected] };
-        updated = (await api.post('/api/leads/bulk', { ...target, action, ...payload })).updated;
+        const { local: _, ...body } = payload;
+        await cloud.refresh();
+        updated = (await api.post('/api/leads/bulk', { ...target, action, ...body })).updated;
         await cloud.refresh();
       } else {
         const ids = state.allMatching ? localIds : [...state.selected];
-        const values = payload.ownerIds ?? ['ownerId' in payload ? payload.ownerId : payload.value];
+        const values = payload.ownerIds ?? [payload.local ?? ('ownerId' in payload ? payload.ownerId : payload.value)];
         updated = applyBulk(store, ids, action, values);
       }
       state.selected = new Set();
@@ -197,9 +248,20 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
   return {
     state,
 
+    /** The people leads can be assigned to. Empty outside a cloud workspace. */
+    team() {
+      loadMembers();
+      return state.members;
+    },
+
     /** Everything the Leads view needs to draw; starts a load when the route's query has changed. */
     view(route) {
       current = leadQuery(route.params);
+      const tab = TABS.includes(route.params.tab) ? route.params.tab : 'leads';
+      const shared = { tab, remote, members: state.members, dueCount: campaigns.dueCount() };
+      if (tab === 'import') return { ...shared, import: importer.view() };
+      if (tab === 'queue') return { ...shared, queue: campaigns.queueView() };
+      if (tab === 'campaigns') return { ...shared, campaigns: campaigns.campaignsView(route) };
       const key = `${JSON.stringify(current)}|${state.limit}`;
       if (key !== state.key) {
         state.key = key;
@@ -208,6 +270,8 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
       }
       loadMembers();
       return {
+        ...shared,
+        campaignList: store.read('campaigns').filter((campaign) => campaign.status !== 'done'),
         ...state,
         ...current,
         filter: normalizeLeadFilter(current.filter),
@@ -216,10 +280,19 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
         userId,
         selectionCount: selectionCount(),
         hasMore: state.rows.length < state.total,
+        segments: store.read('segments'),
+        lists: store.read('lists'),
+        activeSegmentId: store.read('segments').find(sameQuery)?.id ?? null,
       };
     },
 
     handleAction(action, el) {
+      if (importer.handleAction(action, el)) return true;
+      if (campaigns.handleAction(action, el)) return true;
+      if (action === 'lead-tab') {
+        navigate(el.dataset.id === 'leads' || !TABS.includes(el.dataset.id) ? leadHash(current) : `#/outreach?tab=${el.dataset.id}`);
+        return true;
+      }
       const filter = normalizeLeadFilter(current.filter);
       const value = el.dataset.id;
       switch (action) {
@@ -237,6 +310,26 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
           return true;
         }
         case 'lead-clear-filters': setQuery({ filter: {} }); return true;
+        case 'lead-toggle-list': setFilter({ lists: toggled(filter.lists, value) }); return true;
+        case 'lead-open-segment': {
+          const segment = store.peek('segments', value);
+          if (segment) setQuery({ filter: segment.filter, sort: segment.sort || 'name', dir: segment.dir || 'asc' });
+          return true;
+        }
+        case 'lead-save-segment': state.naming = 'segment'; state.nameDraft = ''; state.nameError = ''; render(); return true;
+        case 'lead-name-cancel': state.naming = null; state.nameError = ''; pendingBulk = null; render(); return true;
+        case 'lead-name-save': saveName(state.nameDraft); return true;
+        case 'lead-delete-segment': {
+          const segment = store.peek('segments', value);
+          if (!segment) return true;
+          confirm({
+            title: 'Delete saved view?',
+            message: `Delete “${segment.name}”? The leads themselves are not touched.`,
+            yes: 'Delete',
+            onYes: () => { store.delete('segments', value); toast('success', 'Saved view deleted'); },
+          });
+          return true;
+        }
         case 'lead-sort': {
           const sort = el.dataset.sort;
           setQuery({ sort, dir: current.sort === sort && current.dir === 'asc' ? 'desc' : 'asc' });
@@ -259,8 +352,14 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     },
 
     handleInput(el) {
+      if (importer.handleInput(el)) return true;
+      if (campaigns.handleInput(el)) return true;
       if (el.hasAttribute('data-lead-search')) {
         search(el.value);
+        return true;
+      }
+      if (el.hasAttribute('data-lead-name')) {
+        state.nameDraft = el.value;
         return true;
       }
       if (el.hasAttribute('data-lead-tag-search')) {
@@ -272,6 +371,8 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     },
 
     handleChange(el) {
+      if (importer.handleChange(el)) return true;
+      if (campaigns.handleChange(el)) return true;
       if (el.dataset.leadSelect) {
         if (el.checked) state.selected.add(el.dataset.leadSelect);
         else state.selected.delete(el.dataset.leadSelect);
@@ -287,7 +388,23 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
         if (value === 'split') bulk('assign', { ownerIds: state.members.map((member) => member.userId) }, { done: 'Shared out', question: 'Share out' });
         else bulk('assign', { ownerId: value === 'none' ? null : value }, { done: value === 'none' ? 'Unassigned' : 'Assigned', question: value === 'none' ? 'Unassign' : 'Assign' });
       } else if (action === 'addTag') bulk('addTag', { value }, { done: 'Tagged', question: 'Tag' });
-      else if (action === 'removeTag') bulk('removeTag', { value }, { done: 'Removed the tag from', question: 'Remove the tag from' });
+      else if (action === 'addList') {
+        const add = (listId) => bulk('addList', { value: listId }, { done: 'Added to the list:', question: 'Add to the list' });
+        if (value === 'new') {
+          pendingBulk = add;
+          state.nameDraft = '';
+          state.naming = 'list';
+          state.nameError = '';
+          render();
+        } else add(value);
+      } else if (action === 'removeList') bulk('removeList', { value }, { done: 'Removed from the list:', question: 'Remove from the list' });
+      else if (action === 'enroll') {
+        const campaign = store.peek('campaigns', value);
+        if (campaign) {
+          const entry = enrolment(campaign, now(), (campaign.wave || 0) + 1);
+          bulk('enroll', { value, entry, local: { campaignId: value, entry } }, { done: `Added to ${campaign.name}:`, question: `Add to ${campaign.name}` });
+        }
+      } else if (action === 'removeTag') bulk('removeTag', { value }, { done: 'Removed the tag from', question: 'Remove the tag from' });
       else if (action === 'setLeadStatus') bulk('setLeadStatus', { value }, { done: 'Updated', question: 'Change the status of' });
       return true;
     },

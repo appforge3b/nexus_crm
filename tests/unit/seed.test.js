@@ -21,7 +21,7 @@ describe('demo seed', () => {
     expect(data.customers.length).toBeGreaterThanOrEqual(2);
     expect(data.customers.length).toBeLessThanOrEqual(3);
     expect(data.tags.map((tag) => tag.name)).toEqual(DEFAULT_TAG_NAMES);
-    expect(data.version).toBe(2);
+    expect(data.version).toBe(3);
     expect(data.settings.currency).toBe('₹');
   });
 
