@@ -2012,8 +2012,21 @@ export function createApp({
     }
   }
 
+  /** Everything in the workspace. A large workspace keeps only part of it on this device, so ask the server. */
+  async function wholeDocument() {
+    if (!cloud?.partial()) return JSON.parse(store.exportAll());
+    return { ...(await cloud.fullDocument()), version: JSON.parse(store.exportAll()).version };
+  }
+
   function exportBackup() {
-    const json = store.exportAll();
+    if (!cloud?.partial()) return saveBackup(store.exportAll());
+    return wholeDocument().then((doc) => saveBackup(JSON.stringify(doc)), () => {
+      pushToast('error', 'Reconnect to export: the full workspace is read from the server.');
+      render();
+    });
+  }
+
+  function saveBackup(json) {
     const filename = exportFilename(now());
     download(filename, new Blob([json], { type: 'application/json' }), (link) => {
       link.dataset.export = json;
@@ -2027,7 +2040,7 @@ export function createApp({
     const workspace = cloud ? cloud.state.me.tenant.name : '';
     const filename = blank ? 'nexus-import-template.xlsx' : spreadsheetFilename(at, workspace);
     try {
-      const sheets = workbookSheets(JSON.parse(store.exportAll()), { settings: store.getSettings(), blank, workspace, now: at });
+      const sheets = workbookSheets(blank ? JSON.parse(store.exportAll()) : await wholeDocument(), { settings: store.getSettings(), blank, workspace, now: at });
       const bytes = await writeXlsx(sheets, { now: at });
       download(filename, new Blob([bytes], { type: XLSX_TYPE }), (link) => {
         link.workbook = bytes;
@@ -2091,6 +2104,11 @@ export function createApp({
 
   async function loadWorkbook(file) {
     if (cloud && !cloud.view().isAdmin) return;
+    if (cloud?.partial()) {
+      pushToast('info', 'This workspace is too large to import from the Excel template. Use Outreach, then Import, which checks for existing leads on the server.');
+      render();
+      return;
+    }
     let workbook;
     try {
       workbook = await readXlsx(await readBytes(file));

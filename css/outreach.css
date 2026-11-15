@@ -251,6 +251,24 @@
   margin: 0;
 }
 
+.partial-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  background: var(--bg-glass);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.partial-note svg {
+  flex: none;
+  margin-top: 3px;
+}
+
 /* Campaigns */
 
 .campaign-list-head,

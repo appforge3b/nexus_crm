@@ -51,21 +51,21 @@ describe('sync client', () => {
     await settle();
     expect(store.recordCount()).toBe(12_000);
     expect(pulls()).toEqual([
-      '/api/data?limit=5000',
-      '/api/data?limit=5000&after=5000',
-      '/api/data?limit=5000&after=10000',
-      '/api/data?limit=5000&since=12000',
+      '/api/data?limit=5000&scope=auto',
+      '/api/data?limit=5000&scope=auto&after=5000',
+      '/api/data?limit=5000&scope=auto&after=10000',
+      '/api/data?limit=5000&scope=auto&since=12000&have=full',
     ]);
 
     for (let n = 0; n < 6000; n += 1) server.seed('contacts', { id: `c${n}`, name: `Renamed ${n}` });
     server.remove('contacts', 'c11999');
     await sync.pull();
-    expect(pulls().slice(4)).toEqual(['/api/data?limit=5000&since=12000', '/api/data?limit=5000&since=12000&after=5000']);
+    expect(pulls().slice(4)).toEqual(['/api/data?limit=5000&scope=auto&since=12000&have=full', '/api/data?limit=5000&scope=auto&since=12000&have=full&after=5000']);
     expect(store.recordCount()).toBe(11_999);
     expect(store.getById('contacts', 'c5999').name).toBe('Renamed 5999');
     expect(store.getById('contacts', 'c6000').name).toBe('Lead 6000');
     await sync.pull();
-    expect(pulls().at(-1)).toBe('/api/data?limit=5000&since=18001');
+    expect(pulls().at(-1)).toBe('/api/data?limit=5000&scope=auto&since=18001&have=full');
   });
 
   it('keeps changes made offline in a persisted outbox and sends them after a reload', async () => {

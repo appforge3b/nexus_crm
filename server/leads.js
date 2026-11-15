@@ -1,10 +1,13 @@
-import { HttpError, json, readJson } from './http.js';
+import { HttpError, json, rawJson, readJson } from './http.js';
 import { tenantRepo } from './repo.js';
 import { indexStatements, reindexPage } from './lead-index.js';
+import { UNDO_COMPANIES, UNDO_CONTACTS, leadRecords, lookupRecords } from './working-set.js';
 import { LEAD_STATUSES, normalizeLeadFilter } from '../js/lead-filter.js';
 
 const MAX_LIMIT = 200;
 const MAX_BULK = 50_000;
+const MAX_LOOKUP = 2000;
+const recordJson = (row) => `{"collection":${JSON.stringify(row.collection)},"id":${JSON.stringify(row.id)},"version":${row.version},"deleted":false,"data":${row.data}}`;
 const BULK_CHUNK = 5000;
 
 const SORTS = {
@@ -288,5 +291,68 @@ export async function bulkLeads(ctx) {
 /** POST /api/leads/reindex { next }: rebuilds one page of the lead tables; repeat until `next` is null. */
 export async function reindexLeads(ctx) {
   const body = await readJson(ctx.request);
-  return json(await reindexPage(ctx.db, ctx.auth.tenantId, body.next ?? null));
+  const result = await reindexPage(ctx.db, ctx.auth.tenantId, body.next ?? null);
+  // Only a complete index may decide which leads a browser receives.
+  if (!result.next) await tenantRepo(ctx.db, ctx.auth.tenantId).markIndexed();
+  return json(result);
+}
+
+/** GET /api/leads/:id: one lead and its company, for opening a lead that is not on the device. */
+export async function leadRecord(ctx) {
+  const records = await leadRecords(ctx.db, ctx.auth.tenantId, ctx.params.id);
+  if (!records.length) throw new HttpError(404, 'not_found', 'That lead no longer exists');
+  return rawJson(`{"records":[${records.map((row) => recordJson(row)).join(',')}]}`);
+}
+
+const cleanList = (value, map = (item) => item) => (Array.isArray(value)
+  ? [...new Set(value.filter((item) => typeof item === 'string' && item.trim()).map((item) => map(item.trim())))].slice(0, MAX_LOOKUP)
+  : []);
+
+/** POST /api/leads/lookup { emails, names, companies }: existing records an import should be matched against. */
+export async function lookupLeads(ctx) {
+  const body = await readJson(ctx.request, 2_000_000);
+  const records = await lookupRecords(ctx.db, ctx.auth.tenantId, {
+    emails: cleanList(body.emails, (email) => email.toLowerCase()),
+    names: cleanList(body.names),
+    companies: cleanList(body.companies),
+  });
+  return rawJson(`{"records":[${records.join(',')}]}`);
+}
+
+const TOMBSTONE = `UPDATE records SET data = NULL, deleted = 1, version = version + 1,
+  seq = (SELECT seq FROM tenants WHERE id = ?1), updated_at = ?2, updated_by = ?3
+  WHERE tenant_id = ?1 AND collection = ?5 AND deleted = 0 AND id IN (SELECT value FROM json_each(?4))`;
+
+/**
+ * POST /api/leads/undo-import { batchId }: removes the leads an import added that nobody has worked since,
+ * then the companies it added that are left empty. Leads the import only updated are not touched.
+ */
+export async function undoImport(ctx) {
+  const { db, auth, now } = ctx;
+  const batchId = String((await readJson(ctx.request)).batchId ?? '');
+  if (!batchId) throw new HttpError(400, 'bad_batch', 'Say which import to undo');
+  const [removable, total] = await db.batch([
+    db.prepare(UNDO_CONTACTS).bind(auth.tenantId, batchId),
+    db.prepare('SELECT COUNT(*) AS n FROM lead_index WHERE tenant_id = ?1 AND import_batch_id = ?2').bind(auth.tenantId, batchId),
+  ]);
+  const ids = removable.results.map((row) => row.id);
+  const kept = total.results[0].n - ids.length;
+  const stamp = now.toISOString();
+  if (ids.length) {
+    const statements = [db.prepare('UPDATE tenants SET seq = seq + 1 WHERE id = ?1').bind(auth.tenantId)];
+    for (let start = 0; start < ids.length; start += BULK_CHUNK) {
+      statements.push(db.prepare(TOMBSTONE).bind(auth.tenantId, stamp, auth.user.id, JSON.stringify(ids.slice(start, start + BULK_CHUNK)), 'contacts'));
+    }
+    statements.push(...indexStatements(db, auth.tenantId, { contactIds: ids }));
+    await db.batch(statements);
+  }
+  const companies = (await db.prepare(UNDO_COMPANIES).bind(auth.tenantId, batchId).all()).results.map((row) => row.id);
+  if (companies.length) {
+    const statements = [db.prepare('UPDATE tenants SET seq = seq + 1 WHERE id = ?1').bind(auth.tenantId)];
+    for (let start = 0; start < companies.length; start += BULK_CHUNK) {
+      statements.push(db.prepare(TOMBSTONE).bind(auth.tenantId, stamp, auth.user.id, JSON.stringify(companies.slice(start, start + BULK_CHUNK)), 'companies'));
+    }
+    await db.batch(statements);
+  }
+  return json({ removed: ids.length, kept, companies: companies.length, cursor: await tenantRepo(db, auth.tenantId).cursor() });
 }

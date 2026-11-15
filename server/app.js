@@ -31,6 +31,9 @@ const ROUTES = [
   ['GET', '/api/leads/facets', leads.leadFacets, 'member'],
   ['POST', '/api/leads/bulk', leads.bulkLeads, 'member'],
   ['POST', '/api/leads/reindex', leads.reindexLeads, 'member'],
+  ['POST', '/api/leads/lookup', leads.lookupLeads, 'member'],
+  ['POST', '/api/leads/undo-import', leads.undoImport, 'admin'],
+  ['GET', '/api/leads/:id', leads.leadRecord, 'member'],
   ['POST', '/api/import', api.importDocument, 'owner'],
   ['POST', '/api/clear', api.clearData, 'owner'],
 ].map(([method, pattern, handler, access]) => ({

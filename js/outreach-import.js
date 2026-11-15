@@ -1,4 +1,4 @@
-import { guessMapping, planImportUndo, planLeadImport, readLeadFile } from './lead-import.js';
+import { guessMapping, importKeys, planImportUndo, planLeadImport, readLeadFile } from './lead-import.js';
 import { validateList } from './validation.js';
 import { plural } from './view-helpers.js';
 
@@ -75,7 +75,27 @@ export function createLeadImport({ store, cloud = null, render, toast, confirm, 
         await cloud.refresh();
       } catch { /* plan against the cached copy when the latest can't be fetched */ }
     }
-    state.plan = planLeadImport({ ...state.table, mapping: state.mapping }, snapshot(), {
+    let existing = snapshot();
+    if (cloud?.partial()) {
+      // This device holds only the leads in play, so ask the server which of these people and companies already exist.
+      try {
+        const found = await cloud.lookupLeads(importKeys({ ...state.table, mapping: state.mapping }));
+        const have = { contacts: new Set(existing.contacts.map((item) => item.id)), companies: new Set(existing.companies.map((item) => item.id)) };
+        existing = { ...existing, contacts: [...existing.contacts], companies: [...existing.companies] };
+        for (const record of found) {
+          if (!have[record.collection] || have[record.collection].has(record.id)) continue;
+          have[record.collection].add(record.id);
+          existing[record.collection].push(record.data);
+        }
+      } catch (error) {
+        state.error = error?.status === 0
+          ? 'Reconnect to import: existing leads are checked on the server so nothing is duplicated.'
+          : 'Existing leads could not be checked, so the import was not planned. Try again.';
+        render();
+        return;
+      }
+    }
+    state.plan = planLeadImport({ ...state.table, mapping: state.mapping }, existing, {
       now: now(),
       tagIds: options.tagIds,
       tagNames: options.newTags.split(/[;,]/).map((name) => name.trim()).filter(Boolean),
@@ -103,12 +123,15 @@ export function createLeadImport({ store, cloud = null, render, toast, confirm, 
     let note = '';
     try {
       if (cloud) {
+        const partial = cloud.partial();
         const result = await cloud.pushChanges(ops, {
           onProgress: (done, total) => {
             state.progress = { done, total };
             render();
           },
+          keepLocal: partial ? (item) => item.collection !== 'contacts' && item.collection !== 'companies' : undefined,
         });
+        if (partial) await cloud.refresh();
         saved = result.saved;
         if (result.rejected.length) note = `${plural(result.rejected.length, 'record')} could not be saved: ${result.rejected[0].message}`;
       } else {
@@ -132,6 +155,27 @@ export function createLeadImport({ store, cloud = null, render, toast, confirm, 
   function undo(batchId) {
     const entry = history().find((item) => item.id === batchId);
     if (!entry) return;
+    if (cloud) {
+      // The server decides what is safe to remove: this device may not hold the imported leads at all.
+      confirm({
+        title: 'Undo this import?',
+        message: `This removes the leads added from ${entry.fileName} that nobody has worked since, and keeps any your team has contacted, enrolled or linked to a deal. Leads the import only updated are left as they are.`,
+        yes: 'Undo import',
+        onYes: async () => {
+          try {
+            const result = await cloud.undoImport(batchId);
+            await cloud.refresh();
+            store.updateSettings({ imports: history().map((item) => (item.id === batchId ? { ...item, undoneAt: now().toISOString(), removed: result.removed } : item)) });
+            if (state.result?.batchId === batchId) reset();
+            toast('success', `Removed ${plural(result.removed, 'imported lead')}${result.kept ? ` and kept ${result.kept} already worked` : ''}`);
+          } catch (error) {
+            toast('error', error?.message || 'The import could not be undone');
+          }
+          render();
+        },
+      });
+      return;
+    }
     const { deletes, kept } = planImportUndo(snapshot(), batchId);
     const leads = deletes.filter((item) => item.collection === 'contacts').length;
     confirm({

@@ -190,8 +190,14 @@ export async function pull(ctx) {
     // Paged pull: the client follows `next` until it is null. Without `limit` the whole result comes back at once.
     const limit = Math.min(Math.max(Number(rawLimit) || 0, 1), MAX_PAGE);
     const after = ctx.url.searchParams.get('after') || null;
-    const ahead = since != null && since > (await repo.cursor());
-    return rawJson(await repo.page({ since: ahead ? null : since, after: ahead ? null : after, limit }));
+    // `scope=auto` lets a large workspace send only the leads in play (server/working-set.js). A browser whose cache
+    // was built under the other scope (`have`) starts again from a snapshot, as one whose cursor is ahead does.
+    const scope = ctx.url.searchParams.get('scope') === 'auto'
+      ? await repo.syncScope(Number(ctx.env.WORKING_SET_MIN) || undefined)
+      : 'full';
+    const have = ctx.url.searchParams.get('have');
+    const restart = since != null && (since > (await repo.cursor()) || (have != null && have !== '' && have !== scope));
+    return rawJson(await repo.page({ since: restart ? null : since, after: restart ? null : after, limit, scope }));
   }
   if (since != null) {
     const delta = await repo.changesSince(since);

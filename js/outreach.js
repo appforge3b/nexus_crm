@@ -135,6 +135,16 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     render();
   }
 
+  /** Opens a lead's drawer. In a large workspace the lead may not be on this device yet, so fetch it first. */
+  async function openLead(id) {
+    try {
+      if (remote) await cloud.ensureLead(id);
+      navigate(`#/roster?contact=${id}`);
+    } catch (error) {
+      toast('error', error?.status === 0 ? 'Reconnect to open this lead.' : (error?.message || 'That lead could not be opened'));
+    }
+  }
+
   function loadMembers() {
     if (!remote || membersRequested) return;
     membersRequested = true;
@@ -323,6 +333,7 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
           return true;
         }
         case 'lead-clear-filters': setQuery({ filter: {} }); return true;
+        case 'lead-open': openLead(value); return true;
         case 'lead-toggle-list': setFilter({ lists: toggled(filter.lists, value) }); return true;
         case 'lead-open-segment': {
           const segment = store.peek('segments', value);

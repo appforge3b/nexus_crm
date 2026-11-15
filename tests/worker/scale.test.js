@@ -75,6 +75,25 @@ describe('a large workspace', () => {
     expect(page.records).toHaveLength(5000);
     expect(page.next).toBeTruthy();
 
+    const scoped = await timed('working-set snapshot page', 4000, () => get('/api/data?limit=5000&scope=auto'));
+    expect(scoped.scope).toBe('working');
+    const scopedContacts = scoped.records.filter((record) => record.collection === 'contacts').length;
+    const whole = await timed('whole working-set snapshot', 8000, async () => {
+      const counts = { contacts: 0, activities: 0, pages: 0 };
+      let after = '';
+      do {
+        const page = await get('/api/data?limit=5000&scope=auto' + (after ? '&after=' + encodeURIComponent(after) : ''));
+        for (const record of page.records) if (record.collection in counts) counts[record.collection] += 1;
+        counts.pages += 1;
+        after = page.next;
+      } while (after);
+      return counts;
+    });
+    expect(whole).toMatchObject({ contacts: 5001, activities: ACTIVITIES + 1 });
+
+    const delta = await timed('working-set delta after a 5,000-lead bulk edit', 4000, () => get('/api/data?limit=5000&scope=auto&have=working&since=1'));
+    expect(delta.mode).toBe('delta');
+
     const plan = (await env.DB.prepare(`EXPLAIN QUERY PLAN ${'UPDATE lead_index SET dirty = 1 WHERE tenant_id = ?1 AND contact_id IN (SELECT contact_id FROM lead_activity WHERE tenant_id = ?1 AND activity_id IN (SELECT value FROM json_each(?2)))'}`)
       .bind(tenant.id, '[]').all()).results.map((row) => row.detail).join(' | ');
     expect(plan).not.toMatch(/SCAN (lead_index|lead_activity)/);

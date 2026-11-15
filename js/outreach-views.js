@@ -170,7 +170,7 @@ function row(lead, view, tags, now) {
   return `<tr data-lead-id="${esc(lead.id)}" ${checked ? 'data-selected="true"' : ''} ${lead.doNotContact ? 'data-dnc="true"' : ''}>
     <td class="col-check"><input type="checkbox" data-lead-select="${esc(lead.id)}" ${checked ? 'checked' : ''} aria-label="Select ${esc(lead.name)}"></td>
     <td class="col-name">
-      <button type="button" class="lead-name" data-link="contact" data-id="${esc(lead.id)}">${avatar(lead.name, 'sm')}<span><strong>${esc(lead.name)}</strong><small>${esc(lead.title || lead.email || '')}</small></span></button>
+      <button type="button" class="lead-name" data-action="lead-open" data-id="${esc(lead.id)}">${avatar(lead.name, 'sm')}<span><strong>${esc(lead.name)}</strong><small>${esc(lead.title || lead.email || '')}</small></span></button>
     </td>
     <td class="col-company">${esc(lead.company)}</td>
     <td class="col-tags"><div class="tags">${shown.map((tag) => `<span class="tag" data-tag style="--tag:${esc(tag.color || '#6366f1')}">${esc(tag.name)}</span>`).join('')}${extra > 0 ? `<span class="tag more">+${extra}</span>` : ''}</div></td>

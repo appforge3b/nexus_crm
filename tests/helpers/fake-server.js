@@ -9,7 +9,15 @@ export function fakeServer({ me = null } = {}) {
   function paged(mode, rows, url) {
     const strip = ({ seq: _, ...record }) => record;
     const limit = Number(url.searchParams.get('limit')) || 0;
-    const base = { mode, cursor: seq, settings: mode === 'snapshot' ? settings : null, settingsVersion: 0 };
+    const scope = url.searchParams.get('scope') === 'auto' ? server.scope : 'full';
+    if (scope === 'working') {
+      // A simple stand-in for the server's rule: untouched leads (still "new") are not kept on the device.
+      const untouched = (item) => ['contacts', 'companies'].includes(item.collection) && !item.deleted && (item.data.leadStatus || 'new') === 'new' && !item.data.keep;
+      rows = mode === 'snapshot'
+        ? rows.filter((item) => !untouched(item))
+        : rows.map((item) => (untouched(item) ? { ...item, data: null, deleted: true, evicted: true } : item));
+    }
+    const base = { mode, scope, cursor: seq, settings: mode === 'snapshot' ? settings : null, settingsVersion: 0 };
     if (!limit) return { ...base, records: rows.map(strip) };
     const start = Number(url.searchParams.get('after')) || 0;
     const end = start + limit;
@@ -19,6 +27,8 @@ export function fakeServer({ me = null } = {}) {
   const server = {
     me,
     offline: false,
+    /** Set to 'working' to answer like a large workspace that sends only the leads in play. */
+    scope: 'full',
     failWith: null,
     calls: [],
     records,

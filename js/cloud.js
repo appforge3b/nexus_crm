@@ -267,6 +267,7 @@ export function createCloud({
         workspace: state.workspace,
         drafts: state.drafts,
         legacy,
+        partial: sync.scope() === 'working',
         isOwner: isOwner(),
         isAdmin: isAdmin(),
         origin,
@@ -410,6 +411,44 @@ export function createCloud({
     },
 
     pushChanges: (ops, options) => sync.pushChanges(ops, options),
+
+    /** True when this workspace is large enough that the device holds only the leads in play. */
+    partial: () => sync.scope() === 'working',
+
+    /** Makes sure a lead is on this device, fetching it (and its company) from the server if needed. */
+    async ensureLead(contactId) {
+      if (app.store.peek('contacts', contactId)) return true;
+      await sync.adopt(contactId);
+      return Boolean(app.store.peek('contacts', contactId));
+    },
+
+    /** The existing leads and companies an import should be matched against, looked up on the server in chunks. */
+    async lookupLeads({ emails = [], names = [], companies = [] }) {
+      const records = new Map();
+      const size = 1500;
+      const rounds = Math.ceil(Math.max(emails.length, names.length, companies.length, 1) / size);
+      for (let round = 0; round < rounds; round += 1) {
+        const slice = (list) => list.slice(round * size, (round + 1) * size);
+        const result = await api.post('/api/leads/lookup', { emails: slice(emails), names: slice(names), companies: slice(companies) });
+        for (const record of result.records) records.set(`${record.collection}/${record.id}`, record);
+      }
+      return [...records.values()];
+    },
+
+    undoImport: (batchId) => api.post('/api/leads/undo-import', { batchId }),
+
+    /** Every record in the workspace, read straight from the server, for backups and exports of a large workspace. */
+    async fullDocument() {
+      const doc = { version: 0, settings: {} };
+      let after = '';
+      do {
+        const page = await api.get(`/api/data?limit=5000${after ? `&after=${encodeURIComponent(after)}` : ''}`);
+        if (page.settings) doc.settings = page.settings;
+        for (const record of page.records) (doc[record.collection] ||= []).push(record.data);
+        after = page.next;
+      } while (after);
+      return doc;
+    },
   };
   return controller;
 }

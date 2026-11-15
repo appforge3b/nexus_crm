@@ -1,6 +1,7 @@
 import { HttpError } from './http.js';
 import { newId } from './crypto.js';
 import { clearIndexStatements, indexStatements } from './lead-index.js';
+import { DEFAULT_THRESHOLD, SNAPSHOT_SQL, scopeDelta } from './working-set.js';
 
 export const COLLECTIONS = ['contacts', 'companies', 'deals', 'activities', 'customers', 'orders', 'tags', 'lists', 'segments', 'campaigns'];
 export const ROLES = ['owner', 'admin', 'member'];
@@ -58,7 +59,8 @@ export async function membershipsFor(db, userId) {
 
 export async function createTenant(db, { id, name, slug, createdBy, now }) {
   await db.batch([
-    db.prepare('INSERT INTO tenants (id, name, slug, status, seq, created_at, created_by) VALUES (?1, ?2, ?3, \'active\', 0, ?4, ?5)')
+    // A new workspace's lead index is kept up to date from its first write, so it is complete from the start.
+    db.prepare('INSERT INTO tenants (id, name, slug, status, seq, created_at, created_by, lead_index_ready) VALUES (?1, ?2, ?3, \'active\', 0, ?4, ?5, 1)')
       .bind(id, name, slug, iso(now), createdBy),
   ]);
   return getTenant(db, id);
@@ -289,12 +291,25 @@ export function tenantRepo(db, tenantId) {
      * One page of a snapshot (live rows in primary-key order) or of a delta (rows after `since`, in seq order).
      * `after` is the `next` token from the previous page. Returns the response body as a JSON string.
      */
-    async page({ since = null, after = null, limit }) {
+    /** 'working' when this workspace is large enough, and its lead index complete, to sync only the leads in play. */
+    async syncScope(threshold = DEFAULT_THRESHOLD) {
+      const row = await db.prepare(`SELECT t.lead_index_ready AS ready,
+        (SELECT COUNT(*) FROM (SELECT 1 FROM lead_index WHERE tenant_id = ?1 LIMIT ?2)) AS n FROM tenants t WHERE t.id = ?1`)
+        .bind(tenantId, threshold + 1).first();
+      return row?.ready && row.n > threshold ? 'working' : 'full';
+    },
+
+    async markIndexed() {
+      await db.prepare('UPDATE tenants SET lead_index_ready = 1 WHERE id = ?1').bind(tenantId).run();
+    },
+
+    async page({ since = null, after = null, limit, scope = 'full' }) {
       const snapshot = since == null;
+      const working = scope === 'working';
       let rowsQuery;
       if (snapshot) {
         const [collection, id] = after ? splitToken(after, 2) : ['', ''];
-        rowsQuery = db.prepare(`SELECT collection, id, data, version, deleted, seq FROM records
+        rowsQuery = db.prepare(working ? SNAPSHOT_SQL : `SELECT collection, id, data, version, deleted, seq FROM records
           WHERE tenant_id = ?1 AND deleted = 0 AND (collection, id) > (?2, ?3) ORDER BY collection, id LIMIT ?4`)
           .bind(tenantId, collection, id, limit + 1);
       } else if (after) {
@@ -319,7 +334,8 @@ export function tenantRepo(db, tenantId) {
       const more = records.results.length > limit;
       const next = !more ? null : snapshot ? `${last.collection}/${last.id}` : `${last.seq}/${last.collection}/${last.id}`;
       const settingsRow = after ? null : settings.results[0];
-      return `{"mode":"${snapshot ? 'snapshot' : 'delta'}","cursor":${seq.results[0]?.seq ?? 0},"records":[${rows.map(rowJson).join(',')}],`
+      const payload = working && !snapshot ? await scopeDelta(db, tenantId, rows) : rows.map(rowJson);
+      return `{"mode":"${snapshot ? 'snapshot' : 'delta'}","scope":"${working ? 'working' : 'full'}","cursor":${seq.results[0]?.seq ?? 0},"records":[${payload.join(',')}],`
         + `"settings":${settingsRow ? settingsRow.data : 'null'},"settingsVersion":${settingsRow?.version ?? 0},"next":${JSON.stringify(next)}}`;
     },
 

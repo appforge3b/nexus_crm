@@ -664,6 +664,7 @@ function renderRoster(ctx, currency) {
         </div>
         <button type="button" class="btn primary" data-action="new-contact">${icon('plus', 16)}Add Contact</button>
       </header>
+      ${ctx.cloud?.partial ? `<p class="partial-note glass" data-partial-note>${icon('filter', 14)}<span>This is a large workspace, so the Roster shows the people your team is working: anyone contacted, in a campaign, on a deal, or past the new stage. Every lead is in <button type="button" class="link-btn" data-action="lead-tab" data-id="leads">Outreach → Leads</button>.</span></p>` : ''}
       ${visible.length ? `<div class="contact-grid stagger">${page.map((contact, index) => renderContactCard(contact, ctx, currency, index)).join('')}</div>
         ${hasMore ? `<div class="roster-page-controls" style="text-align:center;padding:24px 0"><button type="button" class="btn ghost" data-action="load-more-roster">Showing ${page.length} of ${visible.length} contacts · Load more</button></div>` : ''}`
         : emptyState('roster', contacts.length ? 'No contacts match.' : 'No contacts yet.', contacts.length ? 'Try a different search or tab.' : 'Add your first contact to start building relationships.')}

@@ -198,12 +198,15 @@ export function createSync({
    * the next pull then replays anything that changed while the pages were loading.
    */
   async function fetchAll() {
-    const base = meta.cursor == null ? `/api/data?limit=${PULL_PAGE}` : `/api/data?limit=${PULL_PAGE}&since=${meta.cursor}`;
+    // `scope=auto` lets the server send a large workspace only the leads in play; `have` tells it which kind of
+    // copy this device holds, so it can start us again from a snapshot if that no longer matches.
+    const snapshotPath = `/api/data?limit=${PULL_PAGE}&scope=auto`;
+    const base = meta.cursor == null ? snapshotPath : `${snapshotPath}&since=${meta.cursor}&have=${meta.scope || 'full'}`;
     const first = await api.get(base);
     if (!first.next) return { response: first, paged: false };
     const merged = { ...first, records: [...first.records] };
     // A server that answers a delta request with a snapshot (our cursor was ahead of it) pages as a snapshot.
-    const path = first.mode === 'snapshot' ? `/api/data?limit=${PULL_PAGE}` : base;
+    const path = first.mode === 'snapshot' ? snapshotPath : base;
     let page = first;
     while (page.next) {
       page = await api.get(`${path}&after=${encodeURIComponent(page.next)}`);
@@ -212,6 +215,20 @@ export function createSync({
     }
     merged.next = null;
     return { response: merged, paged: first.mode === 'snapshot' };
+  }
+
+  /** Leads the user opened from the server this session; they stay on the device even though sync would not send them. */
+  const pinned = new Set();
+  const pinnedCompany = (companyId) => [...pinned].some((id) => store.peek('contacts', id)?.companyId === companyId);
+
+  /** Fetches one lead and its company from the server and keeps them on this device. */
+  async function adopt(contactId) {
+    const result = await api.get(`/api/leads/${encodeURIComponent(contactId)}`);
+    pinned.add(contactId);
+    for (const item of result.records) meta.versions[`${item.collection}/${item.id}`] = item.version;
+    const pending = new Set(outbox.map((item) => item.key));
+    store.applyRemote({ records: result.records.filter((item) => !pending.has(`${item.collection}/${item.id}`)) });
+    return result.records;
   }
 
   function applySnapshot(response) {
@@ -230,11 +247,25 @@ export function createSync({
 
   function applyDelta(response) {
     const pending = new Set(outbox.map((item) => item.key));
-    for (const item of response.records) meta.versions[`${item.collection}/${item.id}`] = item.version;
-    store.applyRemote({
-      records: response.records.filter((item) => !pending.has(`${item.collection}/${item.id}`)),
-      settings: response.settings && !pending.has('settings') ? response.settings : null,
-    });
+    const records = [];
+    const reopen = [];
+    for (const item of response.records) {
+      const key = `${item.collection}/${item.id}`;
+      if (!item.evicted) {
+        meta.versions[key] = item.version;
+        if (!pending.has(key)) records.push(item);
+        continue;
+      }
+      // The server no longer sends this lead. Drop our copy, unless the user opened it in this session:
+      // then fetch it again so what they are looking at stays current.
+      delete meta.versions[key];
+      if (pending.has(key)) continue;
+      if (item.collection === 'contacts' && pinned.has(item.id)) reopen.push(item.id);
+      else if (item.collection === 'companies' && pinnedCompany(item.id)) continue;
+      else records.push(item);
+    }
+    store.applyRemote({ records, settings: response.settings && !pending.has('settings') ? response.settings : null });
+    for (const id of reopen) adopt(id).catch(() => {});
   }
 
   async function pullOnce() {
@@ -244,6 +275,7 @@ export function createSync({
       if (isSnapshot) applySnapshot(response);
       else applyDelta(response);
       meta.cursor = response.cursor;
+      meta.scope = response.scope || 'full';
       if (paged) pullAgain = true;
       synced();
       if (!store?.persisted && cache && (isSnapshot || response.records.length || response.settings)) {
@@ -330,6 +362,7 @@ export function createSync({
               if (saved.meta && typeof saved.meta === 'object') {
                 meta = {
                   cursor: saved.meta.cursor ?? null,
+                  scope: saved.meta.scope,
                   versions: saved.meta.versions ?? {},
                   lastSyncedAt: saved.meta.lastSyncedAt ?? meta.lastSyncedAt,
                 };
@@ -370,6 +403,9 @@ export function createSync({
       win?.removeEventListener('offline', onOffline);
       win?.removeEventListener('pagehide', onPageHide);
     },
+    /** 'working' when the server sends this device only the leads in play, 'full' when it holds everything. */
+    scope: () => meta.scope || 'full',
+    adopt,
     status: () => status,
     subscribe(listener) {
       listeners.add(listener);
@@ -380,7 +416,7 @@ export function createSync({
      * Sends a large set of upserts straight to the server in batches, bypassing the outbox so the
      * browser never holds two copies. Accepted records are written to the cache in one go.
      */
-    async pushChanges(ops, { onProgress = () => {} } = {}) {
+    async pushChanges(ops, { onProgress = () => {}, keepLocal = () => true } = {}) {
       if (!isOnline()) throw Object.assign(new Error('Connect to the internet to import'), { status: 0 });
       await flush();
       const accepted = [];
@@ -405,7 +441,8 @@ export function createSync({
         handleError(error);
         throw Object.assign(error, { saved: accepted.length });
       } finally {
-        store.applyRemote({ records: accepted.map(({ collection, id, data }) => ({ collection, id, data, deleted: false })) });
+        // In a working-set workspace most imported leads are not kept on the device; the next pull brings what belongs here.
+        store.applyRemote({ records: accepted.filter(keepLocal).map(({ collection, id, data }) => ({ collection, id, data, deleted: false })) });
         scheduleCacheSave();
       }
       synced();

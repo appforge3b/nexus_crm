@@ -113,6 +113,27 @@ export async function readLeadFile({ name = '', text, bytes }) {
   return toTable(parseCsv(await text()));
 }
 
+/**
+ * The emails, names and company names in a file, exactly as the planner will derive them,
+ * so the server can be asked which of them already exist.
+ */
+export function importKeys({ rows, mapping }) {
+  const column = (target) => mapping.indexOf(target);
+  const get = (cells, target) => (column(target) < 0 ? '' : clean(cells[column(target)]));
+  const emails = new Set();
+  const names = new Set();
+  const companies = new Set();
+  for (const cells of rows) {
+    const email = get(cells, 'email').toLowerCase();
+    if (email) emails.add(email);
+    const company = get(cells, 'company').replace(/\s+/g, ' ');
+    if (company) companies.add(company);
+    const name = get(cells, 'name') || [get(cells, 'firstName'), get(cells, 'lastName')].filter(Boolean).join(' ') || (company ? `${get(cells, 'company')} (office)` : '');
+    if (name) names.add(name);
+  }
+  return { emails: [...emails], names: [...names], companies: [...companies] };
+}
+
 /** Best guess at what each column holds, from its header. Each target is used once; the rest are kept as extra fields. */
 export function guessMapping(headers) {
   const used = new Set();
