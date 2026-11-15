@@ -1,4 +1,4 @@
-import { HttpError, json, readJson } from './http.js';
+import { HttpError, json, rawJson, readJson } from './http.js';
 import { newId } from './crypto.js';
 import { setSessionTenant } from './session.js';
 import {
@@ -21,6 +21,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TENANT_ID = /^tnt_[a-z0-9][a-z0-9_-]{2,39}$/;
 const MAX_OPS = 500;
 const MAX_RECORD_BYTES = 256_000;
+const MAX_PAGE = 5000;
 const RANK = { member: 0, admin: 1, owner: 2 };
 
 function cleanName(value, label = 'Name') {
@@ -184,6 +185,14 @@ export async function pull(ctx) {
   const raw = ctx.url.searchParams.get('since');
   const since = raw == null || raw === '' ? null : Number(raw);
   if (since != null && (!Number.isInteger(since) || since < 0)) throw new HttpError(400, 'bad_cursor', 'since must be a cursor from an earlier response');
+  const rawLimit = ctx.url.searchParams.get('limit');
+  if (rawLimit != null) {
+    // Paged pull: the client follows `next` until it is null. Without `limit` the whole result comes back at once.
+    const limit = Math.min(Math.max(Number(rawLimit) || 0, 1), MAX_PAGE);
+    const after = ctx.url.searchParams.get('after') || null;
+    const ahead = since != null && since > (await repo.cursor());
+    return rawJson(await repo.page({ since: ahead ? null : since, after: ahead ? null : after, limit }));
+  }
   if (since != null) {
     const delta = await repo.changesSince(since);
     if (since <= delta.cursor) return json({ mode: 'delta', ...delta });

@@ -5,6 +5,17 @@ export function fakeServer({ me = null } = {}) {
   const records = new Map();
   let settings = null;
   let seq = 0;
+  /** Mirrors the server's paged pull: `limit` rows per response and a `next` token until the last page. */
+  function paged(mode, rows, url) {
+    const strip = ({ seq: _, ...record }) => record;
+    const limit = Number(url.searchParams.get('limit')) || 0;
+    const base = { mode, cursor: seq, settings: mode === 'snapshot' ? settings : null, settingsVersion: 0 };
+    if (!limit) return { ...base, records: rows.map(strip) };
+    const start = Number(url.searchParams.get('after')) || 0;
+    const end = start + limit;
+    return { ...base, settings: start ? null : base.settings, records: rows.slice(start, end).map(strip), next: end < rows.length ? String(end) : null };
+  }
+
   const server = {
     me,
     offline: false,
@@ -36,9 +47,9 @@ export function fakeServer({ me = null } = {}) {
         const since = url.searchParams.get('since');
         const list = [...records.values()];
         if (since == null || Number(since) > seq) {
-          return { mode: 'snapshot', cursor: seq, records: list.filter((r) => !r.deleted).map(({ seq: _, ...r }) => r), settings, settingsVersion: 0 };
+          return paged('snapshot', list.filter((r) => !r.deleted), url);
         }
-        return { mode: 'delta', cursor: seq, records: list.filter((r) => r.seq > Number(since)).map(({ seq: _, ...r }) => r), settings: null, settingsVersion: 0 };
+        return paged('delta', list.filter((r) => r.seq > Number(since)).sort((a, b) => a.seq - b.seq), url);
       }
       if (method === 'POST' && url.pathname === '/api/changes') {
         seq += 1;

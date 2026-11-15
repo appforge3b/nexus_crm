@@ -1,4 +1,5 @@
 const PATHS = {
+  outreach: '<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/>',
   briefing: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
   pipeline: '<path d="M3 4h18l-7 8.5V19l-4 2v-8.5z"/>',
   roster: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18.5 14.5A6.5 6.5 0 0 1 21.5 20"/>',

@@ -244,6 +244,7 @@ export function createCloud({
 
   const controller = {
     state,
+    api,
 
     connect(hooks) {
       app = hooks;

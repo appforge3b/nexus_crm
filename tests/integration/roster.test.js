@@ -106,6 +106,25 @@ describe('the roster', () => {
     expect(app.store.query('deals', (item) => item.contactId === contact.id)).toHaveLength(0);
   });
 
+  it('shows 60 people at a time and loads the next page from Load more', () => {
+    app.store.applyChanges(Array.from({ length: 130 }, (_, n) => ({
+      op: 'upsert',
+      collection: 'contacts',
+      id: `lead-${n}`,
+      data: {
+        id: `lead-${n}`, name: `Lead ${String(n).padStart(3, '0')}`, email: '', phone: '', company: '', title: '',
+        tags: [], notes: '', status: 'prospect', source: '',
+      },
+    })));
+    const cards = () => document.querySelectorAll('[data-view="roster"] [data-contact-id]').length;
+    expect(cards()).toBe(60);
+    click('[data-action="load-more-roster"]');
+    expect(cards()).toBe(120);
+    click('[data-action="load-more-roster"]');
+    expect(cards()).toBe(132);
+    expect(document.querySelector('[data-action="load-more-roster"]')).toBeNull();
+  });
+
   it('validates and creates a contact from Add Contact', () => {
     click([...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Add Contact'));
     const dialog = document.querySelector('[role="dialog"]');

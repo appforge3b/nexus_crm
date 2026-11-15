@@ -1,5 +1,6 @@
 import { HttpError } from './http.js';
 import { newId } from './crypto.js';
+import { clearIndexStatements, indexStatements } from './lead-index.js';
 
 export const COLLECTIONS = ['contacts', 'companies', 'deals', 'activities', 'customers', 'orders', 'tags'];
 export const ROLES = ['owner', 'admin', 'member'];
@@ -135,6 +136,16 @@ const UPSERT_SETTINGS = `
   ON CONFLICT (tenant_id) DO UPDATE SET
     data = excluded.data, version = tenant_settings.version + 1, seq = excluded.seq, updated_at = excluded.updated_at`;
 
+/** Serialises a records row without parsing its stored JSON, so large pages stay cheap on the Worker. */
+function rowJson(row) {
+  const data = row.deleted || row.data == null ? 'null' : row.data;
+  return `{"collection":${JSON.stringify(row.collection)},"id":${JSON.stringify(row.id)},"version":${row.version},"deleted":${row.deleted ? 'true' : 'false'},"data":${data}}`;
+}
+
+function idsOf(rows, collection) {
+  return rows.filter((row) => row.c === collection).map((row) => row.i);
+}
+
 function parseRecord(row) {
   return {
     collection: row.collection,
@@ -143,6 +154,20 @@ function parseRecord(row) {
     deleted: Boolean(row.deleted),
     data: row.deleted || row.data == null ? null : JSON.parse(row.data),
   };
+}
+
+/** Splits "a/b/rest" into `parts` pieces; the last piece keeps any further slashes (record ids may contain them). */
+function splitToken(token, parts) {
+  const out = [];
+  let rest = String(token);
+  for (let n = 1; n < parts; n += 1) {
+    const index = rest.indexOf('/');
+    if (index < 0) throw new HttpError(400, 'bad_cursor', 'That page token is not valid');
+    out.push(rest.slice(0, index));
+    rest = rest.slice(index + 1);
+  }
+  out.push(rest);
+  return out;
 }
 
 export function tenantRepo(db, tenantId) {
@@ -260,13 +285,59 @@ export function tenantRepo(db, tenantId) {
       };
     },
 
+    /**
+     * One page of a snapshot (live rows in primary-key order) or of a delta (rows after `since`, in seq order).
+     * `after` is the `next` token from the previous page. Returns the response body as a JSON string.
+     */
+    async page({ since = null, after = null, limit }) {
+      const snapshot = since == null;
+      let rowsQuery;
+      if (snapshot) {
+        const [collection, id] = after ? splitToken(after, 2) : ['', ''];
+        rowsQuery = db.prepare(`SELECT collection, id, data, version, deleted, seq FROM records
+          WHERE tenant_id = ?1 AND deleted = 0 AND (collection, id) > (?2, ?3) ORDER BY collection, id LIMIT ?4`)
+          .bind(tenantId, collection, id, limit + 1);
+      } else if (after) {
+        const [seq, collection, id] = splitToken(after, 3);
+        rowsQuery = db.prepare(`SELECT collection, id, data, version, deleted, seq FROM records
+          WHERE tenant_id = ?1 AND (seq, collection, id) > (?2, ?3, ?4) ORDER BY seq, collection, id LIMIT ?5`)
+          .bind(tenantId, Number(seq), collection, id, limit + 1);
+      } else {
+        rowsQuery = db.prepare(`SELECT collection, id, data, version, deleted, seq FROM records
+          WHERE tenant_id = ?1 AND seq > ?2 ORDER BY seq, collection, id LIMIT ?3`).bind(tenantId, since, limit + 1);
+      }
+      const settingsQuery = snapshot
+        ? db.prepare('SELECT data, version FROM tenant_settings WHERE tenant_id = ?1').bind(tenantId)
+        : db.prepare('SELECT data, version FROM tenant_settings WHERE tenant_id = ?1 AND seq > ?2').bind(tenantId, since);
+      const [seq, records, settings] = await db.batch([
+        db.prepare('SELECT seq FROM tenants WHERE id = ?1').bind(tenantId),
+        rowsQuery,
+        settingsQuery,
+      ]);
+      const rows = records.results.slice(0, limit);
+      const last = rows[rows.length - 1];
+      const more = records.results.length > limit;
+      const next = !more ? null : snapshot ? `${last.collection}/${last.id}` : `${last.seq}/${last.collection}/${last.id}`;
+      const settingsRow = after ? null : settings.results[0];
+      return `{"mode":"${snapshot ? 'snapshot' : 'delta'}","cursor":${seq.results[0]?.seq ?? 0},"records":[${rows.map(rowJson).join(',')}],`
+        + `"settings":${settingsRow ? settingsRow.data : 'null'},"settingsVersion":${settingsRow?.version ?? 0},"next":${JSON.stringify(next)}}`;
+    },
+
     async versions(keys) {
       if (!keys.length) return new Map();
-      const { results } = await db.prepare(`
-        SELECT collection, id, version FROM records
-        WHERE tenant_id = ?1 AND (collection || '/' || id) IN (SELECT value FROM json_each(?2))`)
-        .bind(tenantId, JSON.stringify(keys)).all();
-      return new Map(results.map((row) => [`${row.collection}/${row.id}`, row.version]));
+      const versions = new Map();
+      for (let start = 0; start < keys.length; start += 2000) {
+        const pairs = keys.slice(start, start + 2000).map((key) => {
+          const [c, i] = splitToken(key, 2);
+          return { c, i };
+        });
+        const { results } = await db.prepare(`
+          SELECT r.collection, r.id, r.version FROM json_each(?2) AS j CROSS
+          JOIN records r ON r.tenant_id = ?1 AND r.collection = json_extract(j.value, '$.c') AND r.id = json_extract(j.value, '$.i')`)
+          .bind(tenantId, JSON.stringify(pairs)).all();
+        for (const row of results) versions.set(`${row.collection}/${row.id}`, row.version);
+      }
+      return versions;
     },
 
     /**
@@ -279,6 +350,7 @@ export function tenantRepo(db, tenantId) {
         statements.push(db.prepare(UPSERT_RECORDS).bind(tenantId, iso(now), userId, JSON.stringify(chunk)));
       }
       if (settings) statements.push(db.prepare(UPSERT_SETTINGS).bind(tenantId, JSON.stringify(settings), iso(now)));
+      statements.push(...indexStatements(db, tenantId, { contactIds: idsOf(rows, 'contacts'), activityIds: idsOf(rows, 'activities') }));
       statements.push(db.prepare(`SELECT collection, id, version, deleted FROM records
         WHERE tenant_id = ?1 AND seq = (SELECT seq FROM tenants WHERE id = ?1)`).bind(tenantId));
       statements.push(db.prepare('SELECT seq FROM tenants WHERE id = ?1').bind(tenantId));
@@ -300,6 +372,7 @@ export function tenantRepo(db, tenantId) {
           WHERE tenant_id = ?1 AND deleted = 0`).bind(tenantId, iso(now), userId),
         db.prepare(UPSERT_SETTINGS).bind(tenantId, JSON.stringify(settings), iso(now)),
         db.prepare('SELECT seq FROM tenants WHERE id = ?1').bind(tenantId),
+        ...clearIndexStatements(db, tenantId),
       ]);
       return { cursor: results[3].results[0].seq, removed: results[1].meta.changes };
     },

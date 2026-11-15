@@ -1,0 +1,271 @@
+import { HttpError, json, readJson } from './http.js';
+import { tenantRepo } from './repo.js';
+import { indexStatements, reindexPage } from './lead-index.js';
+import { LEAD_STATUSES, normalizeLeadFilter } from '../js/lead-filter.js';
+
+const MAX_LIMIT = 200;
+const MAX_BULK = 50_000;
+const BULK_CHUNK = 5000;
+
+const SORTS = {
+  name: 'l.name COLLATE NOCASE',
+  company: 'l.company_name COLLATE NOCASE',
+  created: 'l.created_at',
+  lastTouch: 'l.last_touch_at',
+  nextDue: 'l.next_due_at',
+  score: 'l.score',
+  touches: 'l.touch_count',
+};
+
+const inJson = '(SELECT value FROM json_each(?))';
+const tagged = (table, column) => `EXISTS (SELECT 1 FROM ${table} t WHERE t.tenant_id = l.tenant_id AND t.contact_id = l.contact_id AND t.${column}`;
+
+/** Turns a search box entry into an FTS5 query where every word must match as a prefix. */
+export function ftsQuery(text) {
+  const words = String(text ?? '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  return words.slice(0, 8).map((word) => `"${word}"*`).join(' ');
+}
+
+/**
+ * WHERE clause for a lead filter (see js/lead-filter.js). Always scoped to one tenant; values are only ever bound,
+ * never interpolated. Lists go in as one JSON parameter each, which keeps the statement under D1's parameter limit.
+ */
+export function leadWhere(tenantId, rawFilter, { userId = null } = {}) {
+  const filter = normalizeLeadFilter(rawFilter);
+  const where = ['l.tenant_id = ?'];
+  const params = [tenantId];
+  const add = (sql, ...values) => {
+    where.push(sql);
+    params.push(...values);
+  };
+  const list = (values) => JSON.stringify(values);
+
+  const match = ftsQuery(filter.q);
+  if (match) add('l.rid IN (SELECT rowid FROM lead_fts WHERE lead_fts MATCH ?)', match);
+  for (const tag of filter.tagsAll) add(`${tagged('lead_tags', 'tag_id')} = ?)`, tag);
+  if (filter.tagsAny.length) add(`${tagged('lead_tags', 'tag_id')} IN ${inJson})`, list(filter.tagsAny));
+  if (filter.tagsNone.length) add(`NOT ${tagged('lead_tags', 'tag_id')} IN ${inJson})`, list(filter.tagsNone));
+  if (filter.lists.length) add(`${tagged('lead_lists', 'list_id')} IN ${inJson})`, list(filter.lists));
+
+  if (filter.owners.length) {
+    const ids = filter.owners.filter((id) => id !== 'none').map((id) => (id === 'me' ? userId : id)).filter(Boolean);
+    const parts = [];
+    if (ids.length) parts.push(`l.owner_id IN ${inJson}`);
+    if (filter.owners.includes('none')) parts.push('l.owner_id IS NULL');
+    if (parts.length) add(`(${parts.join(' OR ')})`, ...(ids.length ? [list(ids)] : []));
+  }
+  if (filter.leadStatus.length) add(`l.lead_status IN ${inJson}`, list(filter.leadStatus));
+  if (filter.status.length) add(`l.status IN ${inJson}`, list(filter.status));
+  if (filter.has.includes('email')) where.push("l.email != ''");
+  if (filter.has.includes('phone')) where.push("l.phone != ''");
+  if (filter.has.includes('linkedin')) where.push("l.linkedin != ''");
+  if (filter.touched === 'never') where.push('l.touch_count = 0');
+  if (filter.touched === 'yes') where.push('l.touch_count > 0');
+  if (filter.lastTouchBefore) add('l.last_touch_at < ?', filter.lastTouchBefore);
+  if (filter.lastTouchAfter) add('l.last_touch_at >= ?', filter.lastTouchAfter);
+  if (filter.dnc === 'exclude') where.push('l.do_not_contact = 0');
+  if (filter.dnc === 'only') where.push('l.do_not_contact = 1');
+  if (filter.source) add('l.source = ?', filter.source);
+  if (filter.importBatch) add('l.import_batch_id = ?', filter.importBatch);
+  if (filter.scoreMin != null) add('l.score >= ?', filter.scoreMin);
+  return { sql: where.join(' AND '), params };
+}
+
+function readFilter(url) {
+  const raw = url.searchParams.get('f');
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new HttpError(400, 'bad_filter', 'That filter could not be read');
+  }
+}
+
+function leadRow(row) {
+  return {
+    id: row.contact_id,
+    name: row.name,
+    email: row.email,
+    phone: row.phone,
+    title: row.title,
+    linkedin: row.linkedin,
+    companyId: row.company_id,
+    company: row.company_name,
+    status: row.status,
+    leadStatus: row.lead_status,
+    ownerId: row.owner_id,
+    doNotContact: Boolean(row.do_not_contact),
+    score: row.score,
+    source: row.source,
+    createdAt: row.created_at,
+    touchCount: row.touch_count,
+    lastTouchAt: row.last_touch_at,
+    lastDisposition: row.last_disposition,
+    nextDueAt: row.next_due_at,
+    tags: row.tags ? JSON.parse(row.tags) : [],
+    lists: row.lists ? JSON.parse(row.lists) : [],
+  };
+}
+
+/** GET /api/leads?f=<filter JSON>&sort=name&dir=asc&offset=0&limit=100 */
+export async function searchLeads(ctx) {
+  const { url, db, auth } = ctx;
+  const where = leadWhere(auth.tenantId, readFilter(url), { userId: auth.user.id });
+  const sort = SORTS[url.searchParams.get('sort')] || SORTS.name;
+  const dir = url.searchParams.get('dir') === 'desc' ? 'DESC' : 'ASC';
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 100, 1), MAX_LIMIT);
+  const offset = Math.max(Number(url.searchParams.get('offset')) || 0, 0);
+  const [rows, count] = await db.batch([
+    db.prepare(`SELECT l.*,
+        (SELECT json_group_array(t.tag_id) FROM lead_tags t WHERE t.tenant_id = l.tenant_id AND t.contact_id = l.contact_id) AS tags,
+        (SELECT json_group_array(t.list_id) FROM lead_lists t WHERE t.tenant_id = l.tenant_id AND t.contact_id = l.contact_id) AS lists
+      FROM lead_index l WHERE ${where.sql}
+      ORDER BY ${sort} IS NULL, ${sort} ${dir}, l.contact_id LIMIT ? OFFSET ?`).bind(...where.params, limit, offset),
+    db.prepare(`SELECT COUNT(*) AS n FROM lead_index l WHERE ${where.sql}`).bind(...where.params),
+  ]);
+  const total = count.results[0].n;
+  let needsIndex = false;
+  if (!total && !offset) {
+    // An empty index next to live contacts means this workspace predates the lead tables.
+    const [indexed, contacts] = await db.batch([
+      db.prepare('SELECT 1 FROM lead_index WHERE tenant_id = ?1 LIMIT 1').bind(auth.tenantId),
+      db.prepare("SELECT 1 FROM records WHERE tenant_id = ?1 AND collection = 'contacts' AND deleted = 0 LIMIT 1").bind(auth.tenantId),
+    ]);
+    needsIndex = !indexed.results.length && contacts.results.length > 0;
+  }
+  return json({ rows: rows.results.map(leadRow), total, offset, limit, needsIndex });
+}
+
+/** GET /api/leads/facets?f=<filter JSON>: how the matching leads break down, for the filter rail. */
+export async function leadFacets(ctx) {
+  const { url, db, auth } = ctx;
+  const where = leadWhere(auth.tenantId, readFilter(url), { userId: auth.user.id });
+  const grouped = (column) => db.prepare(`SELECT ${column} AS k, COUNT(*) AS n FROM lead_index l WHERE ${where.sql} GROUP BY ${column}`).bind(...where.params);
+  const joined = (table, column) => db.prepare(`SELECT t.${column} AS k, COUNT(*) AS n FROM ${table} t
+    JOIN lead_index l ON l.tenant_id = t.tenant_id AND l.contact_id = t.contact_id WHERE ${where.sql} GROUP BY t.${column}`).bind(...where.params);
+  const [totals, owners, leadStatus, status, tags, lists] = await db.batch([
+    db.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(l.touch_count = 0), 0) AS never,
+      COALESCE(SUM(l.do_not_contact), 0) AS dnc, COALESCE(SUM(l.email != ''), 0) AS email,
+      COALESCE(SUM(l.phone != ''), 0) AS phone, COALESCE(SUM(l.linkedin != ''), 0) AS linkedin
+      FROM lead_index l WHERE ${where.sql}`).bind(...where.params),
+    grouped('l.owner_id'),
+    grouped('l.lead_status'),
+    grouped('l.status'),
+    joined('lead_tags', 'tag_id'),
+    joined('lead_lists', 'list_id'),
+  ]);
+  const counts = (result, blank = null) => Object.fromEntries(result.results.map((row) => [row.k ?? blank, row.n]));
+  const t = totals.results[0];
+  return json({
+    total: t.total,
+    neverTouched: t.never,
+    doNotContact: t.dnc,
+    has: { email: t.email, phone: t.phone, linkedin: t.linkedin },
+    owners: counts(owners, 'none'),
+    leadStatus: counts(leadStatus),
+    status: counts(status),
+    tags: counts(tags),
+    lists: counts(lists),
+  });
+}
+
+const DATA_SET = (expression) => `json_set(${expression}, '$.updatedAt', ?2)`;
+const addTo = (path) => `CASE
+  WHEN EXISTS (SELECT 1 FROM json_each(data, '${path}') WHERE value = ?5) THEN data
+  WHEN json_type(data, '${path}') = 'array' THEN json_insert(data, '${path}[#]', ?5)
+  ELSE json_set(data, '${path}', json_array(?5)) END`;
+const removeFrom = (path) => `CASE WHEN json_type(data, '${path}') = 'array'
+  THEN json_set(data, '${path}', json((SELECT json_group_array(value) FROM json_each(data, '${path}') WHERE value != ?5)))
+  ELSE data END`;
+
+/** Each bulk action is one JSON edit applied to the stored contact; ?5 is the action's value. */
+const ACTIONS = {
+  assign: { sql: "json_set(data, '$.ownerId', ?5)" },
+  addTag: { sql: addTo('$.tags'), needs: 'tags' },
+  removeTag: { sql: removeFrom('$.tags') },
+  addList: { sql: addTo('$.listIds') },
+  removeList: { sql: removeFrom('$.listIds') },
+  setLeadStatus: { sql: "json_set(data, '$.leadStatus', ?5)" },
+  setDoNotContact: { sql: "json_set(data, '$.doNotContact', json(?5))" },
+};
+
+async function bulkTargets(ctx, body) {
+  if (Array.isArray(body.ids)) {
+    const ids = [...new Set(body.ids.filter((id) => typeof id === 'string' && id))];
+    if (ids.length > MAX_BULK) throw new HttpError(413, 'too_many', `Change at most ${MAX_BULK} leads at a time`);
+    return ids;
+  }
+  if (!body.filter || typeof body.filter !== 'object') throw new HttpError(400, 'bad_target', 'Say which leads to change: ids or a filter');
+  const where = leadWhere(ctx.auth.tenantId, body.filter, { userId: ctx.auth.user.id });
+  const { results } = await ctx.db.prepare(`SELECT l.contact_id FROM lead_index l WHERE ${where.sql} ORDER BY l.name COLLATE NOCASE, l.contact_id LIMIT ?`)
+    .bind(...where.params, MAX_BULK + 1).all();
+  if (results.length > MAX_BULK) throw new HttpError(413, 'too_many', `That matches more than ${MAX_BULK} leads. Narrow the filter first.`);
+  return results.map((row) => row.contact_id);
+}
+
+async function bulkValues(ctx, body) {
+  const repo = tenantRepo(ctx.db, ctx.auth.tenantId);
+  const { action } = body;
+  if (!ACTIONS[action]) throw new HttpError(400, 'bad_action', 'Unknown bulk action');
+  if (action === 'assign') {
+    const wanted = Array.isArray(body.ownerIds) ? body.ownerIds : [body.ownerId ?? null];
+    const members = new Set((await repo.members()).map((member) => member.userId));
+    for (const id of wanted) {
+      if (id !== null && !members.has(id)) throw new HttpError(400, 'bad_owner', 'Leads can only be assigned to people in this workspace');
+    }
+    if (!wanted.length) throw new HttpError(400, 'bad_owner', 'Choose who to assign to');
+    return wanted;
+  }
+  if (action === 'setLeadStatus') {
+    if (!LEAD_STATUSES.includes(body.value)) throw new HttpError(400, 'bad_status', 'Unknown lead status');
+    return [body.value];
+  }
+  if (action === 'setDoNotContact') return [body.value ? 'true' : 'false'];
+  const value = typeof body.value === 'string' ? body.value.trim() : '';
+  if (!value || value.length > 100) throw new HttpError(400, 'bad_value', 'Choose a tag or list');
+  if (ACTIONS[action].needs === 'tags') {
+    const tag = await ctx.db.prepare("SELECT 1 FROM records WHERE tenant_id = ?1 AND collection = 'tags' AND id = ?2 AND deleted = 0")
+      .bind(ctx.auth.tenantId, value).first();
+    if (!tag) throw new HttpError(400, 'bad_value', 'That tag no longer exists');
+  }
+  return [value];
+}
+
+/**
+ * POST /api/leads/bulk { ids | filter, action, value | ownerId | ownerIds }
+ * Edits the stored contacts in place, in one transaction and under one new seq, so every device picks the
+ * change up on its next pull. `ownerIds` splits the leads evenly between several people.
+ */
+export async function bulkLeads(ctx) {
+  const body = await readJson(ctx.request, 4_000_000);
+  const values = await bulkValues(ctx, body);
+  const ids = await bulkTargets(ctx, body);
+  const { db, auth, now } = ctx;
+  if (!ids.length) return json({ updated: 0, cursor: await tenantRepo(db, auth.tenantId).cursor() });
+
+  const groups = values.map(() => []);
+  ids.forEach((id, index) => groups[index % values.length].push(id));
+
+  const update = `UPDATE records SET data = ${DATA_SET(ACTIONS[body.action].sql)}, version = version + 1,
+    seq = (SELECT seq FROM tenants WHERE id = ?1), updated_at = ?2, updated_by = ?3
+    WHERE tenant_id = ?1 AND collection = 'contacts' AND deleted = 0 AND id IN (SELECT value FROM json_each(?4))`;
+  const statements = [db.prepare('UPDATE tenants SET seq = seq + 1 WHERE id = ?1').bind(auth.tenantId)];
+  const updates = [];
+  groups.forEach((group, index) => {
+    for (let start = 0; start < group.length; start += BULK_CHUNK) {
+      updates.push(statements.length);
+      statements.push(db.prepare(update).bind(auth.tenantId, now.toISOString(), auth.user.id, JSON.stringify(group.slice(start, start + BULK_CHUNK)), values[index]));
+    }
+  });
+  statements.push(...indexStatements(db, auth.tenantId, { contactIds: ids }));
+  statements.push(db.prepare('SELECT seq FROM tenants WHERE id = ?1').bind(auth.tenantId));
+  const results = await db.batch(statements);
+  const updated = updates.reduce((sum, index) => sum + results[index].meta.changes, 0);
+  return json({ updated, cursor: results[results.length - 1].results[0].seq });
+}
+
+/** POST /api/leads/reindex { next }: rebuilds one page of the lead tables; repeat until `next` is null. */
+export async function reindexLeads(ctx) {
+  const body = await readJson(ctx.request);
+  return json(await reindexPage(ctx.db, ctx.auth.tenantId, body.next ?? null));
+}

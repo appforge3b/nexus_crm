@@ -12,6 +12,11 @@ export function json(body, { status = 200, cookies = [] } = {}) {
   return new Response(JSON.stringify(body), { status, headers });
 }
 
+/** Sends a body that is already a JSON string. */
+export function rawJson(body, { status = 200 } = {}) {
+  return new Response(body, { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+}
+
 export function empty({ status = 204, cookies = [] } = {}) {
   const headers = new Headers({ 'cache-control': 'no-store' });
   for (const cookie of cookies) headers.append('set-cookie', cookie);

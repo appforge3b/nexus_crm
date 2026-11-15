@@ -48,6 +48,7 @@ import {
 import { templatesFrom } from './messaging.js';
 import { VOICE_LANGUAGES } from './voice.js';
 import { renderSheet } from './sheets.js';
+import { renderOutreach } from './outreach-views.js';
 import { renderCloudDataPanel, renderCloudOverlay, renderWorkspacePanels } from './cloud-views.js';
 import {
   ACTIVITY_COLOR,
@@ -175,6 +176,7 @@ export function renderView(ctx) {
     case 'chronicle': return renderChronicle(ctx);
     case 'radar': return renderRadar(ctx, currency);
     case 'customers': return renderCustomers(ctx, currency);
+    case 'outreach': return renderOutreach(ctx);
     case 'settings': return renderSettings(ctx);
     default: return renderBriefing(ctx, currency);
   }
@@ -1360,7 +1362,7 @@ function renderSettings(ctx) {
 }
 
 const SHORTCUTS = [
-  [['1', '–', '6'], 'Jump to Briefing, Pipeline, Roster, Chronicle, Radar, Customers'],
+  [['1', '–', '7'], 'Jump to Briefing, Pipeline, Roster, Chronicle, Radar, Customers, Outreach'],
   [['N'], 'New item for the current view'],
   [['V'], 'Record a voice note'],
   [['/'], 'Search'],

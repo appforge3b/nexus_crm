@@ -2,6 +2,8 @@ import { emptyDocument } from './store.js';
 import { defaultSettings } from './settings.js';
 
 const PUSH_BATCH = 200;
+const PULL_PAGE = 5000;
+const KEEPALIVE_BYTES = 60_000;
 const PULL_INTERVAL_MS = 60_000;
 const FLUSH_DELAY_MS = 600;
 const CACHE_DELAY_MS = 500;
@@ -188,6 +190,28 @@ export function createSync({
     return flushing;
   }
 
+  /**
+   * Fetches a snapshot or a delta one page at a time and returns it as a single response.
+   * A snapshot is read in key order while other people keep working, so its cursor is the one from the first page:
+   * the next pull then replays anything that changed while the pages were loading.
+   */
+  async function fetchAll() {
+    const base = meta.cursor == null ? `/api/data?limit=${PULL_PAGE}` : `/api/data?limit=${PULL_PAGE}&since=${meta.cursor}`;
+    const first = await api.get(base);
+    if (!first.next) return { response: first, paged: false };
+    const merged = { ...first, records: [...first.records] };
+    // A server that answers a delta request with a snapshot (our cursor was ahead of it) pages as a snapshot.
+    const path = first.mode === 'snapshot' ? `/api/data?limit=${PULL_PAGE}` : base;
+    let page = first;
+    while (page.next) {
+      page = await api.get(`${path}&after=${encodeURIComponent(page.next)}`);
+      for (const record of page.records) merged.records.push(record);
+      if (first.mode === 'delta') merged.cursor = page.cursor;
+    }
+    merged.next = null;
+    return { response: merged, paged: first.mode === 'snapshot' };
+  }
+
   function applySnapshot(response) {
     const doc = emptyDocument();
     meta.versions = {};
@@ -213,11 +237,12 @@ export function createSync({
 
   async function pullOnce() {
     try {
-      const response = await api.get(meta.cursor == null ? '/api/data' : `/api/data?since=${meta.cursor}`);
+      const { response, paged } = await fetchAll();
       const isSnapshot = response.mode === 'snapshot';
       if (isSnapshot) applySnapshot(response);
       else applyDelta(response);
       meta.cursor = response.cursor;
+      if (paged) pullAgain = true;
       synced();
       if (!store?.persisted && cache && (isSnapshot || response.records.length || response.settings)) {
         if (isSnapshot) saveCacheNow();
@@ -264,8 +289,16 @@ export function createSync({
   const onOffline = () => setStatus({ state: 'offline' });
   const onPageHide = () => {
     if (!outbox.length || !isOnline()) return;
-    api.post('/api/changes', { ops: outbox.slice(0, PUSH_BATCH).map(({ op, collection, id, data, baseVersion }) => ({ op, collection, id, data, baseVersion })) }, { keepalive: true })
-      .catch(() => {});
+    // Browsers refuse keepalive requests with large bodies, so send only as many changes as fit; the rest stay queued.
+    const ops = [];
+    let size = 0;
+    for (const { op, collection, id, data, baseVersion } of outbox.slice(0, PUSH_BATCH)) {
+      const item = { op, collection, id, data, baseVersion };
+      size += JSON.stringify(item).length + 1;
+      if (ops.length && size > KEEPALIVE_BYTES) break;
+      ops.push(item);
+    }
+    api.post('/api/changes', { ops }, { keepalive: true }).catch(() => {});
   };
 
   return {

@@ -17,8 +17,8 @@ function key(name, extras = {}) {
 }
 
 describe('keyboard shortcuts', () => {
-  it('maps the number keys to the six views and ignores them while typing', () => {
-    const hashes = ['#/briefing', '#/pipeline', '#/roster', '#/chronicle', '#/radar', '#/customers'];
+  it('maps the number keys to the seven views and ignores them while typing', () => {
+    const hashes = ['#/briefing', '#/pipeline', '#/roster', '#/chronicle', '#/radar', '#/customers', '#/outreach'];
     hashes.forEach((hash, index) => {
       expect(shortcutAction(key(String(index + 1)))).toEqual({ type: 'navigate', hash });
     });

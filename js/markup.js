@@ -15,4 +15,5 @@ export const NAV = [
   ['chronicle', 'Chronicle', '#/chronicle'],
   ['radar', 'Radar', '#/radar'],
   ['customers', 'Customers', '#/customers'],
+  ['outreach', 'Outreach', '#/outreach'],
 ];

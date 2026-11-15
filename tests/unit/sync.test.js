@@ -41,6 +41,33 @@ describe('sync client', () => {
     expect(queued[0]).toMatchObject({ op: 'upsert', id: created.id, baseVersion: 1 });
   });
 
+  it('pulls a large workspace page by page, then replays what changed while the pages loaded', async () => {
+    const server = fakeServer();
+    for (let n = 0; n < 12_000; n += 1) server.seed('contacts', { id: `c${n}`, name: `Lead ${n}` });
+    const { sync, store } = boot(server);
+    const pulls = () => server.calls.filter((call) => call.path.startsWith('/api/data')).map((call) => call.path);
+    sync.start();
+    expect(await sync.ready).toBe(true);
+    await settle();
+    expect(store.recordCount()).toBe(12_000);
+    expect(pulls()).toEqual([
+      '/api/data?limit=5000',
+      '/api/data?limit=5000&after=5000',
+      '/api/data?limit=5000&after=10000',
+      '/api/data?limit=5000&since=12000',
+    ]);
+
+    for (let n = 0; n < 6000; n += 1) server.seed('contacts', { id: `c${n}`, name: `Renamed ${n}` });
+    server.remove('contacts', 'c11999');
+    await sync.pull();
+    expect(pulls().slice(4)).toEqual(['/api/data?limit=5000&since=12000', '/api/data?limit=5000&since=12000&after=5000']);
+    expect(store.recordCount()).toBe(11_999);
+    expect(store.getById('contacts', 'c5999').name).toBe('Renamed 5999');
+    expect(store.getById('contacts', 'c6000').name).toBe('Lead 6000');
+    await sync.pull();
+    expect(pulls().at(-1)).toBe('/api/data?limit=5000&since=18001');
+  });
+
   it('keeps changes made offline in a persisted outbox and sends them after a reload', async () => {
     const server = fakeServer();
     let online = false;

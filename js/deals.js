@@ -28,8 +28,8 @@ function localDate(now) {
 
 /** Customers that already represent the deal's contact or the deal's company. */
 function existingCustomers(store, deal) {
-  const contacts = store.getAll('contacts');
-  const companies = store.getAll('companies');
+  const contacts = store.read('contacts');
+  const companies = store.read('companies');
   const companyId = dealCompanyId(deal, contacts, companies);
   return store.query('customers', (customer) => customer.contactId === deal.contactId
     || (companyId && customerCompanyId(customer, contacts, companies) === companyId));
@@ -70,7 +70,7 @@ export function confirmConversion(store, dealId, accept, { now } = {}) {
   if (!customer) {
     customer = store.create('customers', {
       contactId: deal.contactId,
-      companyId: dealCompanyId(deal, store.getAll('contacts'), store.getAll('companies')),
+      companyId: dealCompanyId(deal, store.read('contacts'), store.read('companies')),
       convertedDealId: deal.id,
       convertedAt: moment.toISOString(),
       satisfactionRating: null,
