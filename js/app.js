@@ -104,6 +104,7 @@ export function createApp({
     importJson: '',
     workbookOps: null,
     mobileStage: 'prospect',
+    expanded: new Set(),
   };
 
   let painted = false;
@@ -167,6 +168,7 @@ export function createApp({
     return {
       route,
       outreach: route.view === 'outreach' ? outreach.view(route) : null,
+      outreachDue: route.view === 'briefing' ? outreach.dueCount() : 0,
       team: outreach.team(),
       now: now(),
       settings: cloud ? { ...store.getSettings(), userName: cloud.firstName() } : store.getSettings(),
@@ -644,7 +646,9 @@ export function createApp({
     if (view === 'pipeline' || view === 'briefing') openModal({ type: 'deal', preset: routePreset() });
     else if (view === 'chronicle') openModal({ type: 'activity', activityType: 'call', preset: routePreset() });
     else if (view === 'customers' && ui.selectedCustomerId) openModal({ type: 'order', customerId: ui.selectedCustomerId });
-    else openModal({ type: 'contact' });
+    else if (view === 'roster' && ui.rosterMode === 'companies') openModal({ type: 'company' });
+    else if (view === 'roster' || view === 'outreach' || view === 'customers') openModal({ type: 'contact' });
+    else return;
     render();
   }
 
@@ -1092,6 +1096,8 @@ export function createApp({
         const desc = el.previousElementSibling;
         const collapsed = desc?.classList.toggle('clamp-2');
         el.textContent = collapsed ? 'Show more' : 'Show less';
+        // Remembered so the entry stays open when the timeline redraws.
+        if (el.dataset.id) ui.expanded[collapsed ? 'delete' : 'add'](el.dataset.id);
         return;
       }
       case 'custom-range':
@@ -1211,7 +1217,7 @@ export function createApp({
       const orphaned = store.query('deals', (deal) => deal.contactId === id && !successor(deal));
       ui.confirm = {
         title: 'Delete contact?',
-        message: deleteContactMessage(contact?.name || 'this contact', orphaned.length),
+        message: deleteContactMessage(contact?.name || 'this contact', orphaned.length, store.query('activities', (item) => item.contactId === id).length),
         yes: 'Delete',
         onYes: () => {
           for (const deal of store.query('deals', (item) => stakeholderEntries(item).some((entry) => entry.contactId === id))) {
@@ -2062,6 +2068,7 @@ export function createApp({
       type: 'import',
       preview: importPreviewText({
         contacts: parsed.contacts.length,
+        companies: Array.isArray(parsed.companies) ? parsed.companies.length : 0,
         deals: parsed.deals.length,
         activities: parsed.activities.length,
         customers: parsed.customers.length,
@@ -2238,6 +2245,23 @@ export function createApp({
       if (!templates[index]) return;
       templates[index][el.dataset.templateName != null ? 'name' : 'body'] = el.value;
       store.updateSettings({ templates });
+      return;
+    }
+    if (el.hasAttribute('data-chron-contact-search')) {
+      // Narrow the contact filter in place, so typing never loses focus or redraws the timeline.
+      const select = el.closest('[data-view]')?.querySelector('[data-field="chronContact"]');
+      if (select) {
+        const needle = el.value.trim().toLowerCase();
+        const selected = select.value;
+        const matches = [];
+        for (const contact of store.read('contacts')) {
+          if (needle && !`${contact.name} ${contact.company || ''}`.toLowerCase().includes(needle)) continue;
+          matches.push(contact);
+          if (matches.length >= 100) break;
+        }
+        select.innerHTML = `<option value="">${needle ? `${matches.length >= 100 ? 'First 100 matches' : `${matches.length} found`}: choose one` : 'All contacts'}</option>`
+          + matches.map((contact) => `<option value="${esc(contact.id)}" ${contact.id === selected ? 'selected' : ''}>${esc(contact.name)}${contact.company ? ` · ${esc(contact.company)}` : ''}</option>`).join('');
+      }
       return;
     }
     if (el.matches('[data-search]')) {
@@ -2517,7 +2541,7 @@ export function createApp({
       return;
     }
     if (board && window.matchMedia?.('(max-width: 767px)').matches) {
-      const order = ['prospect', 'qualified', 'proposal', 'negotiation', 'closing', 'won'];
+      const order = ['prospect', 'qualified', 'proposal', 'negotiation', 'closing', 'won', ...(ui.showLost ? ['lost'] : [])];
       const index = order.indexOf(ui.mobileStage);
       ui.mobileStage = order[Math.max(0, Math.min(order.length - 1, index + (dx < 0 ? 1 : -1)))];
       render();
@@ -2545,6 +2569,10 @@ export function createApp({
 
   function onKey(event) {
     if (cloud?.handleKey(event)) return;
+    if (!lastOverlay && outreach.handleKey(event, parseRoute(window.location.hash))) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === 'Escape' && cloud?.closeMenus()) {
       render();
       return;

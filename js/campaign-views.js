@@ -209,8 +209,9 @@ export function renderQueue(view, { tags, now }) {
         <label class="field"><span>Note for the Chronicle</span><input data-queue-note="${esc(current.key)}" data-field="queueNote" value="${esc(current.note)}" placeholder="Optional: what happened"></label>
         <h3>What happened?</h3>
         <div class="queue-outcomes">
-          ${outcomes.map((item) => `<button type="button" class="btn ${item.next === 'advance' ? 'primary' : 'ghost'}" data-action="queue-log" data-disposition="${item.id}" data-outcome="${item.next}">${esc(DISPOSITION_LABELS[item.id])}</button>`).join('')}
+          ${outcomes.map((item, index) => `<button type="button" class="btn ${item.next === 'advance' ? 'primary' : 'ghost'}" data-action="queue-log" data-disposition="${item.id}" data-outcome="${item.next}" title="Alt+${index + 1}">${esc(DISPOSITION_LABELS[item.id])}</button>`).join('')}
         </div>
+        <p class="muted small queue-keys">Keyboard: <kbd>Alt</kbd> + <kbd>1</kbd>–<kbd>${outcomes.length}</kbd> picks an outcome, in the order shown.</p>
         <div class="queue-later">
           <button type="button" class="link-btn" data-action="queue-snooze" data-days="1">Skip until tomorrow</button>
           <button type="button" class="link-btn" data-action="queue-snooze" data-days="7">Skip a week</button>

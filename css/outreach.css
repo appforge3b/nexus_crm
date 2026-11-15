@@ -448,6 +448,43 @@
   font-size: 13px;
 }
 
+.outreach-today {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  width: 100%;
+  margin-bottom: 16px;
+  padding: 14px 18px;
+  background: var(--bg-glass);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid rgba(129, 140, 248, 0.35);
+  border-radius: var(--radius-lg);
+  text-align: left;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.outreach-today:hover {
+  border-color: rgba(129, 140, 248, 0.6);
+  box-shadow: var(--shadow-glow);
+}
+
+.outreach-today span {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.queue-keys kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--glass-border-hover);
+  border-radius: 4px;
+  font: inherit;
+  font-size: 11px;
+}
+
 /* Queue */
 
 .queue-progress {

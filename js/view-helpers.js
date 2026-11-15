@@ -214,7 +214,14 @@ export function companyHint(value, companies) {
 /** Deals selectable for an activity: those the contact is on, or any deal at their company. */
 export function dealSelect(deals, contacts, companies, contactId, dealId) {
   const contactCompany = companyOf(contactById(contacts, contactId), companies)?.id || '';
-  return `<select data-field="deal"><option value="">No deal</option>${deals.map((deal) => {
+  // With many deals, only the ones this contact can be linked to are worth rendering.
+  const shown = deals.length <= PICKER_LIMIT ? deals : deals.filter((deal) => {
+    if (deal.id === dealId) return true;
+    if (!contactId) return false;
+    const companyId = deal.companyId || companyOf(contactById(contacts, deal.contactId), companies)?.id || '';
+    return deal.contactId === contactId || (deal.stakeholders || []).some((item) => item.contactId === contactId) || (companyId && companyId === contactCompany);
+  }).slice(0, PICKER_LIMIT);
+  return `<select data-field="deal"><option value="">No deal</option>${shown.map((deal) => {
     const people = [deal.contactId, ...(deal.stakeholders || []).map((item) => item.contactId)];
     const companyId = deal.companyId || companyOf(contactById(contacts, deal.contactId), companies)?.id || '';
     const mismatch = contactId && !people.includes(contactId) && !(companyId && companyId === contactCompany);

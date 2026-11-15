@@ -248,6 +248,19 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
   return {
     state,
 
+    dueCount: () => campaigns.dueCount(),
+
+    /** Alt+1…9 on the Queue picks the matching outcome button, so a touch can be logged without the mouse. */
+    handleKey(event, route) {
+      if (route.view !== 'outreach' || route.params.tab !== 'queue' || !event.altKey || event.ctrlKey || event.metaKey) return false;
+      const digit = /^Digit([1-9])$/.exec(event.code || '')?.[1] ?? (/^[1-9]$/.test(event.key) ? event.key : null);
+      if (!digit) return false;
+      const button = document.querySelectorAll('[data-view="outreach"] [data-action="queue-log"]')[Number(digit) - 1];
+      if (!button) return false;
+      campaigns.handleAction('queue-log', button);
+      return true;
+    },
+
     /** The people leads can be assigned to. Empty outside a cloud workspace. */
     team() {
       loadMembers();
@@ -371,6 +384,12 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     },
 
     handleChange(el) {
+      if (el.dataset.field === 'suppression') {
+        const entries = [...new Set(el.value.split(/[\n,;]/).map((line) => line.trim().toLowerCase().replace(/^@/, '')).filter(Boolean))];
+        store.updateSettings({ suppression: entries });
+        toast('success', entries.length ? `Never-contact list saved (${entries.length})` : 'Never-contact list cleared');
+        return true;
+      }
       if (importer.handleChange(el)) return true;
       if (campaigns.handleChange(el)) return true;
       if (el.dataset.leadSelect) {

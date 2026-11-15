@@ -57,6 +57,7 @@ export function createSync({
   timers = globalThis,
   isOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false,
   onRejected = () => {},
+  onConflicts = () => {},
 }) {
   let store = null;
   let outbox = readJson(storage, outboxKey(tenantId), []);
@@ -172,6 +173,7 @@ export function createSync({
       saveOutbox();
       saveMeta();
       if (result.rejected?.length) onRejected(result.rejected);
+      if (result.conflicts?.length) onConflicts(result.conflicts);
     }
   }
 

@@ -314,6 +314,47 @@ Once a deal is marked **Won**, the account transitions to **Customer HQ** for po
 
 ---
 
+### View 7: Outreach (`#outreach` / Hotkey: `7`)
+
+Outreach is for working a large list of prospects: bring the list in, slice it, release it to the team in batches, and work it one lead at a time. It has four tabs.
+
+#### Leads
+- **Table of every lead** with company, tags, owner, status and last contact. Click a column heading to sort.
+- **Filter rail** with a live count beside each option: never contacted, has email / phone / LinkedIn, owner, lead status, lists and tags. Click a tag to require it; use the small × beside it to leave those leads out.
+- **Search** matches the start of any word in the name, company, email or title.
+- **Saved views:** once filters are applied, choose **Save this view** and name it. It appears as a chip above the table and can be used as a campaign's audience. The filters also live in the page link, so a view can be bookmarked or shared.
+- **Bulk changes:** tick leads (or tick the heading box, then **Select all N that match**) to assign an owner, share leads evenly across the team, add or remove a tag, add to a list or campaign, set the status, or mark do not contact. Changes to more than 25 leads ask for confirmation first.
+
+#### Import
+1. Choose a `.csv` or `.xlsx` file with a header row and one lead per row. Any column layout works.
+2. Confirm what each column is. NEXUS guesses from the headers; columns it doesn't recognise are kept as extra fields on the lead unless you choose **Do not import**.
+3. Optionally apply tags, a list, an owner and a source to every lead in the file.
+4. Review the counts (new, updated, repeats merged, skipped) before anything is saved, then import.
+
+People already in the workspace are matched by email, then phone, then name and company. A match only fills in blanks and adds tags and lists; it never overwrites what is recorded. Addresses on the **Never contact** list (Settings) are skipped. Each import is listed under **Recent imports** with **View leads** and **Undo**; undo removes only leads nobody has worked since. In the business app, importing is limited to admins and owners.
+
+#### Campaigns
+A campaign is a sequence of touches for a group of leads.
+- **Setup:** name, goal, who it is for (all leads, a saved view or a list) and touches per person per day.
+- **Sequence:** up to 12 steps, each with a day, a channel (email, call or LinkedIn), a message or call script and an optional note to the team. Messages can use `{firstName}`, `{name}`, `{company}`, `{title}`, `{website}`, `{myName}` and `{field:Column name}` for extra imported fields.
+- **Waves:** **Release next wave** adds the next batch of leads, best score first, skipping anyone already in the campaign, marked do not contact, or closed out. The panel shows the touches still owed and roughly how many working days that is.
+- **Results:** a funnel from enrolled to meeting booked, touches and positive replies per step, and a per-person table.
+
+A campaign must be **started** before its leads appear in anyone's queue, and can be paused at any time.
+
+#### Queue
+The Queue lists the touches due for you today, oldest first, one lead at a time.
+- The lead's details, extra fields and earlier touches are on one side; the step and its filled-in message are on the other. Edit the message before sending if you want to personalise it.
+- One button opens your email with the subject and body filled in, dials the number, or opens the LinkedIn profile. NEXUS does not send anything itself.
+- Then choose what happened. **Sent**, **No answer**, **Left voicemail** and **Spoke, follow up** move the lead to the next step. **Replied**, **Interested**, **Meeting booked**, **Not interested** and **Wrong person or bad details** stop the sequence and set the lead's status. Every outcome is saved to the Chronicle.
+- `Alt` + `1`–`9` picks an outcome from the keyboard, in the order shown.
+- **Skip until tomorrow**, **Skip a week** and **Do not contact** are below the outcomes.
+- After **Interested** or **Meeting booked**, NEXUS offers to create a Pipeline deal for that person.
+
+Leads with no owner appear in everyone's queue, so assign owners before releasing a wave to a team. The Briefing shows a card when you have outreach touches due today.
+
+---
+
 ### Reaching Customers: Message, Call, and Voice Notes
 
 These three actions are available across the app: on contacts, companies, deals, Customer HQ, Briefing priorities, and Chronicle steps.
