@@ -112,3 +112,28 @@ describe('carrying tag and company changes through to every lead', () => {
     expect((await post(owner, '/api/leads/cascade', { kind: 'companyRenamed', companyId: 'co1', name: ' ' })).status).toBe(400);
   });
 });
+
+describe('bulk do-not-contact', () => {
+  it('stops the lead in the campaigns it was active or paused in', async () => {
+    const { owner } = await tenantWithOwner('Next Website', 'owner@gmail.com');
+    const outreach = {
+      a: { step: 1, state: 'active', nextDueAt: '2026-12-12' },
+      b: { step: 0, state: 'paused', nextDueAt: '2026-12-15' },
+      c: { step: 3, state: 'finished', nextDueAt: null },
+    };
+    await post(owner, '/api/changes', { ops: [upsert('contacts', contact('c1', 'In campaigns', { outreach })), upsert('contacts', contact('c2', 'No campaigns'))] });
+    expect((await bulk(owner, { ids: ['c1', 'c2'], action: 'setDoNotContact', value: true })).body.updated).toBe(2);
+
+    expect(await stored('c1')).toMatchObject({
+      doNotContact: true,
+      outreach: {
+        a: { step: 1, state: 'stopped', nextDueAt: null, stoppedReason: 'do_not_contact' },
+        b: { step: 0, state: 'stopped', nextDueAt: null, stoppedReason: 'do_not_contact' },
+        c: { step: 3, state: 'finished', nextDueAt: null },
+      },
+    });
+    expect(await stored('c2')).toMatchObject({ doNotContact: true });
+    const { results } = await env.DB.prepare("SELECT campaign_id, state FROM lead_campaigns WHERE contact_id = 'c1' ORDER BY campaign_id").all();
+    expect(results).toEqual([{ campaign_id: 'a', state: 'stopped' }, { campaign_id: 'b', state: 'stopped' }, { campaign_id: 'c', state: 'finished' }]);
+  });
+});

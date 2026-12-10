@@ -77,3 +77,29 @@ describe('leads a device keeps in a large workspace', () => {
     sync.stop();
   });
 });
+
+describe('paging through a pull', () => {
+  it('starts again from a snapshot when the workspace changes kind between pages', async () => {
+    const rec = (id) => ({ collection: 'contacts', id, version: 1, deleted: false, data: lead(id, id) });
+    localStorage.setItem('nexus:t:tnt_x:sync', JSON.stringify({ cursor: 5, versions: {}, scope: 'full', lastSyncedAt: null }));
+    const responses = [
+      { mode: 'delta', scope: 'full', cursor: 6, next: 'p2', settings: null, records: [rec('a')] },
+      { mode: 'snapshot', scope: 'working', cursor: 9, next: 'p2', settings: null, records: [rec('b')] },
+      { mode: 'snapshot', scope: 'working', cursor: 9, next: null, settings: null, records: [rec('c')] },
+    ];
+    const { sync, store } = boot(responses);
+    sync.start();
+    expect(await sync.ready).toBe(true);
+    expect(store.getAll('contacts').map((item) => item.id)).toEqual(['c']);
+    expect(sync.scope()).toBe('working');
+    sync.stop();
+  });
+
+  it('gives up instead of looping when the server keeps handing back the same page link', async () => {
+    const stuck = { mode: 'snapshot', scope: 'full', cursor: 3, next: 'same', settings: null, records: [] };
+    const { sync } = boot([stuck, stuck, stuck, stuck]);
+    sync.start();
+    expect(await sync.ready).toBe(false);
+    sync.stop();
+  });
+});

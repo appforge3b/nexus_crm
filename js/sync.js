@@ -240,7 +240,7 @@ export function createSync({
    * A snapshot is read in key order while other people keep working, so its cursor is the one from the first page:
    * the next pull then replays anything that changed while the pages were loading.
    */
-  async function fetchAll() {
+  async function fetchAll(restarted = false) {
     // `scope=auto` lets the server send a large workspace only the leads in play; `have` tells it which kind of
     // copy this device holds, so it can start us again from a snapshot if that no longer matches.
     const snapshotPath = `/api/data?limit=${PULL_PAGE}&scope=auto`;
@@ -251,8 +251,19 @@ export function createSync({
     // A server that answers a delta request with a snapshot (our cursor was ahead of it) pages as a snapshot.
     const path = first.mode === 'snapshot' ? snapshotPath : base;
     let page = first;
+    let last = null;
     while (page.next) {
+      // A page link that repeats means the server is not moving forward: stop instead of asking for it for ever.
+      if (page.next === last) throw new Error('Sync stopped making progress');
+      last = page.next;
       page = await api.get(`${path}&after=${encodeURIComponent(page.next)}`);
+      // The workspace changed kind part-way through (it grew past the size where only leads in play are sent, or its
+      // index finished): the pages no longer belong together. Start again from a clean snapshot.
+      if (page.mode !== first.mode || (page.scope || 'full') !== (first.scope || 'full')) {
+        if (restarted) throw new Error('Sync could not settle on one copy of the workspace');
+        meta.cursor = null;
+        return fetchAll(true);
+      }
       for (const record of page.records) merged.records.push(record);
       if (first.mode === 'delta') merged.cursor = page.cursor;
     }

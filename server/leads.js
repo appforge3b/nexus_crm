@@ -20,6 +20,20 @@ const SORTS = {
   touches: 'l.touch_count',
 };
 
+// Columns that can be empty: leads without a value are listed last whichever way the list is sorted.
+const NULLABLE_SORTS = new Set(['created', 'lastTouch', 'nextDue']);
+
+/**
+ * ORDER BY for the leads list. The "empty values last" term is only added for columns that can be empty: putting it
+ * in front of name or company stops the database using the index on that column, so every page of the default
+ * view would read and sort the whole workspace.
+ */
+export function leadOrder(sortKey, direction) {
+  const key = SORTS[sortKey] ? sortKey : 'name';
+  const dir = direction === 'desc' ? 'DESC' : 'ASC';
+  return `${NULLABLE_SORTS.has(key) ? `${SORTS[key]} IS NULL, ` : ''}${SORTS[key]} ${dir}, l.contact_id`;
+}
+
 const inJson = '(SELECT value FROM json_each(?))';
 const tagged = (table, column) => `EXISTS (SELECT 1 FROM ${table} t WHERE t.tenant_id = l.tenant_id AND t.contact_id = l.contact_id AND t.${column}`;
 
@@ -118,8 +132,7 @@ function leadRow(row) {
 export async function searchLeads(ctx) {
   const { url, db, auth } = ctx;
   const where = leadWhere(auth.tenantId, readFilter(url), { userId: auth.user.id });
-  const sort = SORTS[url.searchParams.get('sort')] || SORTS.name;
-  const dir = url.searchParams.get('dir') === 'desc' ? 'DESC' : 'ASC';
+  const order = leadOrder(url.searchParams.get('sort'), url.searchParams.get('dir'));
   const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 100, 1), MAX_LIMIT);
   const offset = Math.max(Number(url.searchParams.get('offset')) || 0, 0);
   const [rows, count, indexState] = await db.batch([
@@ -127,7 +140,7 @@ export async function searchLeads(ctx) {
         (SELECT json_group_array(t.tag_id) FROM lead_tags t WHERE t.tenant_id = l.tenant_id AND t.contact_id = l.contact_id) AS tags,
         (SELECT json_group_array(t.list_id) FROM lead_lists t WHERE t.tenant_id = l.tenant_id AND t.contact_id = l.contact_id) AS lists
       FROM lead_index l WHERE ${where.sql}
-      ORDER BY ${sort} IS NULL, ${sort} ${dir}, l.contact_id LIMIT ? OFFSET ?`).bind(...where.params, limit, offset),
+      ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...where.params, limit, offset),
     db.prepare(`SELECT COUNT(*) AS n FROM lead_index l WHERE ${where.sql}`).bind(...where.params),
     // A workspace that predates the lead tables, or whose rebuild was interrupted, is not marked as indexed.
     // Until it is, what this search returns may be only part of the workspace, so the caller is told to finish it.
@@ -193,7 +206,17 @@ const ACTIONS = {
   addList: { sql: addTo('$.listIds') },
   removeList: { sql: removeFrom('$.listIds') },
   setLeadStatus: { sql: "json_set(data, '$.leadStatus', ?5)" },
-  setDoNotContact: { sql: "json_set(data, '$.doNotContact', json(?5))" },
+  // Marking do-not-contact also stops the lead in every campaign it is active or paused in, as doing it one lead
+  // at a time does (doNotContactPatch in js/campaigns.js). Lifting it leaves campaign entries as they are.
+  setDoNotContact: {
+    sql: `CASE WHEN ?5 = 'true' AND json_type(data, '$.outreach') = 'object'
+      THEN json_set(json_set(data, '$.doNotContact', json('true')), '$.outreach', json((
+        SELECT json_group_object(e.key, json(CASE WHEN json_extract(e.value, '$.state') IN ('active', 'paused')
+          THEN json_set(e.value, '$.state', 'stopped', '$.nextDueAt', json('null'), '$.stoppedReason', 'do_not_contact')
+          ELSE e.value END))
+        FROM json_each(data, '$.outreach') e)))
+      ELSE json_set(data, '$.doNotContact', json(?5)) END`,
+  },
   // ?5 is the campaign id and ?6 the starting state. Leads already in the campaign, or marked do-not-contact, are left alone.
   enroll: {
     sql: "json_set(CASE WHEN json_type(data, '$.outreach') = 'object' THEN data ELSE json_set(data, '$.outreach', json('{}')) END, '$.outreach.' || json_quote(?5), json(?6))",

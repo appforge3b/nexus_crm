@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { resetGoogleKeyCache } from '../../server/google.js';
-import { ftsQuery, leadWhere } from '../../server/leads.js';
+import { ftsQuery, leadOrder, leadWhere } from '../../server/leads.js';
 import { addMember, call, contact, google, json, tenantWithOwner } from './helpers.js';
 
 beforeEach(() => {
@@ -150,8 +150,14 @@ describe('lead index and search', () => {
   it('answers the common queries from indexes instead of scanning the workspace', async () => {
     const plan = async (sql, ...params) => (await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...params).all()).results.map((row) => row.detail).join(' | ');
     const byName = leadWhere('tnt_x', {});
-    expect(await plan(`SELECT l.contact_id FROM lead_index l WHERE ${byName.sql} ORDER BY l.name COLLATE NOCASE, l.contact_id LIMIT 100`, ...byName.params))
-      .toMatch(/USING INDEX lead_index_name/);
+    // The ORDER BY the leads list really uses, in both directions and for the company column.
+    for (const [sortKey, index] of [['name', 'lead_index_name'], ['company', 'lead_index_company']]) {
+      for (const dir of ['asc', 'desc']) {
+        const listing = await plan(`SELECT l.contact_id FROM lead_index l WHERE ${byName.sql} ORDER BY ${leadOrder(sortKey, dir)} LIMIT 100`, ...byName.params);
+        expect(listing, `${sortKey} ${dir}`).toMatch(new RegExp(`USING INDEX ${index}`));
+        expect(listing, `${sortKey} ${dir}`).not.toMatch(/TEMP B-TREE FOR ORDER BY/);
+      }
+    }
     const mine = leadWhere('tnt_x', { owners: ['usr_1'] });
     expect(await plan(`SELECT COUNT(*) FROM lead_index l WHERE ${mine.sql}`, ...mine.params)).toMatch(/lead_index_owner/);
     const byTag = leadWhere('tnt_x', { tagsAll: ['t1'] });
