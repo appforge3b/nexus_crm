@@ -4,3 +4,5 @@ dist/
 *.log
 .dev.vars
 .wrangler/
+data/
+__pycache__/

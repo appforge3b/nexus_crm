@@ -211,6 +211,7 @@ A **tenant** is one company's private workspace: its contacts, companies, deals,
 ### Offline and sync
 - The app opens from the local cache instantly, then pulls changes from the server. It pulls again when the tab regains focus, when you come back online, and every 60 seconds.
 - Your edits apply locally right away and are sent in small batches shortly after. Offline, they wait in the outbox (which survives a reload) and a banner says so. They are sent when you reconnect.
+- **Large workspaces sync a working set.** Once a workspace has more than 5,000 contacts (and its lead index is complete), each browser receives every deal, activity, customer and campaign, but only the contacts and companies the team is working: anyone contacted, in a campaign, on a deal or customer, or past the "new" stage. Untouched leads stay on the server and are searched, filtered, bulk-edited and imported there (**Outreach**). Opening a lead from the Leads table fetches it on demand. The rule lives in `server/working-set.js`; the threshold can be changed with the `WORKING_SET_MIN` variable.
 - If two people edit the same record, the last save wins. Changes the server rejects (for example a contact with no name) are reported in a toast.
 
 ### Administration console

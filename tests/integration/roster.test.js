@@ -54,8 +54,9 @@ describe('the roster', () => {
     const tabs = [...view.querySelectorAll('[data-status-tab]')].map((tab) => tab.textContent.replace(/\s+/g, ' ').trim());
     expect(tabs[0]).toMatch(/All\s+2/);
     expect(tabs[1]).toMatch(/Prospects\s+1/);
-    expect(tabs[2]).toMatch(/Customers\s+0/);
-    expect(tabs[3]).toMatch(/Inactive\s+1/);
+    expect(tabs[2]).toMatch(/Active\s+0/);
+    expect(tabs[3]).toMatch(/Customers\s+0/);
+    expect(tabs[4]).toMatch(/Inactive\s+1/);
 
     const card = view.querySelector(`[data-contact-id="${contact.id}"]`);
     expect(card.textContent).toContain('AM');
@@ -104,6 +105,25 @@ describe('the roster', () => {
     click([...dialog.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Delete'));
     expect(app.store.getById('contacts', contact.id)).toBeNull();
     expect(app.store.query('deals', (item) => item.contactId === contact.id)).toHaveLength(0);
+  });
+
+  it('shows 60 people at a time and loads the next page from Load more', () => {
+    app.store.applyChanges(Array.from({ length: 130 }, (_, n) => ({
+      op: 'upsert',
+      collection: 'contacts',
+      id: `lead-${n}`,
+      data: {
+        id: `lead-${n}`, name: `Lead ${String(n).padStart(3, '0')}`, email: '', phone: '', company: '', title: '',
+        tags: [], notes: '', status: 'prospect', source: '',
+      },
+    })));
+    const cards = () => document.querySelectorAll('[data-view="roster"] [data-contact-id]').length;
+    expect(cards()).toBe(60);
+    click('[data-action="load-more-roster"]');
+    expect(cards()).toBe(120);
+    click('[data-action="load-more-roster"]');
+    expect(cards()).toBe(132);
+    expect(document.querySelector('[data-action="load-more-roster"]')).toBeNull();
   });
 
   it('validates and creates a contact from Add Contact', () => {

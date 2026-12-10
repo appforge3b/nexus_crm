@@ -1,3 +1,5 @@
+import { LEAD_STATUSES } from './lead-filter.js';
+
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const HEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const IMPORT_KEYS = ['contacts', 'deals', 'activities', 'customers', 'orders', 'tags'];
@@ -19,7 +21,53 @@ export function validateContact(data, { tags = [] } = {}) {
   if (Array.isArray(data?.tags) && data.tags.some((id) => !known.has(id))) {
     errors.push({ field: 'tags', message: 'Unknown tag' });
   }
+  if (data?.leadStatus != null && !LEAD_STATUSES.includes(data.leadStatus)) errors.push({ field: 'leadStatus', message: 'Unknown lead status' });
+  const linkedin = String(data?.linkedin ?? '').trim();
+  if (linkedin && !/^https?:\/\/\S+$/i.test(linkedin)) errors.push({ field: 'linkedin', message: 'LinkedIn must be a link starting with https://' });
   return errors.length ? fail(errors) : ok(data);
+}
+
+/** A named, hand-picked group of leads. Membership lives on each contact as `listIds`. */
+export function validateList(data, { lists = [] } = {}) {
+  const name = String(data?.name ?? '').trim();
+  if (!name) return fail([{ field: 'name', message: 'List name is required' }]);
+  if (name.length > 80) return fail([{ field: 'name', message: 'List name must be 80 characters or fewer' }]);
+  if (lists.some((list) => list.id !== data?.id && String(list.name).trim().toLowerCase() === name.toLowerCase())) {
+    return fail([{ field: 'name', message: 'A list with that name already exists' }]);
+  }
+  return ok(data);
+}
+
+const CAMPAIGN_STATUSES = ['draft', 'active', 'paused', 'done'];
+const STEP_CHANNELS = ['email', 'call', 'linkedin'];
+
+/** An outreach campaign: who it is for and the sequence of touches each lead gets. */
+export function validateCampaign(data) {
+  const errors = [];
+  const name = String(data?.name ?? '').trim();
+  if (!name) errors.push({ field: 'name', message: 'Campaign name is required' });
+  else if (name.length > 80) errors.push({ field: 'name', message: 'Campaign name must be 80 characters or fewer' });
+  if (data?.status != null && !CAMPAIGN_STATUSES.includes(data.status)) errors.push({ field: 'status', message: 'Unknown campaign status' });
+  const steps = data?.steps;
+  if (!Array.isArray(steps) || steps.length > 12) errors.push({ field: 'steps', message: 'A campaign has between 1 and 12 steps' });
+  else {
+    for (const step of steps) {
+      if (!step || !STEP_CHANNELS.includes(step.channel) || !Number.isInteger(step.dayOffset) || step.dayOffset < 0 || step.dayOffset > 365) {
+        errors.push({ field: 'steps', message: 'Each step needs a channel and a day from 0 to 365' });
+        break;
+      }
+    }
+  }
+  return errors.length ? fail(errors) : ok(data);
+}
+
+/** A saved lead filter: the filter itself plus how to sort the results. */
+export function validateSegment(data) {
+  const name = String(data?.name ?? '').trim();
+  if (!name) return fail([{ field: 'name', message: 'Give this view a name' }]);
+  if (name.length > 60) return fail([{ field: 'name', message: 'Name must be 60 characters or fewer' }]);
+  if (!data.filter || typeof data.filter !== 'object' || Array.isArray(data.filter)) return fail([{ field: 'filter', message: 'Saved view is invalid' }]);
+  return ok(data);
 }
 
 export function validateDeal(data, { contacts = [] } = {}) {
@@ -120,6 +168,12 @@ export function validateRecord(collection, data) {
       return validateOrder(data);
     case 'tags':
       return validateTag(data);
+    case 'lists':
+      return validateList(data);
+    case 'segments':
+      return validateSegment(data);
+    case 'campaigns':
+      return validateCampaign(data);
     case 'customers':
       return ok(data);
     default:

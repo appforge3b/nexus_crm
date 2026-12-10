@@ -1,0 +1,230 @@
+import { esc, icon } from './markup.js';
+import { avatar, emptyState, plural } from './view-helpers.js';
+import { formatRelativeTime } from './format.js';
+import { CAMPAIGN_STATUS_LABELS, CHANNELS, CHANNEL_LABELS, DISPOSITION_LABELS, daysToFinish, dispositionsFor } from './campaigns.js';
+import { LEAD_STATUS_LABELS } from './lead-filter.js';
+
+const number = (value) => Number(value || 0).toLocaleString();
+const CHANNEL_ICON = { email: 'email', call: 'call', linkedin: 'link' };
+const statusPill = (status) => `<span class="lead-status" data-campaign-status="${esc(status)}">${esc(CAMPAIGN_STATUS_LABELS[status] || status)}</span>`;
+
+/* ───────────── Campaigns ───────────── */
+
+function campaignCard({ campaign, stats }) {
+  return `<button type="button" class="campaign-card card glass" data-action="campaign-open" data-id="${esc(campaign.id)}">
+    <span class="campaign-card-head"><strong>${esc(campaign.name)}</strong>${statusPill(campaign.status)}</span>
+    <span class="secondary">${esc(campaign.audience?.label || 'All leads')} · ${plural(campaign.steps.length, 'step')}</span>
+    <span class="campaign-numbers">
+      <span><strong>${number(stats.enrolled)}</strong>enrolled</span>
+      <span><strong>${number(stats.dueToday)}</strong>due today</span>
+      <span><strong>${number(stats.positive)}</strong>positive replies</span>
+      <span><strong>${stats.responseRate}%</strong>response</span>
+    </span>
+  </button>`;
+}
+
+function stepEditor(campaign, step, index) {
+  const attr = `data-campaign-id="${esc(campaign.id)}" data-campaign-step="${index}"`;
+  return `<li class="step-edit" data-step="${index}">
+    <div class="step-edit-head">
+      <span class="step-number">${index + 1}</span>
+      <label>Day <input type="number" min="0" max="365" ${attr} data-key="dayOffset" value="${Number(step.dayOffset) || 0}" aria-label="Step ${index + 1} day"></label>
+      <label>Channel <select ${attr} data-key="channel" aria-label="Step ${index + 1} channel">${CHANNELS.map((channel) => `<option value="${channel}" ${step.channel === channel ? 'selected' : ''}>${CHANNEL_LABELS[channel]}</option>`).join('')}</select></label>
+      ${campaign.steps.length > 1 ? `<button type="button" class="icon-btn tiny" data-action="campaign-remove-step" data-id="${esc(campaign.id)}" data-index="${index}" aria-label="Remove step ${index + 1}">${icon('trash', 14)}</button>` : ''}
+    </div>
+    ${step.channel === 'email' ? `<label class="field"><span>Subject</span><input ${attr} data-key="subject" value="${esc(step.subject || '')}" placeholder="Subject line"></label>` : ''}
+    <label class="field"><span>${step.channel === 'call' ? 'Call script' : 'Message'}</span><textarea rows="4" ${attr} data-key="body" placeholder="Use {firstName}, {company}, {title}, {myName} or {field:City}">${esc(step.body || '')}</textarea></label>
+    <label class="field"><span>Note to the team</span><input ${attr} data-key="instructions" value="${esc(step.instructions || '')}" placeholder="Optional: what to check or say"></label>
+  </li>`;
+}
+
+function results(campaign, stats, team) {
+  const funnel = [
+    ['Enrolled', stats.enrolled], ['Contacted', stats.touched], ['Replied', stats.replied + stats.interested + stats.meeting],
+    ['Interested', stats.interested + stats.meeting], ['Meeting booked', stats.meeting],
+  ];
+  const top = Math.max(1, stats.enrolled);
+  const people = Object.entries(stats.people);
+  const personName = (id) => team.find((member) => member.userId === id)?.name || (id === 'unknown' ? 'Unassigned' : 'Former member');
+  return `<section class="panel glass">
+      <h2>Results</h2>
+      <ul class="funnel">${funnel.map(([label, value]) => `<li><span>${label}</span><span class="funnel-bar"><i style="width:${Math.round((value / top) * 100)}%"></i></span><strong>${number(value)}</strong></li>`).join('')}</ul>
+      <p class="secondary campaign-outcomes">${number(stats.notInterested)} not interested · ${number(stats.badData)} bad details · ${number(stats.finished)} finished with no reply · ${number(stats.active)} still in progress</p>
+      <div class="lead-table-wrap"><table class="lead-table">
+        <thead><tr><th scope="col">Step</th><th scope="col">Touches logged</th><th scope="col">Positive replies</th><th scope="col">Waiting here</th></tr></thead>
+        <tbody>${stats.steps.map((step) => `<tr><td>${step.index + 1}. ${CHANNEL_LABELS[step.channel]}</td><td>${number(step.touches)}</td><td>${number(step.positive)}${step.touches ? ` <span class="muted">(${Math.round((step.positive / step.touches) * 100)}%)</span>` : ''}</td><td>${number(step.waiting)}</td></tr>`).join('')}</tbody>
+      </table></div>
+      ${people.length ? `<h3>By person</h3><div class="lead-table-wrap"><table class="lead-table">
+        <thead><tr><th scope="col">Person</th><th scope="col">Today</th><th scope="col">Total touches</th><th scope="col">Positive replies</th></tr></thead>
+        <tbody>${people.map(([id, person]) => `<tr><td>${esc(team.length ? personName(id) : 'You')}</td><td>${number(person.today)}</td><td>${number(person.touches)}</td><td>${number(person.positive)}</td></tr>`).join('')}</tbody>
+      </table></div>` : ''}
+    </section>`;
+}
+
+function campaignDetail(view, team, remote) {
+  const { campaign, stats } = view.detail;
+  const attr = `data-campaign-id="${esc(campaign.id)}"`;
+  const ref = campaign.audience?.ref || 'all';
+  const option = (value, label) => `<option value="${esc(value)}" ${ref === value ? 'selected' : ''}>${esc(label)}</option>`;
+  const people = Math.max(1, team.length);
+  const perDay = (Number(campaign.dailyCap) || 50) * people;
+  const days = daysToFinish(stats.remainingTouches, perDay);
+  const active = campaign.status === 'active';
+  return `
+    <div class="campaign-detail">
+      <div class="campaign-toolbar">
+        <button type="button" class="btn ghost sm" data-action="campaign-back">${icon('chevron', 14)}All campaigns</button>
+        ${statusPill(campaign.status)}
+        <span class="campaign-toolbar-actions">
+          ${active
+    ? `<button type="button" class="btn ghost sm" data-action="campaign-status" data-id="${esc(campaign.id)}" data-status="paused">Pause</button>`
+    : `<button type="button" class="btn primary sm" data-action="campaign-status" data-id="${esc(campaign.id)}" data-status="active">${campaign.status === 'draft' ? 'Start campaign' : 'Resume'}</button>`}
+          ${campaign.status !== 'done' ? `<button type="button" class="btn ghost sm" data-action="campaign-status" data-id="${esc(campaign.id)}" data-status="done">Finish</button>` : ''}
+          <button type="button" class="btn ghost sm" data-action="campaign-leads" data-id="${esc(campaign.id)}">View leads</button>
+          <button type="button" class="btn ghost sm" data-action="campaign-delete" data-id="${esc(campaign.id)}">Delete</button>
+        </span>
+      </div>
+      ${view.error ? `<p class="field-error" role="alert">${esc(view.error)}</p>` : ''}
+      <section class="panel glass">
+        <h2>Setup</h2>
+        <div class="form-grid">
+          <label class="field wide"><span>Name</span><input ${attr} data-campaign-field="name" data-field="campaignName" value="${esc(campaign.name)}" maxlength="80"></label>
+          <label class="field wide"><span>Goal</span><input ${attr} data-campaign-field="goal" value="${esc(campaign.goal || '')}" placeholder="e.g. Book 20 website audits in November"></label>
+          <label class="field"><span>Who it is for</span><select ${attr} data-campaign-field="audience">
+            ${option('all', 'All leads')}
+            ${view.segments.map((segment) => option(`segment:${segment.id}`, `Saved view: ${segment.name}`)).join('')}
+            ${view.lists.map((list) => option(`list:${list.id}`, `List: ${list.name}`)).join('')}
+          </select><em class="field-hint">Save a view on the Leads tab to use it here.</em></label>
+          <label class="field"><span>Touches per person per day</span><input type="number" min="1" max="1000" ${attr} data-campaign-field="dailyCap" value="${Number(campaign.dailyCap) || 50}"></label>
+        </div>
+      </section>
+      <section class="panel glass">
+        <h2>Sequence</h2>
+        <p class="secondary">Each lead gets these touches in order. A reply, a meeting or a no stops the sequence for that lead.</p>
+        <ol class="step-list">${campaign.steps.map((step, index) => stepEditor(campaign, step, index)).join('')}</ol>
+        ${campaign.steps.length < 12 ? `<button type="button" class="btn ghost sm" data-action="campaign-add-step" data-id="${esc(campaign.id)}">${icon('plus', 14)}Add a step</button>` : ''}
+      </section>
+      <section class="panel glass" data-wave-panel>
+        <h2>Waves</h2>
+        <p class="secondary">Add leads a batch at a time, best score first, so the daily queue stays workable. ${number(stats.enrolled)} enrolled so far${campaign.wave ? ` over ${plural(campaign.wave, 'wave')}` : ''}.</p>
+        <div class="wave-controls">
+          <label>Leads per wave <input type="number" min="1" max="1000" ${attr} data-campaign-field="waveSize" value="${Number(campaign.waveSize) || 50}"></label>
+          ${remote ? `<label>For <select data-wave-for>
+            <option value="me" ${view.waveFor === 'me' ? 'selected' : ''}>My leads</option>
+            ${team.length > 1 ? `<option value="each" ${view.waveFor === 'each' ? 'selected' : ''}>Each person's own leads</option>` : ''}
+            <option value="anyone" ${view.waveFor === 'anyone' ? 'selected' : ''}>Any lead in the audience</option>
+          </select></label>` : ''}
+          <button type="button" class="btn primary" data-action="campaign-wave" data-id="${esc(campaign.id)}" ${view.busy ? 'disabled' : ''}>${view.busy ? 'Adding…' : 'Release next wave'}</button>
+        </div>
+        <p class="muted" data-forecast>${stats.remainingTouches
+    ? `${number(stats.remainingTouches)} touches still owed. At ${number(perDay)} a day${people > 1 ? ` across ${people} people` : ''}, that is about ${plural(days, 'working day')}.`
+    : 'No touches waiting. Release a wave to fill the queue.'}</p>
+      </section>
+      ${results(campaign, stats, team)}
+    </div>`;
+}
+
+export function renderCampaigns(view, { team, remote }) {
+  if (view.detail) return campaignDetail(view, team, remote);
+  return `
+    <div class="campaign-list-head">
+      <p class="secondary">A campaign is a sequence of touches for a group of leads. Release leads in waves, then work them from the Queue.</p>
+      <button type="button" class="btn primary" data-action="campaign-new">${icon('plus', 16)}New campaign</button>
+    </div>
+    ${view.list.length
+    ? `<div class="campaign-grid">${view.list.map(campaignCard).join('')}</div>`
+    : emptyState('outreach', 'No campaigns yet.', 'Create one, choose who it is for, and release the first wave.')}`;
+}
+
+/* ───────────── Queue ───────────── */
+
+function reachButton(current) {
+  const { contact, step, subject, message } = current;
+  if (step.channel === 'email') {
+    if (!contact.email) return '<p class="muted">No email address on file. Add one, or log “Wrong person or bad details”.</p>';
+    const href = `mailto:${encodeURIComponent(contact.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
+    return `<a class="btn primary" data-reach="email" href="${esc(href)}">${icon('email', 16)}Open in email</a>`;
+  }
+  if (step.channel === 'call') {
+    if (!contact.phone) return '<p class="muted">No phone number on file. Add one, or log “Wrong person or bad details”.</p>';
+    return `<a class="btn primary" data-reach="call" href="tel:${esc(String(contact.phone).replace(/[^\d+]/g, ''))}">${icon('call', 16)}Call ${esc(contact.phone)}</a>`;
+  }
+  const href = contact.linkedin || `https://www.linkedin.com/search/results/all/?keywords=${encodeURIComponent([contact.name.replace(/\s*\(office\)$/i, ''), contact.company].filter(Boolean).join(' '))}`;
+  return `<a class="btn primary" data-reach="linkedin" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${icon('link', 16)}${contact.linkedin ? 'Open LinkedIn profile' : 'Find on LinkedIn'}</a>
+    <button type="button" class="btn ghost" data-action="queue-copy">${icon('copy', 16)}Copy message</button>`;
+}
+
+function leadSide(current, tags, now) {
+  const { contact, company, history } = current;
+  const tagNames = (contact.tags || []).map((id) => tags.find((tag) => tag.id === id)).filter(Boolean);
+  const extras = Object.entries(contact.fields || {});
+  const site = company?.website;
+  return `<aside class="queue-lead glass">
+    <button type="button" class="lead-name" data-link="contact" data-id="${esc(contact.id)}">${avatar(contact.name, 'lg')}<span><strong>${esc(contact.name)}</strong><small>${esc([contact.title, contact.company].filter(Boolean).join(' · '))}</small></span></button>
+    <ul class="info-list">
+      ${contact.email ? `<li>${icon('email', 14)}<span>${esc(contact.email)}</span></li>` : ''}
+      ${contact.phone ? `<li>${icon('call', 14)}<span>${esc(contact.phone)}</span></li>` : ''}
+      ${site ? `<li>${icon('link', 14)}<a href="${esc(/^https?:\/\//i.test(site) ? site : `https://${site}`)}" target="_blank" rel="noopener noreferrer">${esc(site)}</a></li>` : ''}
+      <li>${icon('flag', 14)}<span>${esc(LEAD_STATUS_LABELS[contact.leadStatus] || LEAD_STATUS_LABELS.new)}</span></li>
+    </ul>
+    ${tagNames.length ? `<div class="tags">${tagNames.map((tag) => `<span class="tag" data-tag style="--tag:${esc(tag.color || '#6366f1')}">${esc(tag.name)}</span>`).join('')}</div>` : ''}
+    ${extras.length ? `<dl class="queue-fields">${extras.slice(0, 8).map(([key, value]) => `<div><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : ''}
+    ${contact.notes ? `<p class="queue-notes">${esc(contact.notes)}</p>` : ''}
+    <h3>Earlier touches</h3>
+    ${history.length ? `<ul class="queue-history">${history.map((activity) => `<li><strong>${esc(activity.title)}</strong><small>${esc(formatRelativeTime(activity.date, now))}${activity.outcome ? ` · ${esc(activity.outcome)}` : ''}</small></li>`).join('')}</ul>` : '<p class="muted">None yet. This is the first contact.</p>'}
+  </aside>`;
+}
+
+export function renderQueue(view, { tags, now }) {
+  const { queue, current, done, cap } = view;
+  const win = view.lastWin ? `<div class="queue-win glass" role="status">
+      <span>${icon('bolt', 16)}<strong>${esc(view.lastWin.name)}</strong> is interested. Move them into the Pipeline?</span>
+      <span><button type="button" class="btn primary sm" data-action="queue-create-deal">Create deal</button><button type="button" class="btn ghost sm" data-action="queue-dismiss-win">Not now</button></span>
+    </div>` : '';
+  const progress = `<div class="queue-progress" data-queue-progress>
+      <span><strong>${number(done)}</strong> of ${number(cap)} touches done today</span>
+      <span class="funnel-bar"><i style="width:${Math.min(100, Math.round((done / cap) * 100))}%"></i></span>
+      <span class="muted">${plural(queue.length, 'touch', 'touches')} waiting</span>
+    </div>`;
+  if (!current) {
+    const empty = !view.anyCampaign
+      ? emptyState('outreach', 'Nothing to work yet.', 'Create a campaign and release a wave of leads to fill your queue.', '<button type="button" class="btn primary" data-action="lead-tab" data-id="campaigns">Go to Campaigns</button>')
+      : !view.anyActive
+        ? emptyState('pause', 'No campaign is running.', 'Start or resume a campaign to see its leads here.', '<button type="button" class="btn primary" data-action="lead-tab" data-id="campaigns">Go to Campaigns</button>')
+        : emptyState('check', 'You are done for today.', 'Nothing else is due. Release another wave from Campaigns if you have time for more.');
+    return `${win}${progress}${empty}`;
+  }
+  const { contact, campaign, step, stepIndex } = current;
+  const outcomes = dispositionsFor(step.channel);
+  return `${win}${progress}
+    <div class="queue-layout" data-queue-key="${esc(current.key)}">
+      ${leadSide(current, tags, now)}
+      <section class="queue-step glass">
+        <p class="eyebrow">${esc(campaign.name)} · Step ${stepIndex + 1} of ${campaign.steps.length}${current.overdueDays > 0 ? ` · ${plural(current.overdueDays, 'day')} overdue` : ''}</p>
+        <h2>${icon(CHANNEL_ICON[step.channel], 18)}${CHANNEL_LABELS[step.channel]} ${esc(contact.name.replace(/\s*\(office\)$/i, ''))}</h2>
+        ${step.instructions ? `<p class="queue-instructions">${esc(step.instructions)}</p>` : ''}
+        ${step.channel === 'email' && current.subject ? `<p class="queue-subject"><span class="muted">Subject</span> ${esc(current.subject)}</p>` : ''}
+        <label class="field"><span>${step.channel === 'call' ? 'Call script' : 'Message'}</span><textarea rows="8" data-queue-message="${esc(current.key)}" data-field="queueMessage">${esc(current.message)}</textarea></label>
+        <div class="queue-reach">${reachButton(current)}</div>
+        <label class="field"><span>Note for the Chronicle</span><input data-queue-note="${esc(current.key)}" data-field="queueNote" value="${esc(current.note)}" placeholder="Optional: what happened"></label>
+        <h3>What happened?</h3>
+        <div class="queue-outcomes">
+          ${outcomes.map((item, index) => `<button type="button" class="btn ${item.next === 'advance' ? 'primary' : 'ghost'}" data-action="queue-log" data-disposition="${item.id}" data-outcome="${item.next}" title="Alt+${index + 1}">${esc(DISPOSITION_LABELS[item.id])}</button>`).join('')}
+        </div>
+        <p class="muted small queue-keys">Keyboard: <kbd>Alt</kbd> + <kbd>1</kbd>–<kbd>${outcomes.length}</kbd> picks an outcome, in the order shown.</p>
+        <div class="queue-later">
+          <button type="button" class="link-btn" data-action="queue-snooze" data-days="1">Skip until tomorrow</button>
+          <button type="button" class="link-btn" data-action="queue-snooze" data-days="7">Skip a week</button>
+          <button type="button" class="link-btn danger" data-action="queue-dnc">Do not contact</button>
+        </div>
+      </section>
+    </div>
+    ${queue.length > 1 ? `<section class="panel glass queue-next">
+      <h2>Up next</h2>
+      <ul>${queue.filter((item) => `${item.campaign.id}|${item.contact.id}` !== current.key).slice(0, 12).map((item) => `<li>
+        <button type="button" data-action="queue-pick" data-key="${esc(`${item.campaign.id}|${item.contact.id}`)}">
+          ${icon(CHANNEL_ICON[item.step.channel], 14)}<strong>${esc(item.contact.name)}</strong>
+          <span class="muted">${esc(item.campaign.name)} · step ${item.stepIndex + 1}${item.overdueDays > 0 ? ` · ${plural(item.overdueDays, 'day')} overdue` : ''}</span>
+        </button></li>`).join('')}</ul>
+    </section>` : ''}`;
+}

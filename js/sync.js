@@ -2,6 +2,8 @@ import { emptyDocument } from './store.js';
 import { defaultSettings } from './settings.js';
 
 const PUSH_BATCH = 200;
+const PULL_PAGE = 5000;
+const KEEPALIVE_BYTES = 60_000;
 const PULL_INTERVAL_MS = 60_000;
 const FLUSH_DELAY_MS = 600;
 const CACHE_DELAY_MS = 500;
@@ -55,6 +57,7 @@ export function createSync({
   timers = globalThis,
   isOnline = () => typeof navigator === 'undefined' || navigator.onLine !== false,
   onRejected = () => {},
+  onConflicts = () => {},
 }) {
   let store = null;
   let outbox = readJson(storage, outboxKey(tenantId), []);
@@ -145,9 +148,46 @@ export function createSync({
     setStatus({ state: 'online', error: null, lastSyncedAt: meta.lastSyncedAt });
   }
 
+  let mergedSincePull = false;
+
+  /**
+   * Leads this device keeps even though a large workspace would not send them: ones the user opened from the server,
+   * and ones they added by hand (a new lead is untouched, so the server does not count it as being worked yet).
+   * Remembered across reloads, most recent last, and capped so the list cannot grow without limit.
+   */
+  const PIN_LIMIT = 100;
+  const pinsKey = `${metaKey(tenantId)}:pins`;
+  const pinned = new Set(readJson(storage, pinsKey, []));
+  const savePins = () => {
+    try {
+      storage.setItem(pinsKey, JSON.stringify([...pinned]));
+    } catch { /* the pins are a convenience; losing them only means a lead is fetched again when opened */ }
+  };
+  function pin(contactId) {
+    pinned.delete(contactId);
+    pinned.add(contactId);
+    while (pinned.size > PIN_LIMIT) pinned.delete(pinned.values().next().value);
+    savePins();
+  }
+  function unpin(contactId) {
+    if (pinned.delete(contactId)) savePins();
+  }
+
   function record(change) {
+    if (change.collection === 'contacts') {
+      if (change.op === 'delete') unpin(change.id);
+      else if (meta.versions[changeKey(change)] == null) pin(change.id);
+    }
     const entry = { op: change.op, collection: change.collection ?? null, id: change.id ?? null, data: change.data ?? null, key: changeKey(change), n: ++counter };
-    if (change.op === 'upsert') entry.baseVersion = meta.versions[entry.key] ?? null;
+    if (change.op === 'upsert') {
+      entry.baseVersion = meta.versions[entry.key] ?? null;
+      // The fields changed since the last save that reached the server. A queued change with no list is a whole
+      // new record, and stays whole however it is edited before it is sent.
+      const queued = outbox.find((item) => item.key === entry.key);
+      if (Array.isArray(change.fields) && (!queued || (queued.op === 'upsert' && Array.isArray(queued.fields)))) {
+        entry.fields = [...new Set([...(queued?.fields || []), ...change.fields])];
+      }
+    }
     outbox = outbox.filter((item) => item.key !== entry.key);
     outbox.push(entry);
     saveOutbox();
@@ -162,14 +202,17 @@ export function createSync({
       const batch = outbox.slice(0, PUSH_BATCH);
       setStatus({ state: 'syncing' });
       const result = await api.post('/api/changes', {
-        ops: batch.map(({ op, collection, id, data, baseVersion }) => ({ op, collection, id, data, baseVersion })),
+        ops: batch.map(({ op, collection, id, data, baseVersion, fields }) => ({ op, collection, id, data, baseVersion, fields })),
       });
       for (const item of result.results) meta.versions[`${item.collection}/${item.id}`] = item.version;
+      // The server merged some of these into newer records: fetch the merged copies instead of waiting for the next poll.
+      if (result.merged?.length) mergedSincePull = true;
       const sent = new Map(batch.map((item) => [item.key, item.n]));
       outbox = outbox.filter((item) => sent.get(item.key) !== item.n);
       saveOutbox();
       saveMeta();
       if (result.rejected?.length) onRejected(result.rejected);
+      if (result.conflicts?.length) onConflicts(result.conflicts);
     }
   }
 
@@ -184,8 +227,60 @@ export function createSync({
       .finally(() => {
         flushing = null;
         setStatus({});
+        if (mergedSincePull) {
+          mergedSincePull = false;
+          pull();
+        }
       });
     return flushing;
+  }
+
+  /**
+   * Fetches a snapshot or a delta one page at a time and returns it as a single response.
+   * A snapshot is read in key order while other people keep working, so its cursor is the one from the first page:
+   * the next pull then replays anything that changed while the pages were loading.
+   */
+  async function fetchAll(restarted = false) {
+    // `scope=auto` lets the server send a large workspace only the leads in play; `have` tells it which kind of
+    // copy this device holds, so it can start us again from a snapshot if that no longer matches.
+    const snapshotPath = `/api/data?limit=${PULL_PAGE}&scope=auto`;
+    const base = meta.cursor == null ? snapshotPath : `${snapshotPath}&since=${meta.cursor}&have=${meta.scope || 'full'}`;
+    const first = await api.get(base);
+    if (!first.next) return { response: first, paged: false };
+    const merged = { ...first, records: [...first.records] };
+    // A server that answers a delta request with a snapshot (our cursor was ahead of it) pages as a snapshot.
+    const path = first.mode === 'snapshot' ? snapshotPath : base;
+    let page = first;
+    let last = null;
+    while (page.next) {
+      // A page link that repeats means the server is not moving forward: stop instead of asking for it for ever.
+      if (page.next === last) throw new Error('Sync stopped making progress');
+      last = page.next;
+      page = await api.get(`${path}&after=${encodeURIComponent(page.next)}`);
+      // The workspace changed kind part-way through (it grew past the size where only leads in play are sent, or its
+      // index finished): the pages no longer belong together. Start again from a clean snapshot.
+      if (page.mode !== first.mode || (page.scope || 'full') !== (first.scope || 'full')) {
+        if (restarted) throw new Error('Sync could not settle on one copy of the workspace');
+        meta.cursor = null;
+        return fetchAll(true);
+      }
+      for (const record of page.records) merged.records.push(record);
+      if (first.mode === 'delta') merged.cursor = page.cursor;
+    }
+    merged.next = null;
+    return { response: merged, paged: first.mode === 'snapshot' };
+  }
+
+  const pinnedCompany = (companyId) => [...pinned].some((id) => store.peek('contacts', id)?.companyId === companyId);
+
+  /** Fetches one lead and its company from the server and keeps them on this device. */
+  async function adopt(contactId) {
+    const result = await api.get(`/api/leads/${encodeURIComponent(contactId)}`);
+    pin(contactId);
+    for (const item of result.records) meta.versions[`${item.collection}/${item.id}`] = item.version;
+    const pending = new Set(outbox.map((item) => item.key));
+    store.applyRemote({ records: result.records.filter((item) => !pending.has(`${item.collection}/${item.id}`)) });
+    return result.records;
   }
 
   function applySnapshot(response) {
@@ -200,24 +295,45 @@ export function createSync({
     applyOutbox(doc, outbox);
     store.replaceState(doc, { detached: true });
     if (store.persisted) backedByCache = false;
+    // A fresh snapshot of a large workspace leaves out untouched leads: bring back the ones this device keeps.
+    if (response.scope === 'working') {
+      const held = new Set(doc.contacts.map((contact) => contact.id));
+      for (const id of pinned) if (!held.has(id)) adopt(id).catch(() => unpin(id));
+    }
   }
 
   function applyDelta(response) {
     const pending = new Set(outbox.map((item) => item.key));
-    for (const item of response.records) meta.versions[`${item.collection}/${item.id}`] = item.version;
-    store.applyRemote({
-      records: response.records.filter((item) => !pending.has(`${item.collection}/${item.id}`)),
-      settings: response.settings && !pending.has('settings') ? response.settings : null,
-    });
+    const records = [];
+    const reopen = [];
+    for (const item of response.records) {
+      const key = `${item.collection}/${item.id}`;
+      if (!item.evicted) {
+        meta.versions[key] = item.version;
+        if (!pending.has(key)) records.push(item);
+        continue;
+      }
+      // The server no longer sends this lead. Drop our copy, unless the user opened it in this session:
+      // then fetch it again so what they are looking at stays current.
+      delete meta.versions[key];
+      if (pending.has(key)) continue;
+      if (item.collection === 'contacts' && pinned.has(item.id)) reopen.push(item.id);
+      else if (item.collection === 'companies' && pinnedCompany(item.id)) continue;
+      else records.push(item);
+    }
+    store.applyRemote({ records, settings: response.settings && !pending.has('settings') ? response.settings : null });
+    for (const id of reopen) adopt(id).catch(() => {});
   }
 
   async function pullOnce() {
     try {
-      const response = await api.get(meta.cursor == null ? '/api/data' : `/api/data?since=${meta.cursor}`);
+      const { response, paged } = await fetchAll();
       const isSnapshot = response.mode === 'snapshot';
       if (isSnapshot) applySnapshot(response);
       else applyDelta(response);
       meta.cursor = response.cursor;
+      meta.scope = response.scope || 'full';
+      if (paged) pullAgain = true;
       synced();
       if (!store?.persisted && cache && (isSnapshot || response.records.length || response.settings)) {
         if (isSnapshot) saveCacheNow();
@@ -264,8 +380,16 @@ export function createSync({
   const onOffline = () => setStatus({ state: 'offline' });
   const onPageHide = () => {
     if (!outbox.length || !isOnline()) return;
-    api.post('/api/changes', { ops: outbox.slice(0, PUSH_BATCH).map(({ op, collection, id, data, baseVersion }) => ({ op, collection, id, data, baseVersion })) }, { keepalive: true })
-      .catch(() => {});
+    // Browsers refuse keepalive requests with large bodies, so send only as many changes as fit; the rest stay queued.
+    const ops = [];
+    let size = 0;
+    for (const { op, collection, id, data, baseVersion, fields } of outbox.slice(0, PUSH_BATCH)) {
+      const item = { op, collection, id, data, baseVersion, fields };
+      size += JSON.stringify(item).length + 1;
+      if (ops.length && size > KEEPALIVE_BYTES) break;
+      ops.push(item);
+    }
+    api.post('/api/changes', { ops }, { keepalive: true }).catch(() => {});
   };
 
   return {
@@ -295,6 +419,7 @@ export function createSync({
               if (saved.meta && typeof saved.meta === 'object') {
                 meta = {
                   cursor: saved.meta.cursor ?? null,
+                  scope: saved.meta.scope,
                   versions: saved.meta.versions ?? {},
                   lastSyncedAt: saved.meta.lastSyncedAt ?? meta.lastSyncedAt,
                 };
@@ -335,6 +460,9 @@ export function createSync({
       win?.removeEventListener('offline', onOffline);
       win?.removeEventListener('pagehide', onPageHide);
     },
+    /** 'working' when the server sends this device only the leads in play, 'full' when it holds everything. */
+    scope: () => meta.scope || 'full',
+    adopt,
     status: () => status,
     subscribe(listener) {
       listeners.add(listener);
@@ -345,7 +473,7 @@ export function createSync({
      * Sends a large set of upserts straight to the server in batches, bypassing the outbox so the
      * browser never holds two copies. Accepted records are written to the cache in one go.
      */
-    async pushChanges(ops, { onProgress = () => {} } = {}) {
+    async pushChanges(ops, { onProgress = () => {}, keepLocal = () => true } = {}) {
       if (!isOnline()) throw Object.assign(new Error('Connect to the internet to import'), { status: 0 });
       await flush();
       const accepted = [];
@@ -356,7 +484,7 @@ export function createSync({
           const batch = ops.slice(start, start + PUSH_BATCH);
           setStatus({ state: 'syncing' });
           const result = await api.post('/api/changes', {
-            ops: batch.map(({ op, collection, id, data }) => ({ op, collection, id, data, baseVersion: meta.versions[`${collection}/${id}`] ?? null })),
+            ops: batch.map(({ op, collection, id, data, fields }) => ({ op, collection, id, data, fields, baseVersion: meta.versions[`${collection}/${id}`] ?? null })),
           });
           const saved = new Set(result.results.map((item) => `${item.collection}/${item.id}`));
           for (const item of result.results) meta.versions[`${item.collection}/${item.id}`] = item.version;
@@ -370,7 +498,8 @@ export function createSync({
         handleError(error);
         throw Object.assign(error, { saved: accepted.length });
       } finally {
-        store.applyRemote({ records: accepted.map(({ collection, id, data }) => ({ collection, id, data, deleted: false })) });
+        // In a working-set workspace most imported leads are not kept on the device; the next pull brings what belongs here.
+        store.applyRemote({ records: accepted.filter(keepLocal).map(({ collection, id, data }) => ({ collection, id, data, deleted: false })) });
         scheduleCacheSave();
       }
       synced();

@@ -62,6 +62,10 @@ export async function bootCloud({
       onRejected: (items) => app?.notify('error', items.length === 1
         ? `A change couldn't be saved: ${items[0].message}`
         : `${plural(items.length, 'change')} couldn't be saved`),
+      // Last save wins, so say when a save replaced something a teammate had just changed.
+      onConflicts: (items) => app?.notify('info', items.length === 1
+        ? 'A teammate had just edited that record. Your version was saved over theirs.'
+        : `Teammates had just edited ${items.length} of those records. Your versions were saved over theirs.`),
     });
     const store = new Store({ storage, clock, seed: false, storageKey: cacheKey(tenantId), recorder: sync.record });
     sync.attach(store);

@@ -1,4 +1,4 @@
-const VIEWS = new Set(['briefing', 'pipeline', 'roster', 'chronicle', 'radar', 'customers', 'settings']);
+const VIEWS = new Set(['briefing', 'pipeline', 'roster', 'chronicle', 'radar', 'customers', 'outreach', 'settings']);
 
 export function parseRoute(hash) {
   const raw = String(hash ?? '').replace(/^#/, '');

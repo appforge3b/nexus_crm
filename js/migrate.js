@@ -1,4 +1,4 @@
-export const CURRENT_VERSION = 2;
+export const CURRENT_VERSION = 3;
 
 export function companyKey(name) {
   return String(name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -22,7 +22,8 @@ export function migrate(input, { now = new Date(), id = newId } = {}) {
   const state = JSON.parse(JSON.stringify(input));
   const stamp = now.toISOString();
   state.companies = Array.isArray(state.companies) ? state.companies : [];
-  for (const key of ['contacts', 'deals', 'activities', 'customers', 'orders', 'tags']) {
+  // Version 3 adds lead lists and saved segments; lead fields on contacts (owner, status, lists) are optional and read with defaults.
+  for (const key of ['contacts', 'deals', 'activities', 'customers', 'orders', 'tags', 'lists', 'segments', 'campaigns']) {
     if (!Array.isArray(state[key])) state[key] = [];
   }
 
@@ -115,5 +116,5 @@ export function migrate(input, { now = new Date(), id = newId } = {}) {
 }
 
 export function needsMigration(state) {
-  return !state || state.version !== CURRENT_VERSION || !Array.isArray(state.companies);
+  return !state || state.version !== CURRENT_VERSION || !Array.isArray(state.companies) || !Array.isArray(state.lists) || !Array.isArray(state.segments) || !Array.isArray(state.campaigns);
 }

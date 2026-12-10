@@ -14,14 +14,14 @@ function setup(storageData) {
 describe('Store persistence contract', () => {
   it('uses the single localStorage key and the top-level collections', () => {
     expect(STORAGE_KEY).toBe('nexus_data');
-    expect(COLLECTIONS).toEqual(['contacts', 'companies', 'deals', 'activities', 'customers', 'orders', 'tags']);
+    expect(COLLECTIONS).toEqual(['contacts', 'companies', 'deals', 'activities', 'customers', 'orders', 'tags', 'lists', 'segments', 'campaigns']);
   });
 
-  it('starts from empty collections, version 2, and default settings when nothing is stored', () => {
+  it('starts from empty collections, version 3, and default settings when nothing is stored', () => {
     const { store, storage } = setup();
     for (const name of COLLECTIONS) expect(store.getAll(name)).toEqual([]);
     const raw = JSON.parse(storage.getItem(STORAGE_KEY));
-    expect(raw.version).toBe(2);
+    expect(raw.version).toBe(3);
     expect(raw.settings.userName).toBe('there');
     expect(raw.settings.currency).toBe('₹');
     expect(raw.settings.stages.map((stage) => stage.id)).toEqual([
@@ -104,7 +104,7 @@ describe('Store persistence contract', () => {
     const contact = store.create('contacts', { name: 'Priya', status: 'active' });
     const json = store.exportAll();
     const parsed = JSON.parse(json);
-    expect(parsed.version).toBe(2);
+    expect(parsed.version).toBe(3);
     expect(parsed.contacts).toHaveLength(1);
 
     store.create('contacts', { name: 'Other', status: 'prospect' });
@@ -177,5 +177,77 @@ describe('Store persistence contract', () => {
     expect(store.getAll('contacts').some((contact) => contact.name === 'Temporary')).toBe(false);
     expect(store.getAll('contacts').length).toBeGreaterThanOrEqual(6);
     expect(store.getAll('customers').length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('Store at scale', () => {
+  it('runs a transaction as one save and one notification, and keeps lookups right after deletes', () => {
+    const { store, storage } = setup();
+    const a = store.create('contacts', { name: 'A' });
+    const b = store.create('contacts', { name: 'B' });
+    const c = store.create('contacts', { name: 'C' });
+    const events = [];
+    store.subscribe((event) => events.push(event.type));
+    let writes = 0;
+    const setItem = storage.setItem;
+    storage.setItem = (...args) => { writes += 1; return setItem(...args); };
+
+    const result = store.transaction(() => {
+      store.delete('contacts', a.id);
+      store.update('contacts', c.id, { name: 'C2' });
+      store.create('contacts', { name: 'D' });
+      return 'done';
+    });
+    expect(result).toBe('done');
+    expect(events).toEqual(['batch']);
+    expect(writes).toBe(1);
+    expect(store.getById('contacts', a.id)).toBeNull();
+    expect(store.getById('contacts', b.id).name).toBe('B');
+    expect(store.getById('contacts', c.id).name).toBe('C2');
+    expect(store.getAll('contacts').map((item) => item.name)).toEqual(['B', 'C2', 'D']);
+    expect(JSON.parse(storage.getItem(STORAGE_KEY)).contacts).toHaveLength(3);
+
+    store.transaction(() => {});
+    expect(events).toEqual(['batch']);
+    expect(() => store.transaction(() => { store.create('contacts', { name: 'E' }); throw new Error('stop'); })).toThrow('stop');
+    expect(events).toEqual(['batch', 'batch']);
+  });
+
+  it('peeks at a stored record without copying it, and filters before cloning in query', () => {
+    const { store } = setup();
+    const created = store.create('contacts', { name: 'Ravi', tags: ['x'] });
+    store.create('contacts', { name: 'Priya', tags: [] });
+    expect(store.peek('contacts', created.id)).toBe(store.peek('contacts', created.id));
+    expect(store.peek('contacts', 'missing')).toBeNull();
+    const [found] = store.query('contacts', (item) => item.name === 'Ravi');
+    found.tags.push('changed');
+    expect(store.peek('contacts', created.id).tags).toEqual(['x']);
+  });
+
+  it('stops re-serialising a cloud workspace that no longer fits in localStorage until it is replaced', () => {
+    let attempts = 0;
+    let full = false;
+    const storage = memoryStorage();
+    const setItem = storage.setItem;
+    storage.setItem = (key, value) => {
+      attempts += 1;
+      if (full) throw new Error('QuotaExceededError');
+      return setItem(key, value);
+    };
+    const store = new Store({ storage, clock: frozenClock(at(2026, 10, 21, 9)), recorder: () => {} });
+    full = true;
+    store.create('contacts', { name: 'One' });
+    expect(store.persisted).toBe(false);
+    const after = attempts;
+    store.create('contacts', { name: 'Two' });
+    store.update('contacts', store.getAll('contacts')[0].id, { name: 'One b' });
+    expect(attempts).toBe(after);
+    expect(store.getAll('contacts')).toHaveLength(2);
+
+    full = false;
+    store.replaceState({ ...JSON.parse(store.exportAll()) });
+    expect(store.persisted).toBe(true);
+    store.create('contacts', { name: 'Three' });
+    expect(attempts).toBeGreaterThan(after + 1);
   });
 });

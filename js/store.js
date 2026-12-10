@@ -4,7 +4,7 @@ import { validateImport } from './validation.js';
 import { CURRENT_VERSION, migrate, needsMigration } from './migrate.js';
 
 export const STORAGE_KEY = 'nexus_data';
-export const COLLECTIONS = ['contacts', 'companies', 'deals', 'activities', 'customers', 'orders', 'tags'];
+export const COLLECTIONS = ['contacts', 'companies', 'deals', 'activities', 'customers', 'orders', 'tags', 'lists', 'segments', 'campaigns'];
 
 function emptyState() {
   return {
@@ -15,6 +15,9 @@ function emptyState() {
     customers: [],
     orders: [],
     tags: [],
+    lists: [],
+    segments: [],
+    campaigns: [],
     settings: defaultSettings(),
     version: CURRENT_VERSION,
   };
@@ -41,6 +44,10 @@ export class Store {
     this.recorder = recorder;
     this.listeners = new Set();
     this.persisted = false;
+    this.tooLarge = false;
+    this.positions = new Map();
+    this.batchDepth = 0;
+    this.batchDirty = false;
     this.state = this.#load(seed);
     this.#persist();
   }
@@ -76,7 +83,58 @@ export class Store {
     return parsed;
   }
 
+  /** Position of every record in a collection by id, built on first use and dropped when the list is reshaped. */
+  #positionsOf(collection) {
+    let map = this.positions.get(collection);
+    if (!map) {
+      map = new Map(this.state[collection].map((item, index) => [item.id, index]));
+      this.positions.set(collection, map);
+    }
+    return map;
+  }
+
+  #indexOf(collection, id) {
+    return this.#positionsOf(collection).get(id) ?? -1;
+  }
+
+  /** Call after anything that replaces `this.state` or removes records, so stale positions are never used. */
+  #reshaped(collection = null) {
+    if (collection) this.positions.delete(collection);
+    else this.positions.clear();
+  }
+
+  /** After a write: saves and tells listeners, or waits for the end of the surrounding `transaction`. */
+  #changed(event) {
+    if (this.batchDepth) {
+      this.batchDirty = true;
+      return;
+    }
+    this.#persist();
+    this.#notify(event);
+  }
+
+  /**
+   * Runs many creates, updates and deletes as one change: the data is saved once and listeners hear once,
+   * so a bulk edit re-renders the app a single time.
+   */
+  transaction(work) {
+    this.batchDepth += 1;
+    try {
+      return work();
+    } finally {
+      this.batchDepth -= 1;
+      if (!this.batchDepth && this.batchDirty) {
+        this.batchDirty = false;
+        this.#persist();
+        this.#notify({ type: 'batch', collection: null, id: null });
+      }
+    }
+  }
+
   #persist() {
+    // A cloud workspace that has outgrown localStorage is cached in IndexedDB by sync instead; serialising the whole
+    // document on every edit only to have the browser refuse it again would cost time for nothing.
+    if (this.tooLarge) return;
     try {
       this.storage.setItem(this.storageKey, JSON.stringify(this.state));
       this.persisted = true;
@@ -86,6 +144,7 @@ export class Store {
       // sync won't advance a disk cursor without the backing snapshot.
       if (!this.recorder) throw error;
       this.persisted = false;
+      this.tooLarge = true;
       try {
         this.storage.removeItem(this.storageKey);
       } catch { /* ignore */ }
@@ -120,8 +179,14 @@ export class Store {
 
   getById(collection, id) {
     this.#assert(collection);
-    const found = this.state[collection].find((item) => item.id === id);
+    const found = this.state[collection][this.#indexOf(collection, id)];
     return found ? clone(found) : null;
+  }
+
+  /** The stored record itself, for read-only lookups on hot paths. Never mutate the result. */
+  peek(collection, id) {
+    this.#assert(collection);
+    return this.state[collection][this.#indexOf(collection, id)] ?? null;
   }
 
   create(collection, data) {
@@ -133,16 +198,16 @@ export class Store {
       createdAt: now,
       updatedAt: now,
     };
+    this.positions.get(collection)?.set(entity.id, this.state[collection].length);
     this.state[collection].push(entity);
-    this.#persist();
     this.recorder?.({ op: 'upsert', collection, id: entity.id, data: clone(entity) });
-    this.#notify({ type: 'create', collection, id: entity.id });
+    this.#changed({ type: 'create', collection, id: entity.id });
     return clone(entity);
   }
 
   update(collection, id, data) {
     this.#assert(collection);
-    const index = this.state[collection].findIndex((item) => item.id === id);
+    const index = this.#indexOf(collection, id);
     if (index < 0) return null;
     const current = this.state[collection][index];
     const next = {
@@ -153,24 +218,27 @@ export class Store {
       updatedAt: this.clock.now().toISOString(),
     };
     this.state[collection][index] = next;
-    this.#persist();
-    this.recorder?.({ op: 'upsert', collection, id, data: clone(next) });
-    this.#notify({ type: 'update', collection, id });
+    // Which fields this edit really changed, so the server can merge them into a record that has moved on
+    // since this device last saw it instead of saving this whole copy over it.
+    const fields = Object.keys(data).filter((name) => name !== 'id' && name !== 'createdAt' && JSON.stringify(current[name]) !== JSON.stringify(next[name]));
+    this.recorder?.({ op: 'upsert', collection, id, data: clone(next), fields });
+    this.#changed({ type: 'update', collection, id });
     return clone(next);
   }
 
   delete(collection, id) {
     this.#assert(collection);
-    const index = this.state[collection].findIndex((item) => item.id === id);
+    const index = this.#indexOf(collection, id);
     if (index < 0) return false;
     this.state[collection].splice(index, 1);
-    this.#persist();
+    this.#reshaped(collection);
     this.recorder?.({ op: 'delete', collection, id });
-    this.#notify({ type: 'delete', collection, id });
+    this.#changed({ type: 'delete', collection, id });
     return true;
   }
 
   #write(records) {
+    this.#reshaped();
     const positions = new Map();
     for (const change of records) {
       if (!COLLECTIONS.includes(change.collection)) continue;
@@ -210,6 +278,7 @@ export class Store {
       this.#persist();
     } catch (error) {
       this.state = before;
+      this.#reshaped();
       throw Object.assign(new Error('This browser is out of storage space for NEXUS, so nothing was imported. Import a smaller file, or use a cloud workspace.'), { cause: error });
     }
     for (const op of ops) this.recorder?.({ op: 'upsert', collection: op.collection, id: op.id, data: clone(op.data) });
@@ -219,6 +288,8 @@ export class Store {
   replaceState(state, { detached = false } = {}) {
     const source = detached ? state : clone(state);
     this.state = { ...emptyState(), ...source, version: CURRENT_VERSION };
+    this.#reshaped();
+    this.tooLarge = false;
     this.#persist();
     this.#notify({ type: 'sync', collection: null, id: null });
   }
@@ -227,8 +298,10 @@ export class Store {
     return COLLECTIONS.reduce((sum, collection) => sum + this.state[collection].length, 0);
   }
 
+  /** Matching records, cloned. The predicate sees the stored records, so it must only read them. */
   query(collection, filterFn) {
-    return this.getAll(collection).filter(filterFn);
+    this.#assert(collection);
+    return this.state[collection].filter(filterFn).map(clone);
   }
 
   exportAll() {
@@ -244,6 +317,7 @@ export class Store {
     }
     if (!validateImport(parsed).ok) throw new Error('invalid import');
     this.state = needsMigration(parsed) ? migrate(parsed, { now: this.clock.now() }) : parsed;
+    this.#reshaped();
     this.#persist();
     this.#notify({ type: 'import', collection: null, id: null });
   }
@@ -270,12 +344,15 @@ export class Store {
 
   clearAll() {
     this.state = emptyState();
+    this.#reshaped();
+    this.tooLarge = false;
     this.#persist();
     this.#notify({ type: 'clear', collection: null, id: null });
   }
 
   resetDemo() {
     this.state = seedDemoData(this.clock.now());
+    this.#reshaped();
     this.#persist();
     this.#notify({ type: 'reset', collection: null, id: null });
   }

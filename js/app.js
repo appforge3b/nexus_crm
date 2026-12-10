@@ -3,6 +3,7 @@ import { parseRoute } from './router.js';
 import { shortcutAction } from './keyboard.js';
 import { debounce } from './debounce.js';
 import { renderOverlay, renderShell, renderView } from './views.js';
+import { createOutreach } from './outreach.js';
 import { moveDeal, confirmConversion, STAGE_PROBABILITY } from './deals.js';
 import { renameStage, stageLabel } from './settings.js';
 import { companyOf, ensureCompany, indexCompanies, peopleAt, stakeholderEntries } from './companies.js';
@@ -48,7 +49,7 @@ const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 const ANIMATE = typeof navigator !== 'undefined' && !/jsdom/i.test(navigator.userAgent || '');
 const TOAST_ICON = { success: 'bolt', error: 'warning', info: 'chronicle' };
 const cssValue = (value) => String(value).replace(/["\\]/g, '\\$&');
-const FOCUS_ATTRS = ['data-field', 'data-stage-id', 'data-tag-name', 'data-tag-color', 'data-move-stage', 'data-picker-for', 'data-template-name', 'data-template-body', 'data-stakeholder-role', 'data-cloud-field', 'data-member-role'];
+const FOCUS_ATTRS = ['data-field', 'data-stage-id', 'data-tag-name', 'data-tag-color', 'data-move-stage', 'data-picker-for', 'data-template-name', 'data-template-body', 'data-stakeholder-role', 'data-cloud-field', 'data-member-role', 'data-lead-search', 'data-lead-tag-search', 'data-import-option', 'data-import-map', 'data-queue-message', 'data-queue-note', 'data-campaign-step', 'data-campaign-field'];
 
 let stopPrevious = () => {};
 
@@ -101,7 +102,9 @@ export function createApp({
     selectedCustomerId: null,
     tagError: '',
     importJson: '',
+    workbookOps: null,
     mobileStage: 'prospect',
+    expanded: new Set(),
   };
 
   let painted = false;
@@ -145,13 +148,28 @@ export function createApp({
     return store.getSettings().currency || '₹';
   }
 
+  const outreach = createOutreach({
+    store,
+    cloud,
+    render: () => render(),
+    toast: (tone, message) => { pushToast(tone, message); render(); },
+    confirm: (options) => { ui.confirm = options; render(); },
+    navigate: (hash) => go(hash),
+    now: () => now(),
+    openDeal: (contactId) => { openModal({ type: 'deal', preset: { contactId } }); render(); },
+  });
+
   function context() {
     const customers = store.read('customers');
     if (!customers.some((customer) => customer.id === ui.selectedCustomerId)) {
       ui.selectedCustomerId = customers[0]?.id ?? null;
     }
+    const route = parseRoute(window.location.hash);
     return {
-      route: parseRoute(window.location.hash),
+      route,
+      outreach: route.view === 'outreach' ? outreach.view(route) : null,
+      outreachDue: route.view === 'briefing' ? outreach.dueCount() : 0,
+      team: outreach.team(),
       now: now(),
       settings: cloud ? { ...store.getSettings(), userName: cloud.firstName() } : store.getSettings(),
       contacts: store.read('contacts'),
@@ -516,6 +534,12 @@ export function createApp({
     render();
   }
 
+  /** Carries a tag or company change through to leads that are not on this device (large workspaces only). */
+  function cascade(change) {
+    if (!cloud?.cascade) return;
+    cloud.cascade(change).catch(() => pushToast('error', 'That change did not reach every lead. Check your connection and try again.'));
+  }
+
   function pushToast(tone, message, action = null) {
     const id = crypto.randomUUID();
     const item = { id, tone, message, timer: 0, action };
@@ -603,7 +627,7 @@ export function createApp({
     if (!contactId && deal) contactId = deal.contactId;
     if (!contactId && companyId) {
       const company = store.getById('companies', companyId);
-      contactId = peopleAt(company, store.getAll('contacts'), store.getAll('companies'))[0]?.id || '';
+      contactId = peopleAt(company, store.read('contacts'), store.read('companies'))[0]?.id || '';
     }
     return { contactId, dealId: deal ? dealId : '', companyId };
   }
@@ -628,7 +652,9 @@ export function createApp({
     if (view === 'pipeline' || view === 'briefing') openModal({ type: 'deal', preset: routePreset() });
     else if (view === 'chronicle') openModal({ type: 'activity', activityType: 'call', preset: routePreset() });
     else if (view === 'customers' && ui.selectedCustomerId) openModal({ type: 'order', customerId: ui.selectedCustomerId });
-    else openModal({ type: 'contact' });
+    else if (view === 'roster' && ui.rosterMode === 'companies') openModal({ type: 'company' });
+    else if (view === 'roster' || view === 'outreach' || view === 'customers') openModal({ type: 'contact' });
+    else return;
     render();
   }
 
@@ -749,12 +775,6 @@ export function createApp({
       else render();
       return;
     }
-    const loadMoreRoster = target.closest('[data-action="load-more-roster"]');
-    if (loadMoreRoster) {
-      ui.rosterLimit = (ui.rosterLimit || 60) + 60;
-      render();
-      return;
-    }
     const chronStatus = target.closest('[data-chron-status]');
     if (chronStatus) {
       ui.chronicleStatus = chronStatus.dataset.chronStatus;
@@ -846,7 +866,12 @@ export function createApp({
       return;
     }
     if (cloud?.handleAction(action, el)) return;
+    if (outreach.handleAction(action, el)) return;
     switch (action) {
+      case 'load-more-roster':
+        ui.rosterLimit = (ui.rosterLimit || 60) + 60;
+        render();
+        return;
       case 'toast-action': {
         const toast = ui.toasts.find((item) => item.id === el.dataset.toastId);
         clearTimeout(toast?.timer);
@@ -984,7 +1009,8 @@ export function createApp({
       case 'confirm-yes': {
         const run = ui.confirm?.onYes;
         ui.confirm = null;
-        run?.();
+        // A confirmed action may touch many records (a delete and everything linked to it): save and redraw once.
+        if (run) store.transaction(run);
         return;
       }
       case 'convert-yes': {
@@ -1076,6 +1102,8 @@ export function createApp({
         const desc = el.previousElementSibling;
         const collapsed = desc?.classList.toggle('clamp-2');
         el.textContent = collapsed ? 'Show more' : 'Show less';
+        // Remembered so the entry stays open when the timeline redraws.
+        if (el.dataset.id) ui.expanded[collapsed ? 'delete' : 'add'](el.dataset.id);
         return;
       }
       case 'custom-range':
@@ -1189,13 +1217,13 @@ export function createApp({
       };
     } else if (kind === 'contact') {
       const contact = store.getById('contacts', id);
-      const companies = store.getAll('companies');
-      const colleague = peopleAt(companyOf(contact, companies), store.getAll('contacts'), companies).find((person) => person.id !== id);
+      const companies = store.read('companies');
+      const colleague = peopleAt(companyOf(contact, companies), store.read('contacts'), companies).find((person) => person.id !== id);
       const successor = (deal) => stakeholderEntries(deal).find((entry) => entry.contactId !== id)?.contactId;
       const orphaned = store.query('deals', (deal) => deal.contactId === id && !successor(deal));
       ui.confirm = {
         title: 'Delete contact?',
-        message: deleteContactMessage(contact?.name || 'this contact', orphaned.length),
+        message: deleteContactMessage(contact?.name || 'this contact', orphaned.length, store.query('activities', (item) => item.contactId === id).length),
         yes: 'Delete',
         onYes: () => {
           for (const deal of store.query('deals', (item) => stakeholderEntries(item).some((entry) => entry.contactId === id))) {
@@ -1226,13 +1254,14 @@ export function createApp({
       };
     } else if (kind === 'company') {
       const company = store.getById('companies', id);
-      const companies = store.getAll('companies');
-      const people = peopleAt(company, store.getAll('contacts'), companies);
+      const companies = store.read('companies');
+      const people = peopleAt(company, store.read('contacts'), companies);
       ui.confirm = {
         title: 'Delete company?',
         message: `Delete ${company?.name || 'this company'}?${people.length ? ` ${people.length === 1 ? 'Its 1 person stays' : `Its ${people.length} people stay`} in your Roster without a company.` : ''} Deals and history are kept.`,
         yes: 'Delete',
         onYes: () => {
+          cascade({ kind: 'companyRemoved', companyId: id });
           for (const person of people) store.update('contacts', person.id, { companyId: null, company: '' });
           for (const collection of ['deals', 'customers', 'activities']) {
             for (const item of store.query(collection, (record) => record.companyId === id)) store.update(collection, item.id, { companyId: null });
@@ -1264,6 +1293,7 @@ export function createApp({
         message: `Delete the “${tag?.name}” tag${used.length ? ` and remove it from ${used.length} contact${used.length === 1 ? '' : 's'}` : ''}? This cannot be undone.`,
         yes: 'Delete',
         onYes: () => {
+          cascade({ kind: 'tagRemoved', tagId: id });
           for (const contact of used) store.update('contacts', contact.id, { tags: contact.tags.filter((tagId) => tagId !== id) });
           store.delete('tags', id);
           ui.confirm = null;
@@ -1291,8 +1321,13 @@ export function createApp({
         notes: read(dialog, 'notes'),
         status: read(dialog, 'status') || existing?.status || 'prospect',
         source: read(dialog, 'source').trim(),
+        linkedin: read(dialog, 'linkedin').trim(),
+        leadStatus: read(dialog, 'leadStatus') || existing?.leadStatus || 'new',
+        doNotContact: Boolean(dialog.querySelector('[data-field="doNotContact"]')?.checked),
       };
-      const result = validateContact(data, { tags: store.getAll('tags') });
+      const ownerField = dialog.querySelector('[data-field="ownerId"]');
+      if (ownerField) data.ownerId = ownerField.value || null;
+      const result = validateContact(data, { tags: store.read('tags') });
       if (!result.ok) return showFieldErrors(dialog, result.errors);
       ui.modal = null;
       data.companyId = ensureCompany(store, data.company);
@@ -1316,10 +1351,13 @@ export function createApp({
       if (!result.ok) return showFieldErrors(dialog, result.errors);
       ui.modal = null;
       if (existing) {
-        store.update('companies', existing.id, data);
-        if (existing.name !== data.name) {
-          for (const person of store.query('contacts', (contact) => contact.companyId === existing.id)) store.update('contacts', person.id, { company: data.name });
-        }
+        store.transaction(() => {
+          store.update('companies', existing.id, data);
+          if (existing.name !== data.name) {
+            cascade({ kind: 'companyRenamed', companyId: existing.id, name: data.name });
+            for (const person of store.query('contacts', (contact) => contact.companyId === existing.id)) store.update('contacts', person.id, { company: data.name });
+          }
+        });
         pushToast('success', 'Company updated');
         render();
         return;
@@ -1345,7 +1383,7 @@ export function createApp({
         expectedCloseDate: read(dialog, 'expectedCloseDate'),
         notes: read(dialog, 'notes'),
       };
-      const check = validateDeal({ ...data, stage, lostReason: 'pending' }, { contacts: store.getAll('contacts') });
+      const check = validateDeal({ ...data, stage, lostReason: 'pending' }, { contacts: store.read('contacts') });
       if (read(dialog, 'value') === '') check.errors.push({ field: 'value', message: 'Value is required' });
       if (check.errors.length) {
         return showFieldErrors(dialog, check.errors.map((error) => (
@@ -1394,10 +1432,10 @@ export function createApp({
       };
       if (dialog.querySelector('[data-field="channel"]')) data.channel = read(dialog, 'channel');
       else if (type === 'whatsapp') data.channel = 'whatsapp';
-      const result = validateActivity(data, { contacts: store.getAll('contacts'), deals: store.getAll('deals') });
+      const result = validateActivity(data, { contacts: store.read('contacts'), deals: store.read('deals') });
       if (!result.ok) return showFieldErrors(dialog, result.errors);
       ui.modal = null;
-      data.companyId = companyOf(store.getById('contacts', data.contactId), store.getAll('companies'))?.id ?? null;
+      data.companyId = companyOf(store.getById('contacts', data.contactId), store.read('companies'))?.id ?? null;
       if (existing) store.update('activities', existing.id, data);
       else store.create('activities', data);
       pushToast('success', existing ? 'Activity updated' : 'Activity logged');
@@ -1439,7 +1477,7 @@ export function createApp({
   }
 
   function companyIdFor(contactId) {
-    return companyOf(store.getById('contacts', contactId), store.getAll('companies'))?.id ?? null;
+    return companyOf(store.getById('contacts', contactId), store.read('companies'))?.id ?? null;
   }
 
   function firstName(contactId) {
@@ -1563,7 +1601,7 @@ export function createApp({
       duration: existing?.duration ?? null,
       outcome: existing?.outcome || '',
     };
-    const result = validateActivity(data, { contacts: store.getAll('contacts'), deals: store.getAll('deals') });
+    const result = validateActivity(data, { contacts: store.read('contacts'), deals: store.read('deals') });
     if (!result.ok) return showFieldErrors(dialog, result.errors);
     ui.modal = null;
     data.companyId = companyIdFor(data.contactId);
@@ -1732,13 +1770,13 @@ export function createApp({
     const refs = refsOf(el);
     let { contactId } = refs;
     const { dealId, companyId } = refs;
-    const contacts = store.getAll('contacts');
+    const contacts = store.read('contacts');
     const deal = dealId ? store.getById('deals', dealId) : null;
     if (deal && el.dataset.direct !== 'true') {
       const reachable = stakeholderEntries(deal).map((entry) => store.getById('contacts', entry.contactId)).filter((person) => person?.phone);
       contactId = reachable.length > 1 ? '' : reachable[0]?.id || contactId || deal.contactId;
     } else if (!contactId && companyId) {
-      const reachable = peopleAt(store.getById('companies', companyId), contacts, store.getAll('companies')).filter((person) => person.phone);
+      const reachable = peopleAt(store.getById('companies', companyId), contacts, store.read('companies')).filter((person) => person.phone);
       contactId = reachable.length === 1 ? reachable[0].id : '';
     }
     openModal({ type: 'call', contactId, dealId: deal ? dealId : '', companyId });
@@ -1933,7 +1971,7 @@ export function createApp({
       duration: null,
       outcome: '',
     };
-    const result = validateActivity(data, { contacts: store.getAll('contacts'), deals: store.getAll('deals') });
+    const result = validateActivity(data, { contacts: store.read('contacts'), deals: store.read('deals') });
     const errors = description ? result.errors : [{ field: 'description', message: 'Say or type something first' }, ...result.errors];
     if (errors.length) return showFieldErrors(dialog, errors);
     data.companyId = companyIdFor(data.contactId);
@@ -1952,7 +1990,7 @@ export function createApp({
     const view = root.querySelector('[data-view="settings"]');
     const name = view?.querySelector('[data-field="tagName"]')?.value ?? '';
     const color = view?.querySelector('[data-field="tagColor"]')?.value ?? '';
-    const result = validateTag({ name, color }, { tags: store.getAll('tags') });
+    const result = validateTag({ name, color }, { tags: store.read('tags') });
     if (!result.ok) {
       ui.tagError = result.errors[0]?.message || 'Tag name is required';
       render();
@@ -1983,8 +2021,21 @@ export function createApp({
     }
   }
 
+  /** Everything in the workspace. A large workspace keeps only part of it on this device, so ask the server. */
+  async function wholeDocument() {
+    if (!cloud?.partial()) return JSON.parse(store.exportAll());
+    return { ...(await cloud.fullDocument()), version: JSON.parse(store.exportAll()).version };
+  }
+
   function exportBackup() {
-    const json = store.exportAll();
+    if (!cloud?.partial()) return saveBackup(store.exportAll());
+    return wholeDocument().then((doc) => saveBackup(JSON.stringify(doc)), () => {
+      pushToast('error', 'Reconnect to export: the full workspace is read from the server.');
+      render();
+    });
+  }
+
+  function saveBackup(json) {
     const filename = exportFilename(now());
     download(filename, new Blob([json], { type: 'application/json' }), (link) => {
       link.dataset.export = json;
@@ -1998,7 +2049,7 @@ export function createApp({
     const workspace = cloud ? cloud.state.me.tenant.name : '';
     const filename = blank ? 'nexus-import-template.xlsx' : spreadsheetFilename(at, workspace);
     try {
-      const sheets = workbookSheets(JSON.parse(store.exportAll()), { settings: store.getSettings(), blank, workspace, now: at });
+      const sheets = workbookSheets(blank ? JSON.parse(store.exportAll()) : await wholeDocument(), { settings: store.getSettings(), blank, workspace, now: at });
       const bytes = await writeXlsx(sheets, { now: at });
       download(filename, new Blob([bytes], { type: XLSX_TYPE }), (link) => {
         link.workbook = bytes;
@@ -2039,6 +2090,7 @@ export function createApp({
       type: 'import',
       preview: importPreviewText({
         contacts: parsed.contacts.length,
+        companies: Array.isArray(parsed.companies) ? parsed.companies.length : 0,
         deals: parsed.deals.length,
         activities: parsed.activities.length,
         customers: parsed.customers.length,
@@ -2061,6 +2113,11 @@ export function createApp({
 
   async function loadWorkbook(file) {
     if (cloud && !cloud.view().isAdmin) return;
+    if (cloud?.partial()) {
+      pushToast('info', 'This workspace is too large to import from the Excel template. Use Outreach, then Import, which checks for existing leads on the server.');
+      render();
+      return;
+    }
     let workbook;
     try {
       workbook = await readXlsx(await readBytes(file));
@@ -2139,7 +2196,7 @@ export function createApp({
     const contacts = store.read('contacts');
     const resolveCompany = indexCompanies(store.read('companies'));
     if (fieldName === 'addStakeholder') {
-      const deal = store.getById('deals', input.dataset.dealRef || ui.selectedDealId);
+      const deal = store.getById('deals', input.dataset.dealRef || parseRoute(window.location.hash).params.deal);
       if (!deal) return;
       select.innerHTML = renderStakeholderOptions(deal, contacts, resolveCompany, { query: input.value });
       if (input.value.trim()) {
@@ -2180,6 +2237,7 @@ export function createApp({
   function onInput(event) {
     const el = event.target;
     if (cloud?.handleInput(el)) return;
+    if (outreach.handleInput(el)) return;
     if (el.dataset.pickerFor) {
       filterPicker(el.closest('[role="dialog"], [role="alertdialog"], [data-panel]') || document, el);
       return;
@@ -2214,6 +2272,23 @@ export function createApp({
       if (!templates[index]) return;
       templates[index][el.dataset.templateName != null ? 'name' : 'body'] = el.value;
       store.updateSettings({ templates });
+      return;
+    }
+    if (el.hasAttribute('data-chron-contact-search')) {
+      // Narrow the contact filter in place, so typing never loses focus or redraws the timeline.
+      const select = el.closest('[data-view]')?.querySelector('[data-field="chronContact"]');
+      if (select) {
+        const needle = el.value.trim().toLowerCase();
+        const selected = select.value;
+        const matches = [];
+        for (const contact of store.read('contacts')) {
+          if (needle && !`${contact.name} ${contact.company || ''}`.toLowerCase().includes(needle)) continue;
+          matches.push(contact);
+          if (matches.length >= 100) break;
+        }
+        select.innerHTML = `<option value="">${needle ? `${matches.length >= 100 ? 'First 100 matches' : `${matches.length} found`}: choose one` : 'All contacts'}</option>`
+          + matches.map((contact) => `<option value="${esc(contact.id)}" ${contact.id === selected ? 'selected' : ''}>${esc(contact.name)}${contact.company ? ` · ${esc(contact.company)}` : ''}</option>`).join('');
+      }
       return;
     }
     if (el.matches('[data-search]')) {
@@ -2256,6 +2331,7 @@ export function createApp({
   function onChange(event) {
     const el = event.target;
     if (cloud?.handleChange(el)) return;
+    if (outreach.handleChange(el)) return;
     const field = el.dataset.field;
     if ((field === 'import' || field === 'excel-import') && el.files?.[0]) {
       const file = el.files[0];
@@ -2334,7 +2410,7 @@ export function createApp({
     }
     if (el.dataset.tagName) {
       const name = el.value.trim();
-      const tags = store.getAll('tags');
+      const tags = store.read('tags');
       const current = tags.find((tag) => tag.id === el.dataset.tagName);
       if (!name || tags.some((tag) => tag.id !== current?.id && tag.name.toLowerCase() === name.toLowerCase())) {
         pushToast('error', name ? 'A tag with that name already exists' : 'Tag name is required');
@@ -2492,7 +2568,7 @@ export function createApp({
       return;
     }
     if (board && window.matchMedia?.('(max-width: 767px)').matches) {
-      const order = ['prospect', 'qualified', 'proposal', 'negotiation', 'closing', 'won'];
+      const order = ['prospect', 'qualified', 'proposal', 'negotiation', 'closing', 'won', ...(ui.showLost ? ['lost'] : [])];
       const index = order.indexOf(ui.mobileStage);
       ui.mobileStage = order[Math.max(0, Math.min(order.length - 1, index + (dx < 0 ? 1 : -1)))];
       render();
@@ -2520,6 +2596,10 @@ export function createApp({
 
   function onKey(event) {
     if (cloud?.handleKey(event)) return;
+    if (!lastOverlay && outreach.handleKey(event, parseRoute(window.location.hash))) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === 'Escape' && cloud?.closeMenus()) {
       render();
       return;

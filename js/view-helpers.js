@@ -21,7 +21,7 @@ export const ACTIVITY_COLOR = {
   whatsapp: '#22c55e',
   task: '#06b6d4',
 };
-export const ACTIVITY_LABEL = { call: 'Call', email: 'Email', meeting: 'Meeting', note: 'Note', whatsapp: 'WhatsApp', task: 'Task' };
+export const ACTIVITY_LABEL = { call: 'Call', email: 'Email', meeting: 'Meeting', note: 'Note', whatsapp: 'WhatsApp', task: 'Task', linkedin: 'LinkedIn' };
 export const LOG_LABEL = { call: 'Log Call', email: 'Log Email', meeting: 'Log Meeting', note: 'Add Note', whatsapp: 'Log WhatsApp', task: 'Log Task' };
 export const PRIORITIES = ['critical', 'high', 'medium', 'low'];
 export const PRIORITY_LABEL = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' };
@@ -214,7 +214,14 @@ export function companyHint(value, companies) {
 /** Deals selectable for an activity: those the contact is on, or any deal at their company. */
 export function dealSelect(deals, contacts, companies, contactId, dealId) {
   const contactCompany = companyOf(contactById(contacts, contactId), companies)?.id || '';
-  return `<select data-field="deal"><option value="">No deal</option>${deals.map((deal) => {
+  // With many deals, only the ones this contact can be linked to are worth rendering.
+  const shown = deals.length <= PICKER_LIMIT ? deals : deals.filter((deal) => {
+    if (deal.id === dealId) return true;
+    if (!contactId) return false;
+    const companyId = deal.companyId || companyOf(contactById(contacts, deal.contactId), companies)?.id || '';
+    return deal.contactId === contactId || (deal.stakeholders || []).some((item) => item.contactId === contactId) || (companyId && companyId === contactCompany);
+  }).slice(0, PICKER_LIMIT);
+  return `<select data-field="deal"><option value="">No deal</option>${shown.map((deal) => {
     const people = [deal.contactId, ...(deal.stakeholders || []).map((item) => item.contactId)];
     const companyId = deal.companyId || companyOf(contactById(contacts, deal.contactId), companies)?.id || '';
     const mismatch = contactId && !people.includes(contactId) && !(companyId && companyId === contactCompany);

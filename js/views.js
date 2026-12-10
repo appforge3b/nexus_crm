@@ -48,6 +48,8 @@ import {
 import { templatesFrom } from './messaging.js';
 import { VOICE_LANGUAGES } from './voice.js';
 import { renderSheet } from './sheets.js';
+import { renderOutreach } from './outreach-views.js';
+import { LEAD_STATUSES, LEAD_STATUS_LABELS } from './lead-filter.js';
 import { renderCloudDataPanel, renderCloudOverlay, renderWorkspacePanels } from './cloud-views.js';
 import {
   ACTIVITY_COLOR,
@@ -126,6 +128,9 @@ function companyItem(contact, companies) {
   return contact?.company ? `<li>${icon('building', 14)}<span>${esc(contact.company)}</span></li>` : '';
 }
 
+const STAGE_LIMIT = 60;
+const CUSTOMER_LIMIT = 100;
+
 /* ───────────────────────────── Shell ───────────────────────────── */
 
 export function renderShell() {
@@ -175,6 +180,7 @@ export function renderView(ctx) {
     case 'chronicle': return renderChronicle(ctx);
     case 'radar': return renderRadar(ctx, currency);
     case 'customers': return renderCustomers(ctx, currency);
+    case 'outreach': return renderOutreach(ctx);
     case 'settings': return renderSettings(ctx);
     default: return renderBriefing(ctx, currency);
   }
@@ -219,7 +225,10 @@ function renderAgenda(ctx) {
   const groups = [['overdue', 'Overdue', agenda.overdue], ['today', 'Later today', agenda.today], ['soon', 'Next 7 days', agenda.soon]]
     .filter(([, , items]) => items.length);
   const total = groups.reduce((sum, [, , items]) => sum + items.length, 0);
-  return `<section class="panel glass stagger agenda-panel" data-region="agenda">
+  const outreachCard = ctx.outreachDue ? `<button type="button" class="outreach-today glass stagger" data-action="lead-tab" data-id="queue" data-outreach-today>
+    <span>${icon('outreach', 18)}<strong>${plural(ctx.outreachDue, 'outreach touch', 'outreach touches')} due today</strong></span><span class="text-link">Open queue ${icon('chevron', 14)}</span>
+  </button>` : '';
+  return `${outreachCard}<section class="panel glass stagger agenda-panel" data-region="agenda">
     <header class="panel-head"><h2>Up Next</h2>${total ? `<span class="count-pill">${total}</span>` : ''}<span class="panel-spacer"></span><a href="#/chronicle" class="text-link">Chronicle ${icon('chevron', 14)}</a></header>
     ${groups.length ? groups.map(([id, label, items]) => `
       <div class="agenda-group" data-agenda="${id}">
@@ -350,7 +359,7 @@ function renderPipeline(ctx, currency) {
   const openValue = open.reduce((sum, deal) => sum + Number(deal.value || 0), 0);
   const weighted = open.reduce((sum, deal) => sum + (Number(deal.value || 0) * Number(deal.probability || 0)) / 100, 0);
   const lostCount = deals.filter((deal) => deal.stage === 'lost').length;
-  const mobileStage = ui.mobileStage || 'prospect';
+  const mobileStage = ui.mobileStage === 'lost' && !ui.showLost ? 'prospect' : ui.mobileStage || 'prospect';
 
   const chips = [];
   if (filters.search) chips.push(['search', `“${filters.search}”`]);
@@ -402,7 +411,7 @@ function renderPipeline(ctx, currency) {
       </div>` : ''}
 
       <div class="stage-pager" data-stage-pager role="tablist" aria-label="Stages">
-        ${STAGES.filter((stage) => stage !== 'lost').map((stage) => `<button type="button" role="tab" data-mobile-stage-tab="${stage}" aria-selected="${mobileStage === stage ? 'true' : 'false'}" style="--tone:${STAGE_COLOR[stage]}">${esc(stageLabel(settings, stage).toUpperCase())} <span>${filtered.filter((deal) => deal.stage === stage).length}</span></button>`).join('')}
+        ${STAGES.filter((stage) => stage !== 'lost' || ui.showLost).map((stage) => `<button type="button" role="tab" data-mobile-stage-tab="${stage}" aria-selected="${mobileStage === stage ? 'true' : 'false'}" style="--tone:${STAGE_COLOR[stage]}">${esc(stageLabel(settings, stage).toUpperCase())} <span>${filtered.filter((deal) => deal.stage === stage).length}</span></button>`).join('')}
       </div>
 
       <div class="board stagger" data-scroll-key="board" data-mobile-stage="${esc(mobileStage)}">
@@ -416,7 +425,8 @@ function renderPipeline(ctx, currency) {
                 <span class="stage-value">${esc(money(total, currency, true))}</span>
               </header>
               <div class="stage-body" data-scroll-key="stage-${stage}">
-                ${columnDeals.map((deal, index) => renderDealCard(deal, ctx, currency, index)).join('') || `<div class="stage-empty">Drop deals here</div>`}
+                ${columnDeals.slice(0, STAGE_LIMIT).map((deal, index) => renderDealCard(deal, ctx, currency, index)).join('') || `<div class="stage-empty">Drop deals here</div>`}
+                ${columnDeals.length > STAGE_LIMIT ? `<p class="stage-more muted small" data-stage-more>Showing ${STAGE_LIMIT} of ${columnDeals.length}. Search or filter to see the rest.</p>` : ''}
               </div>
             </section>`;
         }).join('')}
@@ -467,9 +477,11 @@ function detailRow(label, value) {
   return `<div class="detail-row"><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
 }
 
-function miniTimeline(activities, ctx, emptyText) {
-  if (!activities.length) return `<p class="muted small">${esc(emptyText)}</p>`;
-  return `<ol class="mini-timeline">${activities.map((activity) => `
+function miniTimeline(all, ctx, emptyText, limit = 0) {
+  if (!all.length) return `<p class="muted small">${esc(emptyText)}</p>`;
+  const activities = limit ? all.slice(0, limit) : all;
+  const more = all.length > activities.length ? `<p class="muted small" data-timeline-more>Showing the latest ${activities.length} of ${all.length}. Open the Chronicle for the full history.</p>` : '';
+  return `${more}<ol class="mini-timeline">${activities.map((activity) => `
     <li style="--tone:${ACTIVITY_COLOR[activity.type]}">
       <span class="mini-dot">${icon(activityIcon(activity), 12)}</span>
       <div><strong>${esc(activity.title)}</strong><span class="muted small">${esc(activityLabel(activity))} · ${esc(formatRelativeTime(activity.date, ctx.now))}${activity.duration ? ` · ${activity.duration} min` : ''}</span>
@@ -637,10 +649,11 @@ function renderRoster(ctx, currency) {
   const counts = {
     all: contacts.length,
     prospect: contacts.filter((contact) => contact.status === 'prospect').length,
+    active: contacts.filter((contact) => contact.status === 'active').length,
     customer: contacts.filter((contact) => contact.status === 'customer').length,
     inactive: contacts.filter((contact) => contact.status === 'inactive').length,
   };
-  const tabs = [['all', 'All'], ['prospect', 'Prospects'], ['customer', 'Customers'], ['inactive', 'Inactive']];
+  const tabs = [['all', 'All'], ['prospect', 'Prospects'], ['active', 'Active'], ['customer', 'Customers'], ['inactive', 'Inactive']];
   return `
     <section data-view="roster" class="view">
       <header class="view-header roster-header stagger">
@@ -651,6 +664,7 @@ function renderRoster(ctx, currency) {
         </div>
         <button type="button" class="btn primary" data-action="new-contact">${icon('plus', 16)}Add Contact</button>
       </header>
+      ${ctx.cloud?.partial ? `<p class="partial-note glass" data-partial-note>${icon('filter', 14)}<span>This is a large workspace, so the Roster shows the people your team is working: anyone contacted, in a campaign, on a deal, or past the new stage. Every lead is in <button type="button" class="link-btn" data-action="lead-tab" data-id="leads">Outreach → Leads</button>.</span></p>` : ''}
       ${visible.length ? `<div class="contact-grid stagger">${page.map((contact, index) => renderContactCard(contact, ctx, currency, index)).join('')}</div>
         ${hasMore ? `<div class="roster-page-controls" style="text-align:center;padding:24px 0"><button type="button" class="btn ghost" data-action="load-more-roster">Showing ${page.length} of ${visible.length} contacts · Load more</button></div>` : ''}`
         : emptyState('roster', contacts.length ? 'No contacts match.' : 'No contacts yet.', contacts.length ? 'Try a different search or tab.' : 'Add your first contact to start building relationships.')}
@@ -775,6 +789,9 @@ function renderContactPanel(ctx, contactId, currency) {
             ${contact.email ? `<li>${icon('email', 14)}<a href="mailto:${esc(contact.email)}">${esc(contact.email)}</a></li>` : ''}
             ${phoneItem(contact)}
             ${companyItem(contact, ctx.companies)}
+            ${contact.linkedin ? `<li>${icon('link', 14)}<a href="${esc(contact.linkedin)}" target="_blank" rel="noopener noreferrer">LinkedIn profile</a></li>` : ''}
+            <li data-lead-info>${icon('flag', 14)}<span>${esc(LEAD_STATUS_LABELS[contact.leadStatus] || LEAD_STATUS_LABELS.new)}${contact.doNotContact ? ' · <strong class="dnc-flag">Do not contact</strong>' : ''}</span></li>
+            ${ctx.team.length ? `<li>${icon('roster', 14)}<span>Owner: ${esc(ctx.team.find((member) => member.userId === contact.ownerId)?.name || (contact.ownerId ? 'Former member' : 'Unassigned'))}</span></li>` : ''}
             <li>${icon('calendar', 14)}<span>Added ${esc(formatMediumDate(calendarKey(contact.createdAt)))}</span></li>
           </ul>
         </section>
@@ -911,7 +928,7 @@ function chronicleEntry(activity, ctx, side, index, stream) {
         </div>
         <time datetime="${esc(activity.date)}" title="${esc(formatRelativeTime(activity.date, ctx.now))}">${esc(timeOfDay(activity.date))}</time>
       </div>
-      ${activity.description ? `<p class="entry-desc ${long ? 'clamp-2' : ''}">${esc(activity.description)}</p>${long ? '<button type="button" class="text-link small" data-action="toggle-desc">Show more</button>' : ''}` : ''}
+      ${activity.description ? `<p class="entry-desc ${long && !ctx.ui.expanded.has(activity.id) ? 'clamp-2' : ''}">${esc(activity.description)}</p>${long ? `<button type="button" class="text-link small" data-action="toggle-desc" data-id="${esc(activity.id)}">${ctx.ui.expanded.has(activity.id) ? 'Show less' : 'Show more'}</button>` : ''}` : ''}
       <div class="entry-meta">
         ${planned ? `<span class="due-chip" data-due="${tone}">${icon(tone === 'overdue' ? 'warning' : 'flag', 12)}${esc(dueLabel(activity.date, ctx.now))}</span>` : ''}
         ${voice ? `<span class="meta-chip voice">${icon('mic', 12)}Voice note${activity.durationSec ? ` · ${Math.max(1, Math.round(activity.durationSec / 60))} min` : ''}</span>` : ''}
@@ -1027,6 +1044,7 @@ function renderChronicle(ctx) {
           <span class="dash">–</span>
           <input class="mini-input date" type="date" data-field="chronTo" value="${esc(ui.chronicleTo)}" aria-label="To date">
         </div>
+        ${contacts.length > PICKER_LIMIT ? `<label class="search-box chron-contact-search">${icon('search', 14)}<input type="search" data-chron-contact-search placeholder="Find a contact…" aria-label="Find a contact to filter by"></label>` : ''}
         <label class="select-box">${icon('roster', 14)}
           <select data-field="chronContact" aria-label="Filter by contact">
             <option value="">All contacts</option>
@@ -1170,7 +1188,8 @@ function renderCustomers(ctx, currency) {
         <aside class="customer-list glass stagger">
           <label class="search-box">${icon('search', 16)}<input data-search type="search" placeholder="Search customers" value="${esc(ui.customerQuery)}" aria-label="Search customers"></label>
           <div class="customer-items" data-scroll-key="customer-list">
-            ${visible.map((customer) => {
+            ${visible.length > CUSTOMER_LIMIT ? `<p class="muted small pad" data-customer-more>Showing ${CUSTOMER_LIMIT} of ${visible.length}. Search to find the rest.</p>` : ''}
+            ${visible.slice(0, CUSTOMER_LIMIT).map((customer) => {
               const { contact, company, people } = customerIdentity(customer, ctx);
               const mine = orders.filter((order) => order.customerId === customer.id);
               const stats = customerStats(mine);
@@ -1274,7 +1293,7 @@ function renderCustomerDetail(customer, ctx, currency) {
         <div class="tab-panel" data-tab-panel="activity">
           ${quickLogButtons(customer.contactId)}
           ${steps.length ? `<div class="agenda-group"><p class="agenda-label">Next steps</p><ul class="step-list">${steps.map((step) => stepRow(step, ctx)).join('')}</ul></div>` : ''}
-          ${miniTimeline(activity, ctx, 'No activity yet.')}
+          ${miniTimeline(activity, ctx, 'No activity yet.', 40)}
         </div>` : ''}
     </article>
   `;
@@ -1301,6 +1320,11 @@ function renderSettings(ctx) {
           <div class="stage-names">
             ${(settings.stages || []).map((stage) => `<label class="field inline" style="--tone:${STAGE_COLOR[stage.id]}"><span><i class="stage-dot"></i>${esc(stage.id)}</span><input data-stage-id="${esc(stage.id)}" value="${esc(stage.name)}"></label>`).join('')}
           </div>
+        </section>
+        <section class="panel glass stagger" data-region="suppression-settings">
+          <header class="panel-head"><h2>Never contact</h2></header>
+          <p class="muted small">Email addresses or whole domains that must never be imported or contacted, one per line. Imports skip any lead that matches.</p>
+          <label class="field"><span class="sr-only">Never-contact list</span><textarea data-field="suppression" rows="4" placeholder="person@example.com&#10;example.org">${esc((settings.suppression || []).join('\n'))}</textarea></label>
         </section>
         <section class="panel glass stagger" data-region="messaging-settings">
           <header class="panel-head"><h2>Messaging &amp; Voice</h2></header>
@@ -1360,7 +1384,7 @@ function renderSettings(ctx) {
 }
 
 const SHORTCUTS = [
-  [['1', '–', '6'], 'Jump to Briefing, Pipeline, Roster, Chronicle, Radar, Customers'],
+  [['1', '–', '7'], 'Jump to Briefing, Pipeline, Roster, Chronicle, Radar, Customers, Outreach'],
   [['N'], 'New item for the current view'],
   [['V'], 'Record a voice note'],
   [['/'], 'Search'],
@@ -1439,6 +1463,10 @@ function renderModal(ctx) {
       ${field('Title', `<input data-field="title" value="${esc(c.title || '')}" placeholder="e.g. CTO">`)}
       ${editing ? field('Status', `<select data-field="status">${['prospect', 'active', 'customer', 'inactive'].map((status) => `<option value="${status}" ${c.status === status ? 'selected' : ''}>${status[0].toUpperCase()}${status.slice(1)}</option>`).join('')}</select>`) : ''}
       ${field('Source', `<input data-field="source" value="${esc(c.source || '')}" placeholder="Referral, conference…">`)}
+      ${field('LinkedIn', `<input data-field="linkedin" type="url" value="${esc(c.linkedin || '')}" placeholder="https://www.linkedin.com/in/…">`)}
+      ${field('Lead status', `<select data-field="leadStatus">${LEAD_STATUSES.map((status) => `<option value="${status}" ${(c.leadStatus || 'new') === status ? 'selected' : ''}>${LEAD_STATUS_LABELS[status]}</option>`).join('')}</select>`)}
+      ${ctx.team.length ? field('Owner', `<select data-field="ownerId"><option value="">Unassigned</option>${ctx.team.map((member) => `<option value="${esc(member.userId)}" ${c.ownerId === member.userId ? 'selected' : ''}>${esc(member.name || member.email)}</option>`).join('')}</select>`) : ''}
+      <label class="field check-field"><input type="checkbox" data-field="doNotContact" ${c.doNotContact ? 'checked' : ''}><span>Do not contact <em class="field-hint">Leaves this person out of outreach queues</em></span></label>
       <div class="field wide"><span>Tags</span><div class="tag-picker" data-field="tags">${tags.map((tag) => `<label class="tag-option" style="--tag:${esc(tag.color)}"><input type="checkbox" data-tag-option value="${esc(tag.id)}" ${(c.tags || []).includes(tag.id) ? 'checked' : ''}><span>${esc(tag.name)}</span></label>`).join('') || '<span class="muted small">No tags yet — create them in Settings.</span>'}</div></div>
       ${field('Notes', `<textarea data-field="notes" rows="3">${esc(c.notes || '')}</textarea>`, { wide: true })}
     </div>`;

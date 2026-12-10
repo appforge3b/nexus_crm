@@ -330,7 +330,7 @@
   .board[data-mobile-stage="negotiation"] .stage[data-stage="negotiation"],
   .board[data-mobile-stage="closing"] .stage[data-stage="closing"],
   .board[data-mobile-stage="won"] .stage[data-stage="won"],
-  .board .stage[data-stage="lost"] {
+  .board[data-mobile-stage="lost"] .stage[data-stage="lost"] {
     display: flex;
   }
 

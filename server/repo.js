@@ -1,7 +1,9 @@
 import { HttpError } from './http.js';
 import { newId } from './crypto.js';
+import { clearIndexStatements, indexStatements } from './lead-index.js';
+import { DEFAULT_THRESHOLD, SNAPSHOT_SQL, scopeDelta } from './working-set.js';
 
-export const COLLECTIONS = ['contacts', 'companies', 'deals', 'activities', 'customers', 'orders', 'tags'];
+export const COLLECTIONS = ['contacts', 'companies', 'deals', 'activities', 'customers', 'orders', 'tags', 'lists', 'segments', 'campaigns'];
 export const ROLES = ['owner', 'admin', 'member'];
 const INVITE_DAYS = 30;
 const CHUNK_BYTES = 900_000;
@@ -57,7 +59,8 @@ export async function membershipsFor(db, userId) {
 
 export async function createTenant(db, { id, name, slug, createdBy, now }) {
   await db.batch([
-    db.prepare('INSERT INTO tenants (id, name, slug, status, seq, created_at, created_by) VALUES (?1, ?2, ?3, \'active\', 0, ?4, ?5)')
+    // A new workspace's lead index is kept up to date from its first write, so it is complete from the start.
+    db.prepare('INSERT INTO tenants (id, name, slug, status, seq, created_at, created_by, lead_index_ready) VALUES (?1, ?2, ?3, \'active\', 0, ?4, ?5, 1)')
       .bind(id, name, slug, iso(now), createdBy),
   ]);
   return getTenant(db, id);
@@ -122,18 +125,33 @@ function chunkRows(rows) {
 
 const UPSERT_RECORDS = `
   INSERT INTO records (tenant_id, collection, id, data, version, seq, updated_at, updated_by, deleted)
-  SELECT ?1, json_extract(j.value, '$.c'), json_extract(j.value, '$.i'), json_extract(j.value, '$.d'), 1,
+  SELECT ?1, json_extract(j.value, '$.c'), json_extract(j.value, '$.i'), json_extract(j.value, '$.d'),
+    COALESCE(json_extract(j.value, '$.v') + 1, 1),
     (SELECT seq FROM tenants WHERE id = ?1), ?2, ?3, json_extract(j.value, '$.x')
   FROM json_each(?4) AS j WHERE true
   ON CONFLICT (tenant_id, collection, id) DO UPDATE SET
     data = excluded.data, version = records.version + 1, seq = excluded.seq,
-    updated_at = excluded.updated_at, updated_by = excluded.updated_by, deleted = excluded.deleted`;
+    updated_at = excluded.updated_at, updated_by = excluded.updated_by, deleted = excluded.deleted
+  WHERE excluded.version = 1 OR excluded.version = records.version + 1`;
+// The WHERE above: a row may name the version it was computed from ("v", carried in as version v + 1). It is then
+// only saved if the record is still at that version, so a merge never lands on top of a change it did not see.
+// Rows without "v" arrive as version 1 and are always saved.
 
 const UPSERT_SETTINGS = `
   INSERT INTO tenant_settings (tenant_id, data, version, seq, updated_at)
   VALUES (?1, ?2, 1, (SELECT seq FROM tenants WHERE id = ?1), ?3)
   ON CONFLICT (tenant_id) DO UPDATE SET
     data = excluded.data, version = tenant_settings.version + 1, seq = excluded.seq, updated_at = excluded.updated_at`;
+
+/** Serialises a records row without parsing its stored JSON, so large pages stay cheap on the Worker. */
+function rowJson(row) {
+  const data = row.deleted || row.data == null ? 'null' : row.data;
+  return `{"collection":${JSON.stringify(row.collection)},"id":${JSON.stringify(row.id)},"version":${row.version},"deleted":${row.deleted ? 'true' : 'false'},"data":${data}}`;
+}
+
+function idsOf(rows, collection) {
+  return rows.filter((row) => row.c === collection).map((row) => row.i);
+}
 
 function parseRecord(row) {
   return {
@@ -143,6 +161,20 @@ function parseRecord(row) {
     deleted: Boolean(row.deleted),
     data: row.deleted || row.data == null ? null : JSON.parse(row.data),
   };
+}
+
+/** Splits "a/b/rest" into `parts` pieces; the last piece keeps any further slashes (record ids may contain them). */
+function splitToken(token, parts) {
+  const out = [];
+  let rest = String(token);
+  for (let n = 1; n < parts; n += 1) {
+    const index = rest.indexOf('/');
+    if (index < 0) throw new HttpError(400, 'bad_cursor', 'That page token is not valid');
+    out.push(rest.slice(0, index));
+    rest = rest.slice(index + 1);
+  }
+  out.push(rest);
+  return out;
 }
 
 export function tenantRepo(db, tenantId) {
@@ -260,13 +292,102 @@ export function tenantRepo(db, tenantId) {
       };
     },
 
+    /**
+     * One page of a snapshot (live rows in primary-key order) or of a delta (rows after `since`, in seq order).
+     * `after` is the `next` token from the previous page. Returns the response body as a JSON string.
+     */
+    /** 'working' when this workspace is large enough, and its lead index complete, to sync only the leads in play. */
+    async syncScope(threshold = DEFAULT_THRESHOLD) {
+      const row = await db.prepare(`SELECT t.lead_index_ready AS ready,
+        (SELECT COUNT(*) FROM (SELECT 1 FROM lead_index WHERE tenant_id = ?1 LIMIT ?2)) AS n FROM tenants t WHERE t.id = ?1`)
+        .bind(tenantId, threshold + 1).first();
+      return row?.ready && row.n > threshold ? 'working' : 'full';
+    },
+
+    /** Where the rebuild of the lead tables has got to: a position for reindexPage, or null when none is under way. */
+    async indexProgress() {
+      const row = await db.prepare('SELECT lead_index_cursor AS position FROM tenants WHERE id = ?1').bind(tenantId).first();
+      try {
+        return row?.position ? JSON.parse(row.position) : null;
+      } catch {
+        return null;
+      }
+    },
+
+    /** Records the next position of a rebuild. Reaching the end (null) is what marks the workspace as indexed. */
+    async saveIndexProgress(next) {
+      if (next) await db.prepare('UPDATE tenants SET lead_index_cursor = ?2 WHERE id = ?1').bind(tenantId, JSON.stringify(next)).run();
+      else await db.prepare('UPDATE tenants SET lead_index_cursor = NULL, lead_index_ready = 1 WHERE id = ?1').bind(tenantId).run();
+    },
+
+    async page({ since = null, after = null, limit, scope = 'full' }) {
+      const snapshot = since == null;
+      const working = scope === 'working';
+      let rowsQuery;
+      if (snapshot) {
+        const [collection, id] = after ? splitToken(after, 2) : ['', ''];
+        rowsQuery = db.prepare(working ? SNAPSHOT_SQL : `SELECT collection, id, data, version, deleted, seq FROM records
+          WHERE tenant_id = ?1 AND deleted = 0 AND (collection, id) > (?2, ?3) ORDER BY collection, id LIMIT ?4`)
+          .bind(tenantId, collection, id, limit + 1);
+      } else if (after) {
+        const [seq, collection, id] = splitToken(after, 3);
+        rowsQuery = db.prepare(`SELECT collection, id, data, version, deleted, seq FROM records
+          WHERE tenant_id = ?1 AND (seq, collection, id) > (?2, ?3, ?4) ORDER BY seq, collection, id LIMIT ?5`)
+          .bind(tenantId, Number(seq), collection, id, limit + 1);
+      } else {
+        rowsQuery = db.prepare(`SELECT collection, id, data, version, deleted, seq FROM records
+          WHERE tenant_id = ?1 AND seq > ?2 ORDER BY seq, collection, id LIMIT ?3`).bind(tenantId, since, limit + 1);
+      }
+      const settingsQuery = snapshot
+        ? db.prepare('SELECT data, version FROM tenant_settings WHERE tenant_id = ?1').bind(tenantId)
+        : db.prepare('SELECT data, version FROM tenant_settings WHERE tenant_id = ?1 AND seq > ?2').bind(tenantId, since);
+      const [seq, records, settings] = await db.batch([
+        db.prepare('SELECT seq FROM tenants WHERE id = ?1').bind(tenantId),
+        rowsQuery,
+        settingsQuery,
+      ]);
+      const rows = records.results.slice(0, limit);
+      const last = rows[rows.length - 1];
+      const more = records.results.length > limit;
+      const next = !more ? null : snapshot ? `${last.collection}/${last.id}` : `${last.seq}/${last.collection}/${last.id}`;
+      const settingsRow = after ? null : settings.results[0];
+      const payload = working && !snapshot ? await scopeDelta(db, tenantId, rows) : rows.map(rowJson);
+      return `{"mode":"${snapshot ? 'snapshot' : 'delta'}","scope":"${working ? 'working' : 'full'}","cursor":${seq.results[0]?.seq ?? 0},"records":[${payload.join(',')}],`
+        + `"settings":${settingsRow ? settingsRow.data : 'null'},"settingsVersion":${settingsRow?.version ?? 0},"next":${JSON.stringify(next)}}`;
+    },
+
     async versions(keys) {
       if (!keys.length) return new Map();
-      const { results } = await db.prepare(`
-        SELECT collection, id, version FROM records
-        WHERE tenant_id = ?1 AND (collection || '/' || id) IN (SELECT value FROM json_each(?2))`)
-        .bind(tenantId, JSON.stringify(keys)).all();
-      return new Map(results.map((row) => [`${row.collection}/${row.id}`, row.version]));
+      const versions = new Map();
+      for (let start = 0; start < keys.length; start += 2000) {
+        const pairs = keys.slice(start, start + 2000).map((key) => {
+          const [c, i] = splitToken(key, 2);
+          return { c, i };
+        });
+        const { results } = await db.prepare(`
+          SELECT r.collection, r.id, r.version FROM json_each(?2) AS j CROSS
+          JOIN records r ON r.tenant_id = ?1 AND r.collection = json_extract(j.value, '$.c') AND r.id = json_extract(j.value, '$.i')`)
+          .bind(tenantId, JSON.stringify(pairs)).all();
+        for (const row of results) versions.set(`${row.collection}/${row.id}`, row.version);
+      }
+      return versions;
+    },
+
+    /** The current version and data of the given "collection/id" keys that exist and are not deleted. */
+    async current(keys) {
+      const found = new Map();
+      for (let start = 0; start < keys.length; start += 500) {
+        const pairs = keys.slice(start, start + 500).map((key) => {
+          const [c, i] = splitToken(key, 2);
+          return { c, i };
+        });
+        const { results } = await db.prepare(`
+          SELECT r.collection, r.id, r.version, r.data FROM json_each(?2) AS j CROSS
+          JOIN records r ON r.tenant_id = ?1 AND r.collection = json_extract(j.value, '$.c') AND r.id = json_extract(j.value, '$.i')
+          WHERE r.deleted = 0 AND r.data IS NOT NULL`).bind(tenantId, JSON.stringify(pairs)).all();
+        for (const row of results) found.set(`${row.collection}/${row.id}`, { version: row.version, data: JSON.parse(row.data) });
+      }
+      return found;
     },
 
     /**
@@ -279,6 +400,7 @@ export function tenantRepo(db, tenantId) {
         statements.push(db.prepare(UPSERT_RECORDS).bind(tenantId, iso(now), userId, JSON.stringify(chunk)));
       }
       if (settings) statements.push(db.prepare(UPSERT_SETTINGS).bind(tenantId, JSON.stringify(settings), iso(now)));
+      statements.push(...indexStatements(db, tenantId, { contactIds: idsOf(rows, 'contacts'), activityIds: idsOf(rows, 'activities') }));
       statements.push(db.prepare(`SELECT collection, id, version, deleted FROM records
         WHERE tenant_id = ?1 AND seq = (SELECT seq FROM tenants WHERE id = ?1)`).bind(tenantId));
       statements.push(db.prepare('SELECT seq FROM tenants WHERE id = ?1').bind(tenantId));
@@ -300,6 +422,7 @@ export function tenantRepo(db, tenantId) {
           WHERE tenant_id = ?1 AND deleted = 0`).bind(tenantId, iso(now), userId),
         db.prepare(UPSERT_SETTINGS).bind(tenantId, JSON.stringify(settings), iso(now)),
         db.prepare('SELECT seq FROM tenants WHERE id = ?1').bind(tenantId),
+        ...clearIndexStatements(db, tenantId),
       ]);
       return { cursor: results[3].results[0].seq, removed: results[1].meta.changes };
     },

@@ -154,7 +154,7 @@ describe('large-tenant cache and sync resilience', () => {
     reloadedSync.attach(reloadedStore);
     reloadedSync.start();
     await reloadedSync.ready;
-    expect(requests).toEqual(['/api/data', '/api/data']);
+    expect(requests).toEqual(['/api/data?limit=5000&scope=auto', '/api/data?limit=5000&scope=auto']);
     expect(reloadedStore.recordCount()).toBe(1);
     reloadedSync.stop();
   });
@@ -185,7 +185,7 @@ describe('large-tenant cache and sync resilience', () => {
     sync.start();
     await sync.ready;
 
-    expect(requests).toEqual(['/api/data']);
+    expect(requests).toEqual(['/api/data?limit=5000&scope=auto']);
     expect(store.getById('contacts', 'c1')?.name).toBe('Recovered');
     sync.stop();
   });
@@ -234,7 +234,7 @@ describe('large-tenant cache and sync resilience', () => {
     sync2.start();
     await sync2.ready;
 
-    expect(requests).toEqual(['/api/data', '/api/data?since=227']);
+    expect(requests).toEqual(['/api/data?limit=5000&scope=auto', '/api/data?limit=5000&scope=auto&since=227&have=full']);
     expect(store2.getById('contacts', 'c1')?.name).toBe('Cached Lead');
 
     await sync2.clearAll();

@@ -8,6 +8,7 @@ const NAV = [
   ['Chronicle', '#/chronicle'],
   ['Radar', '#/radar'],
   ['Customers', '#/customers'],
+  ['Outreach', '#/outreach'],
 ];
 
 describe('application shell', () => {

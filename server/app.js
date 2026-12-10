@@ -3,6 +3,7 @@ import { cookieNames, loadSession, renewSession, sessionCookie, setSessionTenant
 import { membershipsFor } from './repo.js';
 import * as auth from './auth.js';
 import * as api from './api.js';
+import * as leads from './leads.js';
 
 const RANK = { member: 0, admin: 1, owner: 2 };
 
@@ -26,6 +27,14 @@ const ROUTES = [
   ['POST', '/api/admin/tenants/:id/invitations', api.adminInvite, 'super'],
   ['GET', '/api/data', api.pull, 'member'],
   ['POST', '/api/changes', api.push, 'member'],
+  ['GET', '/api/leads', leads.searchLeads, 'member'],
+  ['GET', '/api/leads/facets', leads.leadFacets, 'member'],
+  ['POST', '/api/leads/bulk', leads.bulkLeads, 'member'],
+  ['POST', '/api/leads/cascade', leads.cascadeLeads, 'member'],
+  ['POST', '/api/leads/reindex', leads.reindexLeads, 'member'],
+  ['POST', '/api/leads/lookup', leads.lookupLeads, 'member'],
+  ['POST', '/api/leads/undo-import', leads.undoImport, 'admin'],
+  ['GET', '/api/leads/:id', leads.leadRecord, 'member'],
   ['POST', '/api/import', api.importDocument, 'owner'],
   ['POST', '/api/clear', api.clearData, 'owner'],
 ].map(([method, pattern, handler, access]) => ({
