@@ -231,9 +231,9 @@ export function renderWorkspacePanels(ctx) {
       ${members}
       ${isAdmin ? `
         <div class="invite-box">
-          <span class="invite-title">${icon('user-plus', 16)}Invite by Gmail address</span>
+          <span class="invite-title">${icon('user-plus', 16)}Invite by Google account email</span>
           <div class="invite-form">
-            <input type="email" data-cloud-field="inviteEmail" value="${esc(drafts.inviteEmail)}" placeholder="name@gmail.com" aria-label="Email to invite" autocomplete="off">
+            <input type="email" data-cloud-field="inviteEmail" value="${esc(drafts.inviteEmail)}" placeholder="name@company.com" aria-label="Email to invite" autocomplete="off">
             <select data-cloud-field="inviteRole" aria-label="Role for the invitation">${inviteRoles.map((id) => `<option value="${id}" ${drafts.inviteRole === id ? 'selected' : ''}>${ROLE_LABEL[id]}</option>`).join('')}</select>
             <button type="button" class="btn primary small" data-action="invite-member" ${busy === 'invite' ? 'aria-disabled="true"' : ''}>${busy === 'invite' ? 'Inviting…' : 'Invite'}</button>
           </div>

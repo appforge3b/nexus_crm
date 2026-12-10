@@ -52,7 +52,7 @@ NEXUS is deployed in two distinct environments to ensure client presentations an
 ![Google sign-in](./screenshots/cloud-signin.png)
 
 1. Open **[scrm.snilld.in](https://scrm.snilld.in)** and choose **Continue with Google**.
-2. Use the Gmail address your workspace invited. On your first sign-in you join that workspace automatically.
+2. Use the Google account (Gmail, or a Google Workspace address on your company's domain) whose email your workspace invited. On your first sign-in you join that workspace automatically.
 3. Not invited yet? You'll see **You're not in a workspace yet**. Ask your workspace owner or admin to invite your address, then choose **Check again**.
 4. Invited by more than one company? Pick the workspace to open. You can switch at any time from the account menu.
 
@@ -78,14 +78,14 @@ In **Settings**, the **Workspace** panel shows the company name and its permanen
 | **Admin** | Also rename the workspace, invite people, change or remove members and admins, and import records from Excel. |
 | **Owner** | Everything, including inviting owners, importing a backup, and clearing all data. Every workspace keeps at least one owner. |
 
-**To invite a teammate** (owners and admins): in **Team**, type their Gmail address, pick a role, and choose **Invite**. No email is sent. Tell them to open the app and sign in with Google using that address. Until they do, they're listed under **Waiting to join**, where you can **Revoke** the invitation. Invitations last 30 days.
+**To invite a teammate** (owners and admins): in **Team**, type the email of their Google account, pick a role, and choose **Invite**. No email is sent. Tell them to open the app and sign in with Google using that address. Until they do, they're listed under **Waiting to join**, where you can **Revoke** the invitation. Invitations last 30 days.
 
 **To change a role or remove someone**, use the role picker or the bin icon on their row. Anyone can leave a workspace with the icon on their own row, except the last owner.
 
 ### 1.4 Creating Company Workspaces (Super Admins)
 ![Administration console](./screenshots/cloud-admin.png)
 
-Platform operators open **[scrm.snilld.in/admin](https://scrm.snilld.in/admin)**. To onboard a company, enter the **Company name**, an optional **Tenant ID** (for example `tnt_helios_bank`; it can't be changed later, and one is suggested from the name), and the **Owner's Gmail**, then choose **Create tenant**. The owner can sign in straight away and invite the rest of their team. Each tenant card shows its members, records and pending invitations, and offers **Invite owner**, **Rename**, **Suspend**, and **Reactivate**. Suspending hides the workspace from its members without deleting anything.
+Platform operators open **[scrm.snilld.in/admin](https://scrm.snilld.in/admin)**. To onboard a company, enter the **Company name**, an optional **Tenant ID** (for example `tnt_helios_bank`; it can't be changed later, and one is suggested from the name), and the **Owner's Google account email**, then choose **Create tenant**. The owner can sign in straight away and invite the rest of their team. Each tenant card shows its members, records and pending invitations, and offers **Invite owner**, **Rename**, **Suspend**, and **Reactivate**. Suspending hides the workspace from its members without deleting anything.
 
 ---
 
@@ -510,7 +510,7 @@ On the demo site, data stays in this browser, which can hold only about 5 MB (ve
 ## ❓ 6. Frequently Asked Questions (FAQ)
 
 #### Q: How do I invite colleagues or share data?
-**A:** Use the business app at **scrm.snilld.in**. An owner or admin invites each colleague's Gmail address in **Settings ➔ Team** (see [1.3](#13-your-team-roles-and-invitations)). Everyone then works in the same workspace, and changes sync between them automatically.
+**A:** Use the business app at **scrm.snilld.in**. An owner or admin invites the email of each colleague's Google account in **Settings ➔ Team** (see [1.3](#13-your-team-roles-and-invitations)). Everyone then works in the same workspace, and changes sync between them automatically.
 
 #### Q: Will clearing my browser cache delete my CRM data?
 **A:** In the business app, no: your workspace is stored on the server. Clearing site data only removes this device's copy and signs you out. Any changes made offline that haven't synced yet would be lost, so reconnect first. On the demo, clearing "Cookies and other site data" removes everything, so export a backup first.

@@ -69,7 +69,7 @@ export function mountAdmin({ root, api, me, navigate = (url) => window.location.
       <p class="tenant-people small">${tenant.owners.length ? `${icon('shield', 12)}<span>Owner${tenant.owners.length > 1 ? 's' : ''}: ${esc(tenant.owners.join(', '))}</span>` : `${icon('clock', 12)}<span class="muted">No owner has signed in yet</span>`}
         ${tenant.pendingEmails.length ? `<span class="muted">· Invited: ${esc(tenant.pendingEmails.join(', '))}</span>` : ''}</p>
       ${inviting ? `<div class="invite-form">
-          <input type="email" data-admin-field="inviteEmail" value="${esc(state.inviteEmail)}" placeholder="owner@gmail.com" aria-label="Owner email for ${esc(tenant.name)}">
+          <input type="email" data-admin-field="inviteEmail" value="${esc(state.inviteEmail)}" placeholder="owner@company.com" aria-label="Owner email for ${esc(tenant.name)}">
           <button type="button" class="btn primary small" data-admin-action="send-invite" data-id="${esc(tenant.id)}">Invite owner</button>
           <button type="button" class="btn ghost small" data-admin-action="cancel">Cancel</button>
         </div>` : ''}
@@ -112,7 +112,7 @@ export function mountAdmin({ root, api, me, navigate = (url) => window.location.
               <header class="panel-head"><h2 id="create-title">New tenant</h2></header>
               <label class="field"><span>Company name</span><input data-admin-field="name" value="${esc(drafts.name)}" placeholder="e.g. Helios Bank" maxlength="80" autocomplete="off"></label>
               <label class="field"><span>Tenant ID</span><input data-admin-field="id" value="${esc(drafts.id)}" placeholder="tnt_helios_bank" spellcheck="false" autocomplete="off"><em class="muted small">Permanent. Lowercase letters, numbers, - or _. Leave blank to generate one.</em></label>
-              <label class="field"><span>Owner's Gmail</span><input type="email" data-admin-field="ownerEmail" value="${esc(drafts.ownerEmail)}" placeholder="owner@gmail.com" autocomplete="off"><em class="muted small">They become the owner the first time they sign in with Google.</em></label>
+              <label class="field"><span>Owner's Google account email</span><input type="email" data-admin-field="ownerEmail" value="${esc(drafts.ownerEmail)}" placeholder="owner@company.com" autocomplete="off"><em class="muted small">They become the owner the first time they sign in with Google.</em></label>
               ${state.createError ? `<p class="field-error" role="alert">${esc(state.createError)}</p>` : ''}
               <button type="button" class="btn primary block" data-admin-action="create" ${state.busy === 'create' ? 'aria-disabled="true"' : ''}>${icon('plus', 16)}${state.busy === 'create' ? 'Creating…' : 'Create tenant'}</button>
             </section>
@@ -167,7 +167,7 @@ export function mountAdmin({ root, api, me, navigate = (url) => window.location.
     const ownerEmail = state.drafts.ownerEmail.trim().toLowerCase();
     state.createError = !name ? 'Company name is required'
       : id && !TENANT_ID.test(id) ? 'Tenant ID must start with tnt_ and use lowercase letters, numbers, - or _'
-        : !EMAIL.test(ownerEmail) ? "Enter the owner's Gmail address" : '';
+        : !EMAIL.test(ownerEmail) ? "Enter the email of the owner's Google account" : '';
     if (state.createError) {
       paint();
       return;
@@ -211,7 +211,7 @@ export function mountAdmin({ root, api, me, navigate = (url) => window.location.
       case 'send-invite': {
         const email = state.inviteEmail.trim().toLowerCase();
         if (!EMAIL.test(email)) {
-          notice('error', 'Enter a valid Gmail address');
+          notice('error', 'Enter a valid Google account email');
           paint();
           break;
         }
