@@ -125,12 +125,17 @@ function chunkRows(rows) {
 
 const UPSERT_RECORDS = `
   INSERT INTO records (tenant_id, collection, id, data, version, seq, updated_at, updated_by, deleted)
-  SELECT ?1, json_extract(j.value, '$.c'), json_extract(j.value, '$.i'), json_extract(j.value, '$.d'), 1,
+  SELECT ?1, json_extract(j.value, '$.c'), json_extract(j.value, '$.i'), json_extract(j.value, '$.d'),
+    COALESCE(json_extract(j.value, '$.v') + 1, 1),
     (SELECT seq FROM tenants WHERE id = ?1), ?2, ?3, json_extract(j.value, '$.x')
   FROM json_each(?4) AS j WHERE true
   ON CONFLICT (tenant_id, collection, id) DO UPDATE SET
     data = excluded.data, version = records.version + 1, seq = excluded.seq,
-    updated_at = excluded.updated_at, updated_by = excluded.updated_by, deleted = excluded.deleted`;
+    updated_at = excluded.updated_at, updated_by = excluded.updated_by, deleted = excluded.deleted
+  WHERE excluded.version = 1 OR excluded.version = records.version + 1`;
+// The WHERE above: a row may name the version it was computed from ("v", carried in as version v + 1). It is then
+// only saved if the record is still at that version, so a merge never lands on top of a change it did not see.
+// Rows without "v" arrive as version 1 and are always saved.
 
 const UPSERT_SETTINGS = `
   INSERT INTO tenant_settings (tenant_id, data, version, seq, updated_at)
@@ -299,8 +304,20 @@ export function tenantRepo(db, tenantId) {
       return row?.ready && row.n > threshold ? 'working' : 'full';
     },
 
-    async markIndexed() {
-      await db.prepare('UPDATE tenants SET lead_index_ready = 1 WHERE id = ?1').bind(tenantId).run();
+    /** Where the rebuild of the lead tables has got to: a position for reindexPage, or null when none is under way. */
+    async indexProgress() {
+      const row = await db.prepare('SELECT lead_index_cursor AS position FROM tenants WHERE id = ?1').bind(tenantId).first();
+      try {
+        return row?.position ? JSON.parse(row.position) : null;
+      } catch {
+        return null;
+      }
+    },
+
+    /** Records the next position of a rebuild. Reaching the end (null) is what marks the workspace as indexed. */
+    async saveIndexProgress(next) {
+      if (next) await db.prepare('UPDATE tenants SET lead_index_cursor = ?2 WHERE id = ?1').bind(tenantId, JSON.stringify(next)).run();
+      else await db.prepare('UPDATE tenants SET lead_index_cursor = NULL, lead_index_ready = 1 WHERE id = ?1').bind(tenantId).run();
     },
 
     async page({ since = null, after = null, limit, scope = 'full' }) {
@@ -354,6 +371,23 @@ export function tenantRepo(db, tenantId) {
         for (const row of results) versions.set(`${row.collection}/${row.id}`, row.version);
       }
       return versions;
+    },
+
+    /** The current version and data of the given "collection/id" keys that exist and are not deleted. */
+    async current(keys) {
+      const found = new Map();
+      for (let start = 0; start < keys.length; start += 500) {
+        const pairs = keys.slice(start, start + 500).map((key) => {
+          const [c, i] = splitToken(key, 2);
+          return { c, i };
+        });
+        const { results } = await db.prepare(`
+          SELECT r.collection, r.id, r.version, r.data FROM json_each(?2) AS j CROSS
+          JOIN records r ON r.tenant_id = ?1 AND r.collection = json_extract(j.value, '$.c') AND r.id = json_extract(j.value, '$.i')
+          WHERE r.deleted = 0 AND r.data IS NOT NULL`).bind(tenantId, JSON.stringify(pairs)).all();
+        for (const row of results) found.set(`${row.collection}/${row.id}`, { version: row.version, data: JSON.parse(row.data) });
+      }
+      return found;
     },
 
     /**

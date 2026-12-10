@@ -148,9 +148,19 @@ export function createSync({
     setStatus({ state: 'online', error: null, lastSyncedAt: meta.lastSyncedAt });
   }
 
+  let mergedSincePull = false;
+
   function record(change) {
     const entry = { op: change.op, collection: change.collection ?? null, id: change.id ?? null, data: change.data ?? null, key: changeKey(change), n: ++counter };
-    if (change.op === 'upsert') entry.baseVersion = meta.versions[entry.key] ?? null;
+    if (change.op === 'upsert') {
+      entry.baseVersion = meta.versions[entry.key] ?? null;
+      // The fields changed since the last save that reached the server. A queued change with no list is a whole
+      // new record, and stays whole however it is edited before it is sent.
+      const queued = outbox.find((item) => item.key === entry.key);
+      if (Array.isArray(change.fields) && (!queued || (queued.op === 'upsert' && Array.isArray(queued.fields)))) {
+        entry.fields = [...new Set([...(queued?.fields || []), ...change.fields])];
+      }
+    }
     outbox = outbox.filter((item) => item.key !== entry.key);
     outbox.push(entry);
     saveOutbox();
@@ -165,9 +175,11 @@ export function createSync({
       const batch = outbox.slice(0, PUSH_BATCH);
       setStatus({ state: 'syncing' });
       const result = await api.post('/api/changes', {
-        ops: batch.map(({ op, collection, id, data, baseVersion }) => ({ op, collection, id, data, baseVersion })),
+        ops: batch.map(({ op, collection, id, data, baseVersion, fields }) => ({ op, collection, id, data, baseVersion, fields })),
       });
       for (const item of result.results) meta.versions[`${item.collection}/${item.id}`] = item.version;
+      // The server merged some of these into newer records: fetch the merged copies instead of waiting for the next poll.
+      if (result.merged?.length) mergedSincePull = true;
       const sent = new Map(batch.map((item) => [item.key, item.n]));
       outbox = outbox.filter((item) => sent.get(item.key) !== item.n);
       saveOutbox();
@@ -188,6 +200,10 @@ export function createSync({
       .finally(() => {
         flushing = null;
         setStatus({});
+        if (mergedSincePull) {
+          mergedSincePull = false;
+          pull();
+        }
       });
     return flushing;
   }
@@ -326,8 +342,8 @@ export function createSync({
     // Browsers refuse keepalive requests with large bodies, so send only as many changes as fit; the rest stay queued.
     const ops = [];
     let size = 0;
-    for (const { op, collection, id, data, baseVersion } of outbox.slice(0, PUSH_BATCH)) {
-      const item = { op, collection, id, data, baseVersion };
+    for (const { op, collection, id, data, baseVersion, fields } of outbox.slice(0, PUSH_BATCH)) {
+      const item = { op, collection, id, data, baseVersion, fields };
       size += JSON.stringify(item).length + 1;
       if (ops.length && size > KEEPALIVE_BYTES) break;
       ops.push(item);
@@ -427,7 +443,7 @@ export function createSync({
           const batch = ops.slice(start, start + PUSH_BATCH);
           setStatus({ state: 'syncing' });
           const result = await api.post('/api/changes', {
-            ops: batch.map(({ op, collection, id, data }) => ({ op, collection, id, data, baseVersion: meta.versions[`${collection}/${id}`] ?? null })),
+            ops: batch.map(({ op, collection, id, data, fields }) => ({ op, collection, id, data, fields, baseVersion: meta.versions[`${collection}/${id}`] ?? null })),
           });
           const saved = new Set(result.results.map((item) => `${item.collection}/${item.id}`));
           for (const item of result.results) meta.versions[`${item.collection}/${item.id}`] = item.version;

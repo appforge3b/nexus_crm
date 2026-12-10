@@ -218,7 +218,10 @@ export class Store {
       updatedAt: this.clock.now().toISOString(),
     };
     this.state[collection][index] = next;
-    this.recorder?.({ op: 'upsert', collection, id, data: clone(next) });
+    // Which fields this edit really changed, so the server can merge them into a record that has moved on
+    // since this device last saw it instead of saving this whole copy over it.
+    const fields = Object.keys(data).filter((name) => name !== 'id' && name !== 'createdAt' && JSON.stringify(current[name]) !== JSON.stringify(next[name]));
+    this.recorder?.({ op: 'upsert', collection, id, data: clone(next), fields });
     this.#changed({ type: 'update', collection, id });
     return clone(next);
   }

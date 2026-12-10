@@ -122,24 +122,24 @@ export async function searchLeads(ctx) {
   const dir = url.searchParams.get('dir') === 'desc' ? 'DESC' : 'ASC';
   const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 100, 1), MAX_LIMIT);
   const offset = Math.max(Number(url.searchParams.get('offset')) || 0, 0);
-  const [rows, count] = await db.batch([
+  const [rows, count, indexState] = await db.batch([
     db.prepare(`SELECT l.*,
         (SELECT json_group_array(t.tag_id) FROM lead_tags t WHERE t.tenant_id = l.tenant_id AND t.contact_id = l.contact_id) AS tags,
         (SELECT json_group_array(t.list_id) FROM lead_lists t WHERE t.tenant_id = l.tenant_id AND t.contact_id = l.contact_id) AS lists
       FROM lead_index l WHERE ${where.sql}
       ORDER BY ${sort} IS NULL, ${sort} ${dir}, l.contact_id LIMIT ? OFFSET ?`).bind(...where.params, limit, offset),
     db.prepare(`SELECT COUNT(*) AS n FROM lead_index l WHERE ${where.sql}`).bind(...where.params),
+    // A workspace that predates the lead tables, or whose rebuild was interrupted, is not marked as indexed.
+    // Until it is, what this search returns may be only part of the workspace, so the caller is told to finish it.
+    db.prepare(`SELECT t.lead_index_ready AS ready,
+        EXISTS (SELECT 1 FROM records r WHERE r.tenant_id = t.id AND r.collection = 'contacts' AND r.deleted = 0) AS has_contacts,
+        EXISTS (SELECT 1 FROM lead_index l WHERE l.tenant_id = t.id) AS has_index
+      FROM tenants t WHERE t.id = ?1`).bind(auth.tenantId),
   ]);
   const total = count.results[0].n;
-  let needsIndex = false;
-  if (!total && !offset) {
-    // An empty index next to live contacts means this workspace predates the lead tables.
-    const [indexed, contacts] = await db.batch([
-      db.prepare('SELECT 1 FROM lead_index WHERE tenant_id = ?1 LIMIT 1').bind(auth.tenantId),
-      db.prepare("SELECT 1 FROM records WHERE tenant_id = ?1 AND collection = 'contacts' AND deleted = 0 LIMIT 1").bind(auth.tenantId),
-    ]);
-    needsIndex = !indexed.results.length && contacts.results.length > 0;
-  }
+  const state = indexState.results[0];
+  // Also rebuild when contacts exist but nothing is indexed at all: records loaded straight into the database.
+  const needsIndex = Boolean(state?.has_contacts && (!state.ready || !state.has_index));
   return json({ rows: rows.results.map(leadRow), total, offset, limit, needsIndex });
 }
 
@@ -288,12 +288,24 @@ export async function bulkLeads(ctx) {
   return json({ updated, cursor: results[results.length - 1].results[0].seq });
 }
 
-/** POST /api/leads/reindex { next }: rebuilds one page of the lead tables; repeat until `next` is null. */
+/**
+ * POST /api/leads/reindex: rebuilds one page of the lead tables; repeat until `next` in the answer is null.
+ *
+ * The server keeps the position itself and ignores any the caller sends. That way a rebuild interrupted by a closed
+ * tab resumes where it stopped for whoever calls next, and nobody can mark a half-built index as complete: only a
+ * complete index may decide which leads a browser receives. `{ restart: true }` (admins and owners) starts again
+ * from the beginning.
+ */
 export async function reindexLeads(ctx) {
   const body = await readJson(ctx.request);
-  const result = await reindexPage(ctx.db, ctx.auth.tenantId, body.next ?? null);
-  // Only a complete index may decide which leads a browser receives.
-  if (!result.next) await tenantRepo(ctx.db, ctx.auth.tenantId).markIndexed();
+  const repo = tenantRepo(ctx.db, ctx.auth.tenantId);
+  let position = await repo.indexProgress();
+  if (body.restart === true) {
+    if (ctx.auth.role === 'member') throw new HttpError(403, 'forbidden', 'Only workspace admins can rebuild the lead index');
+    position = null;
+  }
+  const result = await reindexPage(ctx.db, ctx.auth.tenantId, position);
+  await repo.saveIndexProgress(result.next);
   return json(result);
 }
 

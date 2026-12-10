@@ -1,3 +1,4 @@
+import { cleanFields, mergeStale } from './merge.js';
 import { HttpError, json, rawJson, readJson } from './http.js';
 import { newId } from './crypto.js';
 import { setSessionTenant } from './session.js';
@@ -217,6 +218,7 @@ function checkOp(op) {
   if (op.op === 'delete') return null;
   if (op.op !== 'upsert') return 'Unknown change type';
   if (op.data?.id !== op.id) return 'Record id does not match';
+  if (cleanFields(op.fields) === undefined) return 'Changed fields list is invalid';
   if (JSON.stringify(op.data).length > MAX_RECORD_BYTES) return 'Record is too large';
   const result = validateRecord(op.collection, op.data);
   return result.ok ? null : result.errors.map((error) => error.message).join(', ');
@@ -237,30 +239,65 @@ export async function push(ctx) {
       continue;
     }
     if (op.op === 'settings') settings = op.data;
-    else latest.set(`${op.collection}/${op.id}`, op);
+    else latest.set(`${op.collection}/${op.id}`, op.op === 'upsert' ? { ...op, fields: cleanFields(op.fields) } : op);
   }
 
   const repo = tenantRepo(ctx.db, ctx.auth.tenantId);
-  const current = await repo.versions([...latest.keys()]);
-  const conflicts = [];
-  for (const [key, op] of latest) {
-    if (op.baseVersion != null && current.has(key) && current.get(key) !== op.baseVersion) {
-      conflicts.push({ collection: op.collection, id: op.id });
-    }
+  if (!latest.size && !settings) {
+    return json({ cursor: await repo.cursor(), results: [], rejected, conflicts: [], merged: [], settingsVersion: null });
   }
 
-  if (!latest.size && !settings) {
-    return json({ cursor: await repo.cursor(), results: [], rejected, conflicts: [], settingsVersion: null });
+  // A change is stale when the record has moved on since the sender last saw it (or the sender never had a version,
+  // as with leads fetched on demand). Stale upserts are merged field by field (server/merge.js) instead of being
+  // saved whole, and each merge is only written if the record is still at the version it was merged against.
+  const rowFor = (op, data, version) => ({ c: op.collection, i: op.id, d: JSON.stringify(data), x: 0, ...(version ? { v: version } : {}) });
+  const conflicts = [];
+  const merged = [];
+  const written = new Map();
+  let pending = [...latest.entries()];
+  let outcome = null;
+  let writeSettings = settings;
+  for (let attempt = 0; pending.length || writeSettings; attempt += 1) {
+    const versions = await repo.versions(pending.map(([key]) => key));
+    const stale = pending.filter(([key, op]) => op.op === 'upsert' && versions.has(key) && versions.get(key) !== op.baseVersion
+      && (op.baseVersion != null || op.fields));
+    const currents = await repo.current(stale.map(([key]) => key));
+    const rows = [];
+    const guarded = new Map();
+    for (const [key, op] of pending) {
+      if (op.op === 'delete') {
+        rows.push({ c: op.collection, i: op.id, d: null, x: 1 });
+        continue;
+      }
+      const now = currents.get(key);
+      if (!now) {
+        rows.push(rowFor(op, op.data));
+        continue;
+      }
+      const data = mergeStale(op.collection, now.data, op.data, op.fields);
+      rows.push(rowFor(op, data, now.version));
+      guarded.set(key, op);
+    }
+    outcome = await repo.write({ rows, settings: writeSettings, userId: ctx.auth.user.id, now: ctx.now });
+    writeSettings = null;
+    for (const item of outcome.written) written.set(`${item.collection}/${item.id}`, item);
+    for (const [key, op] of guarded) {
+      if (!written.has(key)) continue;
+      (op.fields ? merged : conflicts).push({ collection: op.collection, id: op.id });
+    }
+    // Anything guarded that was not saved lost a race with another write: merge it again against the newer record.
+    pending = [...guarded].filter(([key]) => !written.has(key));
+    if (attempt >= 3 && pending.length) {
+      for (const [, op] of pending) rejected.push({ collection: op.collection, id: op.id, op: op.op, message: 'This record is being changed by someone else. Try again.' });
+      pending = [];
+    }
   }
-  const rows = [...latest.values()].map((op) => (op.op === 'delete'
-    ? { c: op.collection, i: op.id, d: null, x: 1 }
-    : { c: op.collection, i: op.id, d: JSON.stringify(op.data), x: 0 }));
-  const outcome = await repo.write({ rows, settings, userId: ctx.auth.user.id, now: ctx.now });
   return json({
     cursor: outcome.cursor,
-    results: outcome.written,
+    results: [...written.values()],
     rejected,
     conflicts,
+    merged,
     settingsVersion: settings ? outcome.settingsVersion : null,
   });
 }

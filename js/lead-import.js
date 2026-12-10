@@ -206,6 +206,13 @@ export function planLeadImport({ headers, rows, mapping }, state, options = {}) 
   const changed = { tags: new Map(), companies: new Map(), contacts: new Map() };
   const fresh = new Set();
   const touched = new Set();
+  // For leads already in the workspace: which fields this import sets, so the server merges just those into its
+  // current copy instead of saving the copy fetched for the preview over whatever changed since.
+  const patched = new Map();
+  const note = (id, ...names) => {
+    if (!patched.has(id)) patched.set(id, new Set());
+    for (const name of names) patched.get(id).add(name);
+  };
 
   function tagFor(name) {
     const key = name.trim().toLowerCase();
@@ -297,30 +304,36 @@ export function planLeadImport({ headers, rows, mapping }, state, options = {}) 
     for (const key of ['email', 'phone', 'title', 'linkedin', 'source', 'notes']) {
       if (!String(current[key] ?? '').trim() && incoming[key]) {
         next[key] = incoming[key];
+        note(match.id, key);
         dirty = true;
       }
     }
     if (!current.companyId && incoming.companyId) {
       next.companyId = incoming.companyId;
       next.company = incoming.company;
+      note(match.id, 'companyId', 'company');
       dirty = true;
     }
     const mergedTags = [...new Set([...(current.tags || []), ...rowTags])];
     if (mergedTags.length !== (current.tags || []).length) {
       next.tags = mergedTags;
+      note(match.id, 'tags');
       dirty = true;
     }
     if (listId && !(current.listIds || []).includes(listId)) {
       next.listIds = [...(current.listIds || []), listId];
+      note(match.id, 'listIds');
       dirty = true;
     }
     if (ownerId && !current.ownerId) {
       next.ownerId = ownerId;
+      note(match.id, 'ownerId');
       dirty = true;
     }
     const mergedFields = { ...fields, ...(current.fields || {}) };
     if (Object.keys(mergedFields).length !== Object.keys(current.fields || {}).length) {
       next.fields = mergedFields;
+      note(match.id, 'fields');
       dirty = true;
     }
     if (!touched.has(match.id)) {
@@ -337,7 +350,10 @@ export function planLeadImport({ headers, rows, mapping }, state, options = {}) 
 
   const ops = [];
   for (const collection of ['tags', 'companies', 'contacts']) {
-    for (const data of changed[collection].values()) ops.push({ op: 'upsert', collection, id: data.id, data });
+    for (const data of changed[collection].values()) {
+      const merge = collection === 'contacts' && !fresh.has(data.id) && patched.has(data.id);
+      ops.push({ op: 'upsert', collection, id: data.id, data, ...(merge ? { fields: [...patched.get(data.id)] } : {}) });
+    }
   }
   const sample = [...changed.contacts.values()].filter((contact) => fresh.has(contact.id)).slice(0, 5);
   return { batchId, ops, counts, problems, sample };
