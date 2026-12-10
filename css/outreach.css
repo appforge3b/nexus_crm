@@ -1172,14 +1172,15 @@ th[aria-sort="descending"] .sort-btn {
   font-size: 12.5px;
 }
 
+/* 27 px plus the 1 px bottom border: 28 px a row. */
 .lead-table[data-density="grid"] th,
 .lead-table[data-density="grid"] td {
-  height: 28px;
+  height: 27px;
   padding: 0 8px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 27px;
+  line-height: 26px;
 }
 
 .lead-table[data-density="grid"] th {
