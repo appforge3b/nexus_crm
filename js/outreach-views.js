@@ -4,6 +4,7 @@ import { formatRelativeTime } from './format.js';
 import { LEAD_STATUSES, LEAD_STATUS_LABELS } from './lead-filter.js';
 import { IMPORT_TARGETS } from './lead-import.js';
 import { renderCampaigns, renderQueue } from './campaign-views.js';
+import { renderReplies } from './reply-views.js';
 
 const TAG_LIMIT = 40;
 const number = (value) => Number(value || 0).toLocaleString();
@@ -209,10 +210,11 @@ function table(view, tags, now) {
   ${view.hasMore ? `<div class="lead-more"><button type="button" class="btn ghost" data-action="lead-more">Showing ${number(view.rows.length)} of ${number(view.total)} · Load more</button></div>` : ''}`;
 }
 
-function tabs(active, dueCount = 0) {
-  const items = [['leads', 'Leads'], ['queue', 'Queue'], ['campaigns', 'Campaigns'], ['import', 'Import']];
+function tabs(active, view) {
+  const items = [['leads', 'Leads'], ['queue', 'Queue'], ...(view.remote ? [['replies', 'Replies']] : []), ['campaigns', 'Campaigns'], ['import', 'Import']];
+  const counts = { queue: view.dueCount || 0, replies: view.replyCount || 0 };
   return `<div class="segmented" role="tablist" aria-label="Outreach sections">
-    ${items.map(([id, label]) => `<button type="button" role="tab" data-action="lead-tab" data-id="${id}" aria-selected="${active === id ? 'true' : 'false'}">${label}${id === 'queue' && dueCount ? ` <span class="count">${number(dueCount)}</span>` : ''}</button>`).join('')}
+    ${items.map(([id, label]) => `<button type="button" role="tab" data-action="lead-tab" data-id="${id}" aria-selected="${active === id ? 'true' : 'false'}">${label}${counts[id] ? ` <span class="count" data-tab-count="${id}">${number(counts[id])}</span>` : ''}</button>`).join('')}
   </div>`;
 }
 
@@ -323,7 +325,7 @@ function renderImport(view, now) {
   return `
     <section data-view="outreach" class="view">
       <header class="view-header stagger">
-        <div><p class="eyebrow">Outreach</p><h1>Import</h1>${tabs('import', view.dueCount)}</div>
+        <div><p class="eyebrow">Outreach</p><h1>Import</h1>${tabs('import', view)}</div>
       </header>
       <div class="import-flow" data-import-step="${imp.step}">${body}</div>
     </section>
@@ -334,13 +336,14 @@ export function renderOutreach(ctx) {
   const view = ctx.outreach;
   const { tags, now } = ctx;
   if (view.tab === 'import') return renderImport(view, now);
-  if (view.tab === 'queue' || view.tab === 'campaigns') {
-    const title = view.tab === 'queue' ? 'Queue' : 'Campaigns';
-    const body = view.tab === 'queue' ? renderQueue(view.queue, { tags, now }) : renderCampaigns(view.campaigns, { team: view.members, remote: view.remote });
+  if (view.tab === 'queue' || view.tab === 'campaigns' || view.tab === 'replies') {
+    const title = { queue: 'Queue', campaigns: 'Campaigns', replies: 'Replies' }[view.tab];
+    const body = view.tab === 'queue' ? renderQueue(view.queue, { tags, now })
+      : view.tab === 'replies' ? renderReplies(view.replies, { now }) : renderCampaigns(view.campaigns, { team: view.members, remote: view.remote });
     return `
     <section data-view="outreach" class="view">
       <header class="view-header stagger">
-        <div><p class="eyebrow">Outreach</p><h1>${title}</h1>${tabs(view.tab, view.dueCount)}</div>
+        <div><p class="eyebrow">Outreach</p><h1>${title}</h1>${tabs(view.tab, view)}</div>
       </header>
       <div class="outreach-body" data-outreach-tab="${view.tab}">${body}</div>
     </section>
@@ -349,7 +352,7 @@ export function renderOutreach(ctx) {
   return `
     <section data-view="outreach" class="view">
       <header class="view-header stagger">
-        <div><p class="eyebrow">Outreach</p><h1>Leads</h1>${tabs('leads', view.dueCount)}<p class="secondary" data-lead-total>${view.facets ? `${plural(view.total, 'lead').replace(/^\d+/, number(view.total))}${Object.keys(view.activeFilter).length ? ' match' : ''}` : '&nbsp;'}</p></div>
+        <div><p class="eyebrow">Outreach</p><h1>Leads</h1>${tabs('leads', view)}<p class="secondary" data-lead-total>${view.facets ? `${plural(view.total, 'lead').replace(/^\d+/, number(view.total))}${Object.keys(view.activeFilter).length ? ' match' : ''}` : '&nbsp;'}</p></div>
         <label class="search-box wide">${icon('search', 16)}<input data-search data-lead-search type="search" placeholder="Search name, company, email or title" value="${esc(view.filter.q)}" aria-label="Search leads"></label>
       </header>
       ${segments(view)}

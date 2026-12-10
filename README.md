@@ -274,9 +274,16 @@ Email steps of a campaign can be sent by NEXUS itself, from each person's own Go
 2. Set these secrets on the Pages project **and** on the jobs Worker (same values on both):
    - `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`: the OAuth client above.
    - `MAILBOX_KEY`: a long random string. It encrypts the mailbox tokens in the database; if it is lost, every mailbox must be connected again.
-3. Apply migration `0006_mail.sql` (done by `npm run deploy:scrm`).
+3. Apply migrations `0006_mail.sql` and `0007_mail_replies.sql` (done by `npm run deploy:scrm`).
 4. Deploy the job: `npm run deploy:jobs`. Cron triggers need the Workers Paid plan to have enough run time.
 5. Each person connects their mailbox from the Queue (**Connect a mailbox**), and an admin enters the business postal address there.
+
+**Replies.** Every reply to a campaign email is kept (table `mail_replies`, migration `0007_mail_replies.sql`) and shown on **Outreach → Replies**, oldest first, to the person whose mailbox received it; admins see everyone's.
+- The job stores a reply as soon as it sees it and fetches its text (`text/plain`, or the HTML part as text, with the quoted original trimmed) within a budget of 10 per run; the rest follow on later runs, showing the Gmail preview meanwhile.
+- `server/mail/triage.js` sorts each reply with plain word rules (no AI): interested, question, not now, not interested, wrong person, asked to stop, other. Anything ambiguous is "other". The rep can change it, and "asked to stop" changes nothing until the rep presses **Never contact again**, which marks the lead do not contact, adds the address to the never-contact list and cancels anything waiting.
+- **Send answer** replies at once in the same Gmail conversation from the mailbox that received it. It passes the same word, plain-text and one-link checks, gets no opt-out footer, and is not limited by the sending window or the daily cap. In test mode it is recorded and not sent.
+- **Remind me on** hides a "not now" reply until a date. Routes: `GET /api/mail/replies` (`?status=handled` for history), `PATCH /api/mail/replies/:id`, `POST /api/mail/replies/:id/answer`, `POST /api/mail/replies/:id/opt-out`.
+- Replies are only collected while `MAIL_MODE` is `"live"` for the jobs Worker, because in test mode nothing is sent for anyone to reply to. **Send answer** runs in the web app, so it also needs `MAIL_MODE = "live"` set on the Pages project (the same variable makes the Queue stop showing test mode); without it answers are recorded and not sent.
 
 **Test mode.** The job only records what it would have sent unless `MAIL_MODE` is `"live"` in `jobs/wrangler.toml`. Leave it in test mode until a send to your own addresses has been checked end to end.
 

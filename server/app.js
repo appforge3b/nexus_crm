@@ -5,6 +5,7 @@ import * as auth from './auth.js';
 import * as api from './api.js';
 import * as leads from './leads.js';
 import * as mail from './mail/api.js';
+import * as replies from './mail/replies.js';
 
 const RANK = { member: 0, admin: 1, owner: 2 };
 
@@ -44,6 +45,10 @@ const ROUTES = [
   ['DELETE', '/api/mail/mailboxes/:id', mail.removeMailbox, 'member'],
   ['POST', '/api/mail/messages', mail.approveMessage, 'member'],
   ['POST', '/api/mail/messages/:id/cancel', mail.cancelMessage, 'member'],
+  ['GET', '/api/mail/replies', replies.listReplies, 'member'],
+  ['PATCH', '/api/mail/replies/:id', replies.updateReply, 'member'],
+  ['POST', '/api/mail/replies/:id/answer', replies.answerReply, 'member'],
+  ['POST', '/api/mail/replies/:id/opt-out', replies.optOutReply, 'member'],
   ['POST', '/api/import', api.importDocument, 'owner'],
   ['POST', '/api/clear', api.clearData, 'owner'],
 ].map(([method, pattern, handler, access]) => ({
