@@ -254,6 +254,93 @@ async function bulkValues(ctx, body) {
   return [value];
 }
 
+const CASCADES = {
+  // ?5 is the tag id, the company's new name, or unused.
+  tagRemoved: {
+    ids: 'SELECT contact_id AS id FROM lead_tags WHERE tenant_id = ?1 AND tag_id = ?2',
+    sql: removeFrom('$.tags'),
+    value: (body) => String(body.tagId ?? ''),
+    key: (body) => String(body.tagId ?? ''),
+  },
+  companyRenamed: {
+    ids: 'SELECT contact_id AS id FROM lead_index WHERE tenant_id = ?1 AND company_id = ?2',
+    sql: "json_set(data, '$.company', ?5)",
+    value: (body) => String(body.name ?? '').trim().replace(/\s+/g, ' ').slice(0, 200),
+    key: (body) => String(body.companyId ?? ''),
+  },
+  companyRemoved: {
+    ids: 'SELECT contact_id AS id FROM lead_index WHERE tenant_id = ?1 AND company_id = ?2',
+    sql: "json_set(data, '$.company', ?5, '$.companyId', json('null'))",
+    value: () => '',
+    key: (body) => String(body.companyId ?? ''),
+  },
+};
+
+/**
+ * POST /api/leads/cascade { kind, tagId | companyId, name }
+ * Carries a change to a tag or a company through to every lead it touches. In a large workspace the browser only
+ * holds the leads being worked, so it cannot do this itself: without it, renaming a company or deleting a tag would
+ * leave the leads that are not on the device with the old company name or a tag that no longer exists.
+ */
+export async function cascadeLeads(ctx) {
+  const { db, auth, now } = ctx;
+  const body = await readJson(ctx.request);
+  const cascade = CASCADES[body.kind];
+  if (!cascade) throw new HttpError(400, 'bad_kind', 'Unknown change');
+  const key = cascade.key(body);
+  const value = cascade.value(body);
+  if (!key || key.length > 100 || (body.kind === 'companyRenamed' && !value)) throw new HttpError(400, 'bad_value', 'Say what changed');
+
+  const ids = (await db.prepare(cascade.ids).bind(auth.tenantId, key).all()).results.map((row) => row.id);
+  const update = `UPDATE records SET data = ${DATA_SET(cascade.sql)}, version = version + 1,
+    seq = (SELECT seq FROM tenants WHERE id = ?1), updated_at = ?2, updated_by = ?3
+    WHERE tenant_id = ?1 AND collection = 'contacts' AND deleted = 0 AND id IN (SELECT value FROM json_each(?4))`;
+  let updated = 0;
+  // One transaction per MAX_BULK leads, so a company or tag used by a very large list never becomes one huge write.
+  for (let start = 0; start < ids.length; start += MAX_BULK) {
+    const part = ids.slice(start, start + MAX_BULK);
+    const statements = [db.prepare('UPDATE tenants SET seq = seq + 1 WHERE id = ?1').bind(auth.tenantId)];
+    const updates = [];
+    for (let at = 0; at < part.length; at += BULK_CHUNK) {
+      updates.push(statements.length);
+      statements.push(db.prepare(update).bind(auth.tenantId, now.toISOString(), auth.user.id, JSON.stringify(part.slice(at, at + BULK_CHUNK)), value));
+    }
+    statements.push(...indexStatements(db, auth.tenantId, { contactIds: part }));
+    const results = await db.batch(statements);
+    updated += updates.reduce((sum, index) => sum + results[index].meta.changes, 0);
+  }
+  return json({ updated, cursor: await tenantRepo(db, auth.tenantId).cursor() });
+}
+
+const MEMBER_BULK = 200;
+
+/**
+ * What a member (not an admin or owner) may change in bulk. Members work their own leads a screenful at a time;
+ * anything that reshapes the workspace for everyone is for admins: large batches, handing leads to other people,
+ * releasing leads into a campaign, and lifting a do-not-contact.
+ */
+function checkBulkAllowed(auth, body, values, count) {
+  if (auth.role !== 'member') return;
+  const deny = (message) => {
+    throw new HttpError(403, 'forbidden', message);
+  };
+  if (count > MEMBER_BULK) deny(`Only workspace admins can change more than ${MEMBER_BULK} leads at once`);
+  if (body.action === 'enroll') deny('Only workspace admins can add leads to a campaign in bulk');
+  if (body.action === 'setDoNotContact' && !body.value) deny('Only workspace admins can lift a do-not-contact');
+  if (body.action === 'assign' && values.some((id) => id !== auth.user.id)) deny('Only workspace admins can assign leads to other people');
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A lead's place in a campaign is written into every enrolled lead, so only the known fields are kept. */
+function cleanEntry(entry) {
+  const clean = { step: entry.step, state: entry.state };
+  if (typeof entry.nextDueAt === 'string' && DAY.test(entry.nextDueAt)) clean.nextDueAt = entry.nextDueAt;
+  if (typeof entry.enrolledAt === 'string' && entry.enrolledAt.length <= 40) clean.enrolledAt = entry.enrolledAt;
+  if (Number.isInteger(entry.wave) && entry.wave >= 0 && entry.wave < 100_000) clean.wave = entry.wave;
+  return clean;
+}
+
 /**
  * POST /api/leads/bulk { ids | filter, action, value | ownerId | ownerIds }
  * Edits the stored contacts in place, in one transaction and under one new seq, so every device picks the
@@ -264,6 +351,8 @@ export async function bulkLeads(ctx) {
   const values = await bulkValues(ctx, body);
   const ids = await bulkTargets(ctx, body);
   const { db, auth, now } = ctx;
+  checkBulkAllowed(auth, body, values, ids.length);
+  if (body.action === 'enroll') body.entry = cleanEntry(body.entry);
   if (!ids.length) return json({ updated: 0, cursor: await tenantRepo(db, auth.tenantId).cursor() });
 
   const groups = values.map(() => []);
@@ -347,8 +436,10 @@ export async function undoImport(ctx) {
     db.prepare(UNDO_CONTACTS).bind(auth.tenantId, batchId),
     db.prepare('SELECT COUNT(*) AS n FROM lead_index WHERE tenant_id = ?1 AND import_batch_id = ?2').bind(auth.tenantId, batchId),
   ]);
-  const ids = removable.results.map((row) => row.id);
-  const kept = total.results[0].n - ids.length;
+  // A very large import is undone in parts, so no single request rewrites more than one bulk edit may.
+  const more = removable.results.length > MAX_BULK;
+  const ids = removable.results.slice(0, MAX_BULK).map((row) => row.id);
+  const kept = total.results[0].n - removable.results.length;
   const stamp = now.toISOString();
   if (ids.length) {
     const statements = [db.prepare('UPDATE tenants SET seq = seq + 1 WHERE id = ?1').bind(auth.tenantId)];
@@ -358,7 +449,7 @@ export async function undoImport(ctx) {
     statements.push(...indexStatements(db, auth.tenantId, { contactIds: ids }));
     await db.batch(statements);
   }
-  const companies = (await db.prepare(UNDO_COMPANIES).bind(auth.tenantId, batchId).all()).results.map((row) => row.id);
+  const companies = more ? [] : (await db.prepare(UNDO_COMPANIES).bind(auth.tenantId, batchId).all()).results.map((row) => row.id);
   if (companies.length) {
     const statements = [db.prepare('UPDATE tenants SET seq = seq + 1 WHERE id = ?1').bind(auth.tenantId)];
     for (let start = 0; start < companies.length; start += BULK_CHUNK) {
@@ -366,5 +457,5 @@ export async function undoImport(ctx) {
     }
     await db.batch(statements);
   }
-  return json({ removed: ids.length, kept, companies: companies.length, cursor: await tenantRepo(db, auth.tenantId).cursor() });
+  return json({ removed: ids.length, kept, companies: companies.length, more, cursor: await tenantRepo(db, auth.tenantId).cursor() });
 }

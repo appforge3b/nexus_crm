@@ -157,8 +157,13 @@ export async function lookupRecords(db, tenantId, { emails = [], names = [], com
   return [...contactRows, ...companyRows].map((row) => rowJson(row));
 }
 
-/** Leads from one import that nobody has worked: safe to remove when the import is undone. */
+/**
+ * Leads from one import that are exactly as the import left them: safe to remove when the import is undone.
+ * "Not worked" is not enough. A lead that was since marked do-not-contact, given a note, an owner or a corrected
+ * phone number has been changed (its version has moved past 1), and removing it would lose that for good.
+ */
 export const UNDO_CONTACTS = `SELECT l.contact_id AS id FROM lead_index l WHERE l.tenant_id = ?1 AND l.import_batch_id = ?2
+  AND EXISTS (SELECT 1 FROM records r WHERE r.tenant_id = l.tenant_id AND r.collection = 'contacts' AND r.id = l.contact_id AND r.version = 1)
   AND NOT ${ENGAGED} AND l.contact_id NOT IN (SELECT id FROM (${REFERENCED}) WHERE id IS NOT NULL)`;
 
 /** Companies that import created which are left with no people, deals or customers. */

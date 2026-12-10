@@ -534,6 +534,12 @@ export function createApp({
     render();
   }
 
+  /** Carries a tag or company change through to leads that are not on this device (large workspaces only). */
+  function cascade(change) {
+    if (!cloud?.cascade) return;
+    cloud.cascade(change).catch(() => pushToast('error', 'That change did not reach every lead. Check your connection and try again.'));
+  }
+
   function pushToast(tone, message, action = null) {
     const id = crypto.randomUUID();
     const item = { id, tone, message, timer: 0, action };
@@ -1255,6 +1261,7 @@ export function createApp({
         message: `Delete ${company?.name || 'this company'}?${people.length ? ` ${people.length === 1 ? 'Its 1 person stays' : `Its ${people.length} people stay`} in your Roster without a company.` : ''} Deals and history are kept.`,
         yes: 'Delete',
         onYes: () => {
+          cascade({ kind: 'companyRemoved', companyId: id });
           for (const person of people) store.update('contacts', person.id, { companyId: null, company: '' });
           for (const collection of ['deals', 'customers', 'activities']) {
             for (const item of store.query(collection, (record) => record.companyId === id)) store.update(collection, item.id, { companyId: null });
@@ -1286,6 +1293,7 @@ export function createApp({
         message: `Delete the “${tag?.name}” tag${used.length ? ` and remove it from ${used.length} contact${used.length === 1 ? '' : 's'}` : ''}? This cannot be undone.`,
         yes: 'Delete',
         onYes: () => {
+          cascade({ kind: 'tagRemoved', tagId: id });
           for (const contact of used) store.update('contacts', contact.id, { tags: contact.tags.filter((tagId) => tagId !== id) });
           store.delete('tags', id);
           ui.confirm = null;
@@ -1346,6 +1354,7 @@ export function createApp({
         store.transaction(() => {
           store.update('companies', existing.id, data);
           if (existing.name !== data.name) {
+            cascade({ kind: 'companyRenamed', companyId: existing.id, name: data.name });
             for (const person of store.query('contacts', (contact) => contact.companyId === existing.id)) store.update('contacts', person.id, { company: data.name });
           }
         });

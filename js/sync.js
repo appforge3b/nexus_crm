@@ -150,7 +150,34 @@ export function createSync({
 
   let mergedSincePull = false;
 
+  /**
+   * Leads this device keeps even though a large workspace would not send them: ones the user opened from the server,
+   * and ones they added by hand (a new lead is untouched, so the server does not count it as being worked yet).
+   * Remembered across reloads, most recent last, and capped so the list cannot grow without limit.
+   */
+  const PIN_LIMIT = 100;
+  const pinsKey = `${metaKey(tenantId)}:pins`;
+  const pinned = new Set(readJson(storage, pinsKey, []));
+  const savePins = () => {
+    try {
+      storage.setItem(pinsKey, JSON.stringify([...pinned]));
+    } catch { /* the pins are a convenience; losing them only means a lead is fetched again when opened */ }
+  };
+  function pin(contactId) {
+    pinned.delete(contactId);
+    pinned.add(contactId);
+    while (pinned.size > PIN_LIMIT) pinned.delete(pinned.values().next().value);
+    savePins();
+  }
+  function unpin(contactId) {
+    if (pinned.delete(contactId)) savePins();
+  }
+
   function record(change) {
+    if (change.collection === 'contacts') {
+      if (change.op === 'delete') unpin(change.id);
+      else if (meta.versions[changeKey(change)] == null) pin(change.id);
+    }
     const entry = { op: change.op, collection: change.collection ?? null, id: change.id ?? null, data: change.data ?? null, key: changeKey(change), n: ++counter };
     if (change.op === 'upsert') {
       entry.baseVersion = meta.versions[entry.key] ?? null;
@@ -233,14 +260,12 @@ export function createSync({
     return { response: merged, paged: first.mode === 'snapshot' };
   }
 
-  /** Leads the user opened from the server this session; they stay on the device even though sync would not send them. */
-  const pinned = new Set();
   const pinnedCompany = (companyId) => [...pinned].some((id) => store.peek('contacts', id)?.companyId === companyId);
 
   /** Fetches one lead and its company from the server and keeps them on this device. */
   async function adopt(contactId) {
     const result = await api.get(`/api/leads/${encodeURIComponent(contactId)}`);
-    pinned.add(contactId);
+    pin(contactId);
     for (const item of result.records) meta.versions[`${item.collection}/${item.id}`] = item.version;
     const pending = new Set(outbox.map((item) => item.key));
     store.applyRemote({ records: result.records.filter((item) => !pending.has(`${item.collection}/${item.id}`)) });
@@ -259,6 +284,11 @@ export function createSync({
     applyOutbox(doc, outbox);
     store.replaceState(doc, { detached: true });
     if (store.persisted) backedByCache = false;
+    // A fresh snapshot of a large workspace leaves out untouched leads: bring back the ones this device keeps.
+    if (response.scope === 'working') {
+      const held = new Set(doc.contacts.map((contact) => contact.id));
+      for (const id of pinned) if (!held.has(id)) adopt(id).catch(() => unpin(id));
+    }
   }
 
   function applyDelta(response) {

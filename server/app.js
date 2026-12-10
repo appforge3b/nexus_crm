@@ -30,6 +30,7 @@ const ROUTES = [
   ['GET', '/api/leads', leads.searchLeads, 'member'],
   ['GET', '/api/leads/facets', leads.leadFacets, 'member'],
   ['POST', '/api/leads/bulk', leads.bulkLeads, 'member'],
+  ['POST', '/api/leads/cascade', leads.cascadeLeads, 'member'],
   ['POST', '/api/leads/reindex', leads.reindexLeads, 'member'],
   ['POST', '/api/leads/lookup', leads.lookupLeads, 'member'],
   ['POST', '/api/leads/undo-import', leads.undoImport, 'admin'],

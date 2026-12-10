@@ -435,7 +435,29 @@ export function createCloud({
       return [...records.values()];
     },
 
-    undoImport: (batchId) => api.post('/api/leads/undo-import', { batchId }),
+    /**
+     * In a large workspace this device holds only the leads being worked, so a change to a tag or a company is also
+     * sent to the server to carry through to the leads that are not here. A no-op when the device holds everything.
+     */
+    cascade: async (change) => {
+      if (sync.scope() !== 'working') return null;
+      const result = await api.post('/api/leads/cascade', change);
+      sync.pull();
+      return result;
+    },
+    // The server undoes a very large import in parts; keep asking until it says there is no more.
+    undoImport: async (batchId) => {
+      const total = { removed: 0, kept: 0, companies: 0, cursor: null };
+      for (let rounds = 0; rounds < 50; rounds += 1) {
+        const part = await api.post('/api/leads/undo-import', { batchId });
+        total.removed += part.removed;
+        total.kept = part.kept;
+        total.companies += part.companies;
+        total.cursor = part.cursor;
+        if (!part.more) break;
+      }
+      return total;
+    },
 
     /** Every record in the workspace, read straight from the server, for backups and exports of a large workspace. */
     async fullDocument() {
