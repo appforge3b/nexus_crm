@@ -3,6 +3,7 @@ import { logTouch } from '../../js/campaigns.js';
 import { GmailError, accessToken, buildMime, classifyIncoming, messageSummary, newInboxMessages, profile, sendMessage } from './gmail.js';
 import { isSuppressed } from './lint.js';
 import { nextSlot } from './schedule.js';
+import { fillReplyBodies, storeReply } from './replies.js';
 import { cancelScheduled, changeLead, lastSent, leadAndCampaign, mailboxRow, messageRow, suppressionList, takenSlots } from './store.js';
 
 /**
@@ -14,6 +15,11 @@ import { cancelScheduled, changeLead, lastSent, leadAndCampaign, mailboxRow, mes
 
 const SENDS_PER_RUN = 5;
 const INBOX_PER_RUN = 25;
+/**
+ * Reply texts fetched per run, across all mailboxes. Each is one Gmail request, and a Worker invocation on the free
+ * plan may make about 50; sends need their share. Replies past the budget are stored now and their text fetched later.
+ */
+export const REPLY_BODIES_PER_RUN = 10;
 const STUCK_AFTER_MS = 10 * 60_000;
 const TOO_LATE_MS = 6 * 3_600_000;
 const RETRY_MS = 10 * 60_000;
@@ -98,10 +104,12 @@ async function readInbox(run, mailbox) {
     if (!ours) continue;
     const kind = classifyIncoming(incoming);
     if (kind === 'reply' || kind === 'bounce') await recordIncoming(run, mailbox, ours, kind, incoming.snippet);
+    if (kind === 'reply') await storeReply(run, mailbox, ours, incoming, token);
     bounced = bounced || kind === 'bounce';
   }
   await db.prepare('UPDATE mailboxes SET history_id = ?2, last_polled_at = ?3 WHERE id = ?1').bind(mailbox.id, historyId, iso(now)).run();
   if (bounced) await pauseIfBouncing(run, mailbox);
+  await fillReplyBodies(run, mailbox, token);
 }
 
 /** Why an approved email must not go after all, or null if it still may. Checked at the moment of sending. */
@@ -191,8 +199,10 @@ async function sendOne(run, message, mailbox) {
 export async function runMailJobs(env, { fetch: fetchImpl = globalThis.fetch.bind(globalThis), now = new Date() } = {}) {
   const db = env.DB;
   const run = {
-    db, env, now, fetch: fetchImpl, live: env.MAIL_MODE === 'live', tokens: new Map(),
-    summary: { sent: 0, dryRun: 0, cancelled: 0, failed: 0, rescheduled: 0, replies: 0, bounces: 0, paused: 0, interrupted: 0, errors: [] },
+    db, env, now, fetch: fetchImpl, live: env.MAIL_MODE === 'live', tokens: new Map(), bodyBudget: REPLY_BODIES_PER_RUN,
+    summary: {
+      sent: 0, dryRun: 0, cancelled: 0, failed: 0, rescheduled: 0, replies: 0, repliesStored: 0, replyBodies: 0, bounces: 0, paused: 0, interrupted: 0, errors: [],
+    },
   };
   if (!db || !env.MAILBOX_KEY) return { ...run.summary, errors: ['Sending is not configured'] };
 

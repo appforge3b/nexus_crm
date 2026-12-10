@@ -100,11 +100,14 @@ export async function newInboxMessages(fetchImpl, token, historyId) {
 
 /** The thread and the few headers needed to tell a reply from a bounce or an out-of-office note. */
 export async function messageSummary(fetchImpl, token, id) {
-  const names = ['From', 'Subject', 'Auto-Submitted', 'X-Failed-Recipients', 'X-Autoreply', 'Precedence'];
+  const names = ['From', 'Subject', 'Message-ID', 'Auto-Submitted', 'X-Failed-Recipients', 'X-Autoreply', 'Precedence'];
   const result = await call(fetchImpl, token, `/messages/${encodeURIComponent(id)}?format=metadata${names.map((name) => `&metadataHeaders=${name}`).join('')}`);
   const headers = Object.fromEntries((result.payload?.headers || []).map((header) => [header.name.toLowerCase(), header.value]));
-  return { id: result.id, threadId: result.threadId, labels: result.labelIds || [], headers, snippet: result.snippet || '' };
+  return { id: result.id, threadId: result.threadId, labels: result.labelIds || [], headers, snippet: result.snippet || '', internalDate: result.internalDate || null };
 }
+
+/** The whole message, for reading a reply's text. One request; attachments are not downloaded. */
+export const fullMessage = (fetchImpl, token, id) => call(fetchImpl, token, `/messages/${encodeURIComponent(id)}?format=full`);
 
 /** What an incoming message in one of our conversations is. */
 export function classifyIncoming({ headers, labels = [] }) {

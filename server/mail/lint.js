@@ -36,8 +36,11 @@ export function withFooter(body, settings) {
   return `${String(body ?? '').replace(/\r\n?/g, '\n').trim()}\n\n--\n${footer(settings)}`;
 }
 
-/** Problems that stop an email being approved, in plain words. An empty list means it may go. */
-export function lintEmail({ subject, body, to, settings = {} }) {
+/**
+ * Problems that stop an email being approved, in plain words. An empty list means it may go.
+ * `footer: false` is for answering a reply: a conversation the lead started needs no opt-out footer or postal address.
+ */
+export function lintEmail({ subject, body, to, settings = {}, footer: needsFooter = true }) {
   const problems = [];
   const text = `${subject ?? ''}\n${body ?? ''}`;
   if (!EMAIL.test(String(to ?? '').trim())) problems.push('The lead has no valid email address.');
@@ -45,13 +48,14 @@ export function lintEmail({ subject, body, to, settings = {} }) {
   else if (String(subject).length > MAX_SUBJECT) problems.push(`The subject is longer than ${MAX_SUBJECT} characters.`);
   if (/[\r\n]/.test(String(subject ?? '').trim())) problems.push('The subject must be a single line.');
   if (!String(body ?? '').trim()) problems.push('The message is empty.');
-  else if (String(body).length > MAX_BODY) problems.push('The message is too long for a first-contact email.');
+  else if (String(body).length > MAX_BODY) problems.push(needsFooter ? 'The message is too long for a first-contact email.' : 'The answer is too long.');
   const unfilled = [...new Set(text.match(/\{[\w:. -]+\}/g) || [])];
   if (unfilled.length) problems.push(`Fill in or remove: ${unfilled.join(', ')}.`);
   for (const [word, pattern] of BANNED) if (pattern.test(text)) problems.push(`Remove the word “${word}”. We never promise that.`);
   if (/<\/?[a-z][^>]*>/i.test(String(body ?? ''))) problems.push('Use plain text only, with no HTML.');
   const links = String(body ?? '').match(LINK) || [];
   if (links.length > 1) problems.push(`Use one link at most (this has ${links.length}).`);
+  if (!needsFooter) return problems;
   if (!String(settings.postalAddress ?? '').trim()) problems.push('An admin must add the business postal address in the sending settings first.');
   if (!String(settings.optOutLine ?? '').trim()) problems.push('An admin must add the opt-out line in the sending settings first.');
   return problems;
