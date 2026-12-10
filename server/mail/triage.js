@@ -23,11 +23,11 @@ const OPT_OUT = [
   /\bremove (me|us|my (email|address|name))\b/,
   /\btake (me|us) off\b/,
   /\boff (of )?your (mailing |email |contact )?list\b/,
-  /\b(stop|quit|cease) (emailing|e-mailing|contacting|writing|sending)\b/,
-  /\bdo not (email|e-mail|contact|write|send)\b/,
-  /\bdon'?t (email|e-mail|contact|write to|send)\b/,
-  /\bnever (contact|email|e-mail|write to) (me|us)\b/,
+  /\b(stop|quit|cease) (emailing|e-mailing|contacting|writing|sending|calling|phoning|reaching out)\b/,
+  /\b(do not|don'?t|never|please no) (email|e-mail|contact|write|send|call|phone|ring|reach out|reach|bother)\b/,
+  /\bno (more )?(emails|calls|contact)( please)?\b/,
   /\bopt(ing)?[- ]?out\b/,
+  /\bopt (me|us) out\b/,
   /^\s*no,? thanks?( you)?[\s.!]*$/,
   /^\s*no thank you[\s.!]*$/,
   /\bplease stop\b/,
@@ -93,13 +93,33 @@ function normalise(text) {
     .trim();
 }
 
-/** Picks the category for a reply's text (already trimmed of the quoted email). */
-export function triageReply(text) {
-  const words = normalise(text);
+/** "Don't call me" and the like must never count as asking for a call. */
+const NEGATED_CONTACT = /\b(do not|don'?t|never|stop|no need to|not to) (call|phone|ring|reach|contact|email)( (out|me|us))*\b/g;
+const lineKey = (line) => normalise(String(line ?? '').replace(/^[\s>]+/, ''));
+
+/**
+ * Removes lines that are ours, not the lead's: lines of the email they answered and of our footer. When a mail
+ * program quotes our email in a way the trimming does not recognise, our own opt-out line would otherwise read as
+ * the lead asking to stop. Only whole lines that match exactly are removed, so anything the lead wrote stays.
+ */
+export function withoutOurLines(text, ours = []) {
+  const known = new Set(ours.flatMap((block) => String(block ?? '').split(/\r?\n/)).map(lineKey).filter((line) => line.length >= 4));
+  if (!known.size) return String(text ?? '');
+  return String(text ?? '').split(/\r?\n/).filter((line) => !known.has(lineKey(line))).join('\n');
+}
+
+/**
+ * Picks the category for a reply's text (already trimmed of the quoted email).
+ * `ours` holds text we wrote (the email answered, the footer): lines repeating it are ignored for sorting.
+ */
+export function triageReply(text, { ours = [] } = {}) {
+  const words = normalise(withoutOurLines(text, ours));
   if (!words) return 'other';
   if (OPT_OUT.some((pattern) => pattern.test(words))) return 'opt_out';
   // "not interested" must not also read as "interested".
-  const forInterest = words.replace(/\b(not|no longer|never|isn'?t|aren'?t|wasn'?t)( (really|very|currently|at all))? interested\b/g, ' ');
+  const forInterest = words
+    .replace(/\b(not|no longer|never|isn'?t|aren'?t|wasn'?t)( (really|very|currently|at all))? interested\b/g, ' ')
+    .replace(NEGATED_CONTACT, ' ');
   const matched = Object.entries(RULES)
     .filter(([category, patterns]) => patterns.some((pattern) => pattern.test(category === 'interested' ? forInterest : words)))
     .map(([category]) => category);

@@ -5,7 +5,7 @@ import { doNotContactPatch } from '../../js/campaigns.js';
 import { parseAddress, replyText } from './body.js';
 import { GmailError, accessToken, buildMime, fullMessage, sendMessage } from './gmail.js';
 import { isSuppressed, lintEmail } from './lint.js';
-import { cancelScheduled, changeLead, getMailbox, leadAndCampaign, suppressionList } from './store.js';
+import { cancelScheduled, changeLead, getMailbox, leadAndCampaign, mailSettings, suppressionList } from './store.js';
 import { REPLY_CATEGORIES, triageReply } from './triage.js';
 
 /**
@@ -48,7 +48,7 @@ export async function storeReply(run, mailbox, message, incoming, token) {
     run.bodyBudget -= 1;
     try {
       body = replyText(await fullMessage(run.fetch, token, incoming.id));
-      category = triageReply(body);
+      category = triageReply(body, { ours: await ourText(run, message.tenantId, message.body) });
     } catch (error) {
       if (error instanceof GmailError && error.revoked) throw error;
       // Keep the reply now and fetch its text on a later run.
@@ -68,10 +68,31 @@ export async function storeReply(run, mailbox, message, incoming, token) {
   if (result.meta.changes) run.summary.repliesStored += 1;
 }
 
-/** Fetches the text of replies stored without it, oldest first, while this run's budget lasts. */
+/**
+ * Text we wrote that may sit inside a reply when a mail program quotes us in a way trimQuoted does not recognise:
+ * the email answered (footer included) and the workspace's current footer lines. Kept per run, per workspace.
+ */
+async function ourText(run, tenantId, emailBody) {
+  run.footers ??= new Map();
+  if (!run.footers.has(tenantId)) {
+    const settings = await mailSettings(run.db, tenantId);
+    run.footers.set(tenantId, [settings.optOutLine, settings.postalAddress]);
+  }
+  return [emailBody, ...run.footers.get(tenantId)];
+}
+
+/** Gmail will never return this message: deleted, or refused for good. Revoked access and busy errors are not. */
+const permanent = (error) => error instanceof GmailError && !error.revoked && !error.temporary && error.status >= 400 && error.status < 500;
+
+/**
+ * Fetches the text of replies stored without it, oldest first, while this run's budget lasts.
+ * A message Gmail will never return keeps its preview as its text, so it cannot hold up the replies behind it.
+ */
 export async function fillReplyBodies(run, mailbox, token) {
   if (run.bodyBudget <= 0) return;
-  const { results } = await run.db.prepare('SELECT id, gmail_id FROM mail_replies WHERE mailbox_id = ?1 AND body IS NULL ORDER BY received_at LIMIT ?2')
+  const { results } = await run.db.prepare(`SELECT r.id, r.gmail_id, r.tenant_id, r.snippet, m.body AS email_body FROM mail_replies r
+      LEFT JOIN mail_messages m ON m.id = r.mail_message_id
+    WHERE r.mailbox_id = ?1 AND r.body IS NULL ORDER BY r.received_at LIMIT ?2`)
     .bind(mailbox.id, run.bodyBudget).all();
   for (const row of results) {
     if (run.bodyBudget <= 0) return;
@@ -80,13 +101,11 @@ export async function fillReplyBodies(run, mailbox, token) {
     try {
       body = replyText(await fullMessage(run.fetch, token, row.gmail_id));
     } catch (error) {
-      // Deleted in Gmail: keep the snippet as the text so the reply does not wait for ever.
-      if (error instanceof GmailError && error.status === 404) body = '';
-      else throw error;
+      if (!permanent(error)) throw error;
+      body = row.snippet || '';
     }
-    await run.db.prepare(`UPDATE mail_replies SET body = CASE WHEN ?2 = '' THEN snippet ELSE ?2 END,
-        category = CASE WHEN category_source = 'auto' THEN ?3 ELSE category END WHERE id = ?1`)
-      .bind(row.id, body, triageReply(body)).run();
+    await run.db.prepare("UPDATE mail_replies SET body = ?2, category = CASE WHEN category_source = 'auto' THEN ?3 ELSE category END WHERE id = ?1")
+      .bind(row.id, body, triageReply(body, { ours: await ourText(run, row.tenant_id, row.email_body) })).run();
     run.summary.replyBodies += 1;
   }
 }
@@ -102,7 +121,7 @@ async function loadReply(ctx) {
 
 async function viewOf(ctx, id) {
   const { results } = await listQuery(ctx, 'r.id = ?3', [id]);
-  return results[0] ? listItem(results[0]) : null;
+  return results[0] ? listItem(results[0], ctx.auth.user.id) : null;
 }
 
 function listQuery(ctx, where, values) {
@@ -116,12 +135,13 @@ function listQuery(ctx, where, values) {
     WHERE r.tenant_id = ?1 AND (?2 = '' OR r.owner_id = ?2) AND ${where}`).bind(ctx.auth.tenantId, isAdmin(ctx) ? '' : ctx.auth.user.id, ...values).all();
 }
 
-function listItem(row) {
+/** `mine` says whether the viewer owns the mailbox that received the reply: only they may answer it. */
+function listItem(row, userId) {
   return {
     ...replyRow(row),
     lead: { name: row.lead_name || row.from_name || row.from_email, company: row.lead_company || '', email: row.lead_email || '', doNotContact: Boolean(row.lead_dnc) },
     original: row.original_subject == null ? null : { subject: row.original_subject, body: row.original_body, sentAt: row.original_sent_at },
-    mailbox: { email: row.mailbox_email || '', connected: Boolean(row.mailbox_connected) && row.mailbox_status !== 'disconnected' },
+    mailbox: { email: row.mailbox_email || '', connected: Boolean(row.mailbox_connected) && row.mailbox_status !== 'disconnected', mine: row.owner_id === userId },
   };
 }
 
@@ -130,7 +150,7 @@ export async function listReplies(ctx) {
   const handled = ctx.url.searchParams.get('status') === 'handled';
   const { results } = await listQuery(ctx,
     handled ? `r.status = 'handled' ORDER BY r.handled_at DESC LIMIT ${LIST_LIMIT}` : `r.status = 'open' ORDER BY r.received_at LIMIT ${LIST_LIMIT}`, []);
-  return json({ replies: results.map(listItem), live: ctx.env.MAIL_MODE === 'live' });
+  return json({ replies: results.map((row) => listItem(row, ctx.auth.user.id)), live: ctx.env.MAIL_MODE === 'live' });
 }
 
 async function setLeadStatus(ctx, reply, leadStatus) {
@@ -190,6 +210,10 @@ export async function answerReply(ctx) {
   const reply = await loadReply(ctx);
   const body = await readJson(ctx.request, 100_000);
   const text = String(body.body ?? '').replace(/\r\n?/g, '\n').trim();
+  // What goes out in a rep's name is approved by that rep: admins can see and sort the reply, but not answer it.
+  if (reply.ownerId !== ctx.auth.user.id) {
+    throw new HttpError(403, 'not_mailbox_owner', 'Only the person whose mailbox received this reply can answer it. Ask them to send the answer.');
+  }
   if (reply.answerStatus) throw new HttpError(409, 'already_answered', 'This reply has already been answered');
   const mailbox = await getMailbox(db, ctx.auth.tenantId, reply.mailboxId);
   if (!mailbox || !mailbox.hasToken || mailbox.status === 'disconnected') {

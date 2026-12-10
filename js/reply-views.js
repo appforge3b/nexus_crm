@@ -18,7 +18,9 @@ function actions(reply, view) {
   const problems = reply.problems.length ? `<ul class="mail-problems" role="alert">${reply.problems.map((problem) => `<li>${esc(problem)}</li>`).join('')}</ul>` : '';
   const parts = [];
   if (ANSWERS.includes(reply.category)) {
-    if (reply.lead?.doNotContact) parts.push('<p class="muted">This lead is marked do not contact, so it cannot be answered from NEXUS.</p>');
+    if (reply.mailbox && reply.mailbox.mine === false) {
+      parts.push(`<p class="muted" data-reply-not-mine>Only the person whose mailbox received this reply (${esc(reply.mailbox.email || 'another rep')}) can answer it. Ask them to send the answer.</p>`);
+    } else if (reply.lead?.doNotContact) parts.push('<p class="muted">This lead is marked do not contact, so it cannot be answered from NEXUS.</p>');
     else if (!reply.mailbox?.connected) parts.push(`<p class="muted">${esc(reply.mailbox?.email || 'The mailbox')} that received this reply is disconnected. Connect it again from the Queue to answer here.</p>`);
     else {
       parts.push(`<label class="field"><span>Your answer</span><textarea rows="8" data-reply-answer="${id}" data-field="replyAnswer">${esc(reply.answer)}</textarea></label>

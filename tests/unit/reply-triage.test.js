@@ -15,6 +15,11 @@ describe('sorting replies', () => {
       'Take us off your mailing list please',
       'Do not contact this office again.',
       "Please don't email me again",
+      "Please don't call me again.",
+      'Do not call this office.',
+      'We are not interested, please do not reach out again',
+      'Stop calling us.',
+      'Never contact me again.',
     ],
     interested: [
       "Hi Puja, yes I'd be interested. What times work for you next week?",
@@ -22,6 +27,8 @@ describe('sorting replies', () => {
       "We're interested, can you send me more information?",
       'Happy to chat. I am free Thursday morning.',
       "Let's set up a call.",
+      'Sure, call me Tuesday.',
+      "Don't hesitate to call me, I'm free after 3.",
     ],
     not_interested: [
       'Not interested.',
@@ -73,6 +80,23 @@ describe('sorting replies', () => {
 
   it('puts asking to stop ahead of everything else, even in a long reply', () => {
     expect(triageReply("Sounds interesting but we're all set. Please remove me from your list. Thanks!")).toBe('opt_out');
+  });
+
+  it('never reads a request not to call as asking for a call', () => {
+    for (const text of ["Don't call me.", 'Please do not phone me', 'No need to call me back']) {
+      expect(triageReply(text)).not.toBe('interested');
+    }
+  });
+
+  it('ignores lines of our own email and footer left in the reply, but still catches the lead asking to stop', () => {
+    const optOutLine = 'To opt out reply no thanks';
+    const ours = ['Hi Asha,\n\nOne idea for your site.\n\n--\nTo opt out reply no thanks\n1 Main St, Austin, TX 78701', optOutLine, '1 Main St, Austin, TX 78701'];
+    expect(triageReply('Sounds good, what times work?\n\nTo opt out reply no thanks', { ours })).toBe('interested');
+    expect(triageReply('Sounds good, what times work?\n\n> To opt out reply no thanks\n> 1 Main St, Austin, TX 78701', { ours })).toBe('interested');
+    expect(triageReply('Sounds good, what times work?\n\nTo opt out reply no thanks')).toBe('opt_out');
+    expect(triageReply('Please opt me out.\n\nTo opt out reply no thanks', { ours })).toBe('opt_out');
+    expect(triageReply('no thanks\n\nTo opt out reply no thanks', { ours })).toBe('opt_out');
+    expect(triageReply('Unsubscribe me\n\nOne idea for your site.', { ours })).toBe('opt_out');
   });
 
   it('straightens curly quotes before matching', () => {

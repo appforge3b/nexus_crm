@@ -24,7 +24,7 @@ function reply(id, extra = {}) {
     followUpOn: null, answerBody: '', answerStatus: null,
     lead: { name: 'Asha Rao', company: 'Acme Care', email: 'asha@acme.example', doNotContact: false },
     original: { subject: 'A question about Acme Care', body: 'Hi Asha, one idea for your site.', sentAt: minutesAgo(600) },
-    mailbox: { email: 'puja@out.example', connected: true },
+    mailbox: { email: 'puja@out.example', connected: true, mine: true },
     ...extra,
   };
 }
@@ -208,11 +208,20 @@ describe('the Replies tab', () => {
     expect(dialog.querySelector('[data-field="contact"]').value).toBe('asha');
   });
 
-  it('cannot answer from a disconnected mailbox or to a do-not-contact lead, and says why', async () => {
-    await boot([reply('r1', { mailbox: { email: 'puja@out.example', connected: false } }), reply('r2', { lead: { name: 'Ravi', company: '', email: '', doNotContact: true } })]);
+  it('cannot answer from a disconnected mailbox, someone else’s mailbox or to a do-not-contact lead, and says why', async () => {
+    await boot([
+      reply('r1', { mailbox: { email: 'puja@out.example', connected: false, mine: true } }),
+      reply('r2', { lead: { name: 'Ravi', company: '', email: '', doNotContact: true } }),
+      reply('r3', { mailbox: { email: 'ravi@out.example', connected: true, mine: false } }),
+    ]);
     expect(cardOf('r1').querySelector('[data-action="reply-send"]')).toBeNull();
     expect(text('.reply-actions', cardOf('r1'))).toContain('puja@out.example that received this reply is disconnected');
     expect(text('.reply-actions', cardOf('r2'))).toContain('marked do not contact');
+    expect(cardOf('r3').querySelector('[data-reply-answer], [data-action="reply-send"]')).toBeNull();
+    expect(text('[data-reply-not-mine]', cardOf('r3'))).toBe('Only the person whose mailbox received this reply (ravi@out.example) can answer it. Ask them to send the answer.');
+    // Sorting stays open to an admin looking at someone else's reply.
+    expect(cardOf('r3').querySelector('[data-reply-category]').disabled).toBe(false);
+    expect(cardOf('r3').querySelector('[data-action="reply-done"]')).not.toBeNull();
   });
 
   it('shows the empty, loading-error and retry states in plain words', async () => {

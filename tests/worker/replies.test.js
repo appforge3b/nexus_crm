@@ -34,7 +34,7 @@ const draft = (contactId) => ({ contactId, campaignId: 'camp1', subject: 'A ques
 /** Pretend Gmail: sends, inbox history, and full messages with a text body. */
 function fakeGmail() {
   const gmail = {
-    sent: [], history: [], incoming: {}, requests: [], tokenStatus: 200, sendStatus: 200,
+    sent: [], history: [], incoming: {}, requests: [], tokenStatus: 200, sendStatus: 200, fullStatus: {},
     async fetch(input, init = {}) {
       const url = String(input);
       gmail.requests.push(url);
@@ -52,17 +52,21 @@ function fakeGmail() {
       if (url.startsWith(`${GMAIL_API}/history`)) return Response.json({ historyId: '200', history: gmail.history });
       if (url === `${GMAIL_API}/profile`) return Response.json({ historyId: '150' });
       const found = /\/messages\/([^?]+)/.exec(url);
+      if (found && url.includes('format=full') && gmail.fullStatus[found[1]]) {
+        return Response.json({ error: { message: 'Refused' } }, { status: gmail.fullStatus[found[1]] });
+      }
       if (found && gmail.incoming[found[1]]) return Response.json(gmail.incoming[found[1]]);
       return new Response('not found', { status: 404 });
     },
     /** A reply from `from` in `threadId`, with `text` above a quoted copy of our email. */
-    reply(id, threadId, from, text) {
+    /** `quote: false` leaves our email in the reply the way a mail program the trimming does not know would. */
+    reply(id, threadId, from, text, { quote = true } = {}) {
       gmail.incoming[id] = {
         id, threadId, labelIds: ['INBOX'], snippet: text.slice(0, 40), internalDate: String(Date.parse('2026-12-10T15:00:00.000Z')),
         payload: {
           mimeType: 'multipart/alternative',
           headers: [{ name: 'From', value: from }, { name: 'Subject', value: 'Re: A question about Acme Care' }, { name: 'Message-ID', value: `<${id}@acme.example>` }],
-          parts: [{ mimeType: 'text/plain', body: { data: b64(`${text}\n\nOn Tue, Dec 8, 2026 at 9:14 AM Rep <puja@out.example> wrote:\n> Hi,\n> One idea.`) } }],
+          parts: [{ mimeType: 'text/plain', body: { data: b64(quote ? `${text}\n\nOn Tue, Dec 8, 2026 at 9:14 AM Rep <puja@out.example> wrote:\n> Hi,\n> One idea.` : text) } }],
         },
       };
       gmail.history.push({ messagesAdded: [{ message: { id } }] });
@@ -144,6 +148,44 @@ describe('storing replies', () => {
     expect(await run(gmail)).toMatchObject({ replyBodies: 3 });
     const all = (await get(owner, '/api/mail/replies')).body.replies;
     expect(all.every((reply) => !reply.bodyPending && reply.category === 'not_interested')).toBe(true);
+  });
+
+  it('does not mistake our own footer left in a reply for the lead asking to stop, but still sees a real request', async () => {
+    const { owner, gmail, threads } = await workspace();
+    await call('PATCH', '/api/mail/settings', { cookie: owner, body: { optOutLine: 'To opt out reply no thanks' } });
+    const ourEmail = (await env.DB.prepare('SELECT body FROM mail_messages WHERE gmail_thread_id = ?1').bind(threads.c1).first()).body;
+    gmail.reply('in1', threads.c1, 'asha@acme.example', `Sounds good, what times work?\n\n${ourEmail}\nTo opt out reply no thanks`, { quote: false });
+    gmail.reply('in2', threads.c1, 'asha@acme.example', `Actually, please take me off your list.\n\n${ourEmail}`, { quote: false });
+    await run(gmail);
+    const byId = Object.fromEntries((await get(owner, '/api/mail/replies')).body.replies.map((reply) => [reply.rfcMessageId, reply]));
+    expect(byId['<in1@acme.example>'].category).toBe('interested');
+    expect(byId['<in2@acme.example>'].category).toBe('opt_out');
+    // The stored text is what they sent; only the sorting ignores our lines.
+    expect(byId['<in1@acme.example>'].body).toContain('To opt out reply no thanks');
+  });
+
+  it('gives a message Gmail refuses for good its preview as text, so the replies behind it are not held up', async () => {
+    const { owner, gmail, threads } = await workspace();
+    gmail.reply('bad', threads.c1, 'asha@acme.example', 'Not interested in this at all.');
+    gmail.reply('busy', threads.c1, 'asha@acme.example', 'Sounds good, call me.');
+    gmail.reply('good', threads.c1, 'asha@acme.example', 'What does an audit cost?');
+    gmail.fullStatus = { bad: 400, busy: 503 };
+    // The unreadable one is the oldest, so it is first in line for its text.
+    gmail.incoming.bad.internalDate = String(Date.parse('2026-12-10T14:00:00.000Z'));
+    gmail.incoming.busy.internalDate = String(Date.parse('2026-12-10T14:30:00.000Z'));
+    const summary = await run(gmail);
+    expect(summary.errors.join(' ')).toMatch(/Refused/);
+    const replies = async () => Object.fromEntries((await get(owner, '/api/mail/replies')).body.replies.map((reply) => [reply.rfcMessageId, reply]));
+    let now = await replies();
+    expect(now['<bad@acme.example>']).toMatchObject({ bodyPending: false, body: 'Not interested in this at all.', category: 'not_interested' });
+    expect(now['<good@acme.example>']).toMatchObject({ bodyPending: false, category: 'question' });
+    // A busy Gmail is tried again next run rather than given up on.
+    expect(now['<busy@acme.example>'].bodyPending).toBe(true);
+    gmail.history = [];
+    gmail.fullStatus = {};
+    await run(gmail);
+    now = await replies();
+    expect(now['<busy@acme.example>']).toMatchObject({ bodyPending: false, category: 'interested' });
   });
 
   it('stores nothing in test mode, where no email is really sent', async () => {
@@ -240,6 +282,21 @@ describe('working a reply', () => {
     // Not a cold email: nothing new in the sending schedule.
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM mail_messages WHERE status = 'scheduled'").first()).n).toBe(0);
     expect((await answer(rep, reply.id, 'Again', gmail)).body.error).toBe('already_answered');
+  });
+
+  it('lets only the owner of the receiving mailbox send the answer, though an admin can still sort it', async () => {
+    const { owner, rep, reply, gmail } = await withReply();
+    const admin = (await get(owner, '/api/mail/replies')).body.replies[0];
+    expect(admin.mailbox.mine).toBe(false);
+    expect(reply.mailbox.mine).toBe(true);
+    const sentBefore = gmail.sent.length;
+    const refused = await answer(owner, reply.id, 'Hi Asha, Tuesday?', gmail);
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ error: 'not_mailbox_owner', message: 'Only the person whose mailbox received this reply can answer it. Ask them to send the answer.' });
+    expect(gmail.sent).toHaveLength(sentBefore);
+    expect(await replyRow(reply.id)).toMatchObject({ status: 'open', answer_status: null });
+    expect((await patch(owner, `/api/mail/replies/${reply.id}`, { category: 'question', followUpOn: '2027-01-05' })).status).toBe(200);
+    expect((await answer(rep, reply.id, 'Hi Asha, Tuesday?', gmail)).status).toBe(200);
   });
 
   it('records the answer and sends nothing outside live mode', async () => {
