@@ -164,6 +164,30 @@ function reachButton(current, mail) {
     <button type="button" class="btn ghost" data-action="queue-copy">${icon('copy', 16)}Copy message</button>`;
 }
 
+/** "What we saw on their site": sentences a rep may add once they have checked the site themselves today. */
+function findingsPanel(current) {
+  const view = current.findings;
+  if (!view) return '';
+  const site = `<a href="${esc(view.website)}" target="_blank" rel="noopener noreferrer" data-finding-site>${icon('link', 14)}Open their website</a>`;
+  if (!view.items.length) {
+    return `<section class="findings-panel" data-region="findings" aria-label="What we saw on their site">
+      <h3>What we saw on their site</h3>
+      <p class="muted">Nothing noted for this site.</p>
+      <p class="findings-links">${site}</p>
+    </section>`;
+  }
+  const button = (item) => (item.added
+    ? `<span class="findings-added"><span class="muted">Added</span>${item.removable ? `<button type="button" class="link-btn" data-action="finding-remove" data-kind="${esc(item.kind)}">Remove</button>` : ''}</span>`
+    : `<button type="button" class="btn ghost sm" data-action="finding-add" data-kind="${esc(item.kind)}" ${view.checked ? '' : 'disabled'}>${icon('plus', 14)}Add to email</button>`);
+  return `<section class="findings-panel" data-region="findings" aria-label="What we saw on their site">
+    <h3>What we saw on their site</h3>
+    <p class="findings-links">${site}${view.scanner ? `<a href="${esc(view.scanner)}" target="_blank" rel="noopener noreferrer" data-finding-scanner>Open the scanner</a>` : ''}</p>
+    <label class="findings-check"><input type="checkbox" data-finding-check="${esc(current.key)}" ${view.checked ? 'checked' : ''}> I have checked this on their site today</label>
+    <p class="muted small">These notes come from an earlier check and may be out of date, so look before you add one.</p>
+    <ul class="findings-list">${view.items.map((item) => `<li data-finding="${esc(item.kind)}"><p>${esc(item.sentence)}</p>${button(item)}</li>`).join('')}</ul>
+  </section>`;
+}
+
 function leadSide(current, tags, now) {
   const { contact, company, history } = current;
   const tagNames = (contact.tags || []).map((id) => tags.find((tag) => tag.id === id)).filter(Boolean);
@@ -221,6 +245,7 @@ function sendingPanel(mail) {
     ${mail.admin ? `<h3>Rules for every email</h3>
       <label class="field"><span>Business postal address (required by law, added under every email)</span><input data-mail-setting="postalAddress" data-field="mailPostalAddress" value="${esc(value('postalAddress'))}" placeholder="Street, city, state, postcode"></label>
       <label class="field"><span>Opt-out line</span><input data-mail-setting="optOutLine" data-field="mailOptOutLine" value="${esc(value('optOutLine'))}"></label>
+      <label class="field"><span>Scanner link (optional: an https address; {website} in it becomes the lead's site)</span><input type="url" data-mail-setting="scannerUrl" data-field="mailScannerUrl" value="${esc(value('scannerUrl') || '')}" placeholder="https://scanner.example/?url={website}"></label>
       <div class="mail-admin">
         <button type="button" class="btn ghost sm" data-action="mail-save-settings" ${mail.busy ? 'disabled' : ''}>Save rules</button>
         <button type="button" class="btn ghost sm ${settings.paused ? '' : 'danger'}" data-action="mail-pause-all" data-paused="${settings.paused ? 'false' : 'true'}" ${mail.busy ? 'disabled' : ''}>${settings.paused ? 'Resume all sending' : 'Pause all sending'}</button>
@@ -260,6 +285,7 @@ export function renderQueue(view, { tags, now }) {
     ? `<label class="field"><span>Subject${stepIndex > 0 ? ' (leave blank to reply in the same conversation)' : ''}</span><input data-queue-subject="${esc(current.key)}" data-field="queueSubject" value="${esc(current.subject)}"></label>`
     : current.subject ? `<p class="queue-subject"><span class="muted">Subject</span> ${esc(current.subject)}</p>` : ''}
         <label class="field"><span>${step.channel === 'call' ? 'Call script' : 'Message'}</span><textarea rows="8" data-queue-message="${esc(current.key)}" data-field="queueMessage">${esc(current.message)}</textarea></label>
+        ${findingsPanel(current)}
         <div class="queue-reach">${reachButton(current, view.mail)}</div>
         <label class="field"><span>Note for the Chronicle</span><input data-queue-note="${esc(current.key)}" data-field="queueNote" value="${esc(current.note)}" placeholder="Optional: what happened"></label>
         <h3>${sendsFromNexus(current, view.mail) ? 'Or log what happened yourself' : 'What happened?'}</h3>

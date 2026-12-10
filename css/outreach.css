@@ -580,6 +580,76 @@
   gap: 8px 10px;
 }
 
+/* What we saw on their site: optional sentences a rep may add after checking the site. */
+.findings-panel {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-glass);
+}
+
+.findings-panel h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.findings-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  font-size: 13px;
+}
+
+.findings-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent-soft);
+}
+
+.findings-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.findings-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.findings-list li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--glass-border);
+  font-size: 13px;
+}
+
+.findings-list li p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.findings-list .btn,
+.findings-added {
+  flex: none;
+}
+
+.findings-added {
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+}
+
 .queue-later {
   margin-top: 4px;
   gap: 8px 18px;

@@ -23,13 +23,16 @@ describe('approving campaign emails in the Queue', () => {
   let server;
   let mailState;
 
-  async function boot({ mailbox = true, ready = true } = {}) {
+  async function boot({ mailbox = true, ready = true, seed = null, settings = {} } = {}) {
     server = fakeServer({ me });
     server.seed('campaigns', { id: 'camp1', name: '504 wave 1', status: 'active', steps, dailyCap: 50, waveSize: 50, audience: { filter: {} } });
-    server.seed('contacts', lead('asha', 'Asha Rao'));
-    server.seed('contacts', lead('ravi', 'Ravi Shah', { ownerId: null }));
+    if (seed) seed(server);
+    else {
+      server.seed('contacts', lead('asha', 'Asha Rao'));
+      server.seed('contacts', lead('ravi', 'Ravi Shah', { ownerId: null }));
+    }
     mailState = {
-      ready, live: false, settings: { postalAddress: '1 Main St', optOutLine: 'Reply no thanks.', paused: false }, messages: [],
+      ready, live: false, settings: { postalAddress: '1 Main St', optOutLine: 'Reply no thanks.', paused: false, scannerUrl: '', ...settings }, messages: [],
       mailboxes: mailbox ? [{ id: 'mbx1', userId: 'usr_puja', email: 'puja@out.example', status: 'active', pauseReason: '', dailyCap: 40, mine: true, capToday: 20, usedToday: 3 }] : [],
     };
     server.routes = {
@@ -82,7 +85,7 @@ describe('approving campaign emails in the Queue', () => {
     click('[data-action="mail-approve"]');
     await settle();
     const sent = server.calls.find((call) => call.method === 'POST' && call.path === '/api/mail/messages').body;
-    expect(sent).toEqual({ contactId: 'asha', campaignId: 'camp1', subject: 'Your website and Section 504', body: 'Hi Asha, one idea for Acme Care.' });
+    expect(sent).toEqual({ contactId: 'asha', campaignId: 'camp1', subject: 'Your website and Section 504', body: 'Hi Asha, one idea for Acme Care.', findings: [] });
     expect(text('.queue-step h2')).toContain('Ravi Shah');
     expect(text('[data-region="mail-waiting"]')).toContain('Asha Rao');
     expect(text('[data-region="mail-waiting"]')).toContain('Your website and Section 504');
@@ -134,5 +137,112 @@ describe('approving campaign emails in the Queue', () => {
     expect(mailState.settings.paused).toBe(true);
     expect(text('[data-region="mail-panel"]')).toContain('Sending is paused for the whole workspace');
     expect(text('[data-action="mail-pause-all"]')).toBe('Resume all sending');
+  });
+
+  describe('what we saw on their site', () => {
+    const UNLABELLED = 'I noticed 4 fields in the forms on your site have no label, so someone using a screen reader cannot tell what to type in them.';
+    const LANG = 'I noticed your pages do not say which language they are written in, so a screen reader may read them aloud with the wrong pronunciation.';
+    const twoStep = [{ ...steps[0], body: 'Hi {firstName},\n\nOne idea for {company}.\n\nPuja' }, steps[1]];
+    const seed = (server) => {
+      server.seed('campaigns', { id: 'camp1', name: '504 wave 1', status: 'active', steps: twoStep, dailyCap: 50, waveSize: 50, audience: { filter: {} } });
+      server.seed('companies', { id: 'co1', name: 'Acme Care', website: 'acme-care.example' });
+      server.seed('contacts', lead('asha', 'Asha Rao', { companyId: 'co1', fields: { 'Site signals': '4 unlabelled inputs; missing html lang; slow <b>homepage</b>' } }));
+      server.seed('contacts', lead('ben', 'Ben Ode', { fields: { Website: 'https://ben.example', 'Site signals': '' } }));
+      server.seed('contacts', lead('cara', 'Cara Lim', { fields: { 'Site signals': 'missing html lang' } }));
+      server.seed('contacts', lead('dev', 'Dev Rao', { companyId: 'co1', fields: { 'Site signals': 'missing html lang' }, outreach: { camp1: { ...entry, step: 1 } } }));
+    };
+    const pick = (id) => click(`[data-action="queue-pick"][data-key="camp1|${id}"]`);
+    const message = () => document.querySelector('[data-queue-message]').value;
+    const tick = (on = true) => {
+      const box = document.querySelector('[data-finding-check]');
+      box.checked = on;
+      box.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const add = (kind) => document.querySelector(`[data-finding="${kind}"] [data-action="finding-add"]`);
+
+    it('lists each finding with links, and keeps Add disabled until the rep has checked the site', async () => {
+      await boot({ seed, settings: { scannerUrl: 'https://scan.example/?u={website}' } });
+      expect(text('.queue-step h2')).toContain('Asha Rao');
+      expect(text('[data-region="findings"] h3')).toBe('What we saw on their site');
+      expect([...document.querySelectorAll('[data-finding] p')].map((el) => el.textContent)).toEqual([UNLABELLED, LANG]);
+      expect(text('[data-region="findings"]')).not.toContain('homepage');
+      const site = document.querySelector('[data-finding-site]');
+      expect(site.getAttribute('href')).toBe('https://acme-care.example/');
+      expect(site.getAttribute('target')).toBe('_blank');
+      expect(site.getAttribute('rel')).toContain('noopener');
+      expect(document.querySelector('[data-finding-scanner]').getAttribute('href')).toBe('https://scan.example/?u=acme-care.example');
+      expect(text('[data-region="findings"]')).toContain('may be out of date');
+      expect(add('unlabelled_inputs').disabled).toBe(true);
+      add('unlabelled_inputs').disabled = false; // even if forced, nothing is added before the tick
+      click(add('unlabelled_inputs'));
+      expect(message()).toBe('Hi Asha,\n\nOne idea for Acme Care.\n\nPuja');
+      tick();
+      expect(add('unlabelled_inputs').disabled).toBe(false);
+    });
+
+    it('adds a finding after the greeting once, removes exactly it, and sends the kinds still in the email', async () => {
+      await boot({ seed });
+      tick();
+      click(add('unlabelled_inputs'));
+      expect(message()).toBe(`Hi Asha,\n\n${UNLABELLED}\n\nOne idea for Acme Care.\n\nPuja`);
+      expect(add('unlabelled_inputs')).toBeNull();
+      expect(text('[data-finding="unlabelled_inputs"]')).toContain('Added');
+      click(add('missing_lang'));
+      expect(message()).toBe(`Hi Asha,\n\n${UNLABELLED}\n\n${LANG}\n\nOne idea for Acme Care.\n\nPuja`);
+      click('[data-finding="unlabelled_inputs"] [data-action="finding-remove"]');
+      expect(message()).toBe(`Hi Asha,\n\n${LANG}\n\nOne idea for Acme Care.\n\nPuja`);
+      expect(add('unlabelled_inputs').disabled).toBe(false);
+
+      // Once the rep edits the sentence it is theirs: no Remove, and it is not recorded as the finding.
+      const edited = message().replace('wrong pronunciation', 'wrong accent');
+      setValue(document.querySelector('[data-queue-message]'), edited);
+      click('[data-finding="missing_lang"] [data-action="finding-remove"]');
+      expect(message()).toBe(edited);
+      expect(document.querySelector('[data-finding="missing_lang"] [data-action="finding-remove"]')).toBeNull();
+      expect(text('[data-finding="missing_lang"]')).toContain('Added');
+      click(add('unlabelled_inputs'));
+      click('[data-action="mail-approve"]');
+      await settle();
+      const sent = server.calls.find((call) => call.method === 'POST' && call.path === '/api/mail/messages').body;
+      expect(sent.findings).toEqual(['unlabelled_inputs']);
+      expect(sent.body).toContain(UNLABELLED);
+    });
+
+    it('clears the tick when the next lead opens', async () => {
+      await boot({ seed });
+      tick();
+      expect(document.querySelector('[data-finding-check]').checked).toBe(true);
+      pick('cara');
+      expect(text('.queue-step h2')).toContain('Cara Lim');
+      expect(document.querySelector('[data-finding-check]')).toBeNull(); // Cara has no website, so no panel
+      pick('asha');
+      expect(document.querySelector('[data-finding-check]').checked).toBe(false);
+      expect(add('missing_lang').disabled).toBe(true);
+      tick();
+      click('[data-action="queue-snooze"]');
+      expect(text('.queue-step h2')).not.toContain('Asha Rao');
+    });
+
+    it('says when nothing was noted, and shows no panel without a website or on a call step', async () => {
+      await boot({ seed });
+      pick('ben');
+      expect(text('[data-region="findings"]')).toContain('Nothing noted for this site');
+      expect(document.querySelector('[data-finding-site]').getAttribute('href')).toBe('https://ben.example/');
+      expect(document.querySelector('[data-finding-check]')).toBeNull();
+      pick('cara');
+      expect(document.querySelector('[data-region="findings"]')).toBeNull();
+      pick('dev');
+      expect(text('.queue-step h2')).toContain('Call');
+      expect(document.querySelector('[data-region="findings"]')).toBeNull();
+    });
+
+    it('lets an admin set the scanner link', async () => {
+      await boot({ seed });
+      setValue(document.querySelector('[data-mail-setting="scannerUrl"]'), 'https://scan.example/?u={website}');
+      click('[data-action="mail-save-settings"]');
+      await settle();
+      expect(mailState.settings.scannerUrl).toBe('https://scan.example/?u={website}');
+      expect(document.querySelector('[data-finding-scanner]').getAttribute('href')).toBe('https://scan.example/?u=acme-care.example');
+    });
   });
 });
