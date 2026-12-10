@@ -283,7 +283,7 @@ Email steps of a campaign can be sent by NEXUS itself, from each person's own Go
 - `server/mail/triage.js` sorts each reply with plain word rules (no AI): interested, question, not now, not interested, wrong person, asked to stop, other. Anything ambiguous is "other". The rep can change it, and "asked to stop" changes nothing until the rep presses **Never contact again**, which marks the lead do not contact, adds the address to the never-contact list and cancels anything waiting.
 - **Send answer** replies at once in the same Gmail conversation from the mailbox that received it. It passes the same word, plain-text and one-link checks, gets no opt-out footer, and is not limited by the sending window or the daily cap. In test mode it is recorded and not sent.
 - **Remind me on** hides a "not now" reply until a date. Routes: `GET /api/mail/replies` (`?status=handled` for history), `PATCH /api/mail/replies/:id`, `POST /api/mail/replies/:id/answer`, `POST /api/mail/replies/:id/opt-out`.
-- Replies are only collected while `MAIL_MODE` is `"live"`, because in test mode nothing is sent for anyone to reply to.
+- Replies are only collected while `MAIL_MODE` is `"live"` for the jobs Worker, because in test mode nothing is sent for anyone to reply to. **Send answer** runs in the web app, so it also needs `MAIL_MODE = "live"` set on the Pages project (the same variable makes the Queue stop showing test mode); without it answers are recorded and not sent.
 
 **Test mode.** The job only records what it would have sent unless `MAIL_MODE` is `"live"` in `jobs/wrangler.toml`. Leave it in test mode until a send to your own addresses has been checked end to end.
 
