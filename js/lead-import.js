@@ -25,6 +25,7 @@ export const IMPORT_TARGETS = [
   ['industry', 'Industry'],
   ['source', 'Source'],
   ['tags', 'Tags'],
+  ['score', 'Score (0 to 100)'],
   ['notes', 'Notes'],
   ['custom', 'Keep as extra field'],
   ['skip', 'Do not import'],
@@ -43,6 +44,7 @@ const ALIASES = {
   industry: ['industry', 'sector', 'vertical', 'category'],
   source: ['source', 'lead source'],
   tags: ['tags', 'tag', 'labels'],
+  score: ['score', 'lead score', 'priority score'],
   notes: ['notes', 'note', 'comments', 'comment', 'description'],
 };
 
@@ -159,6 +161,11 @@ export function websiteDomain(value) {
 const phoneKey = (value) => {
   const digits = String(value ?? '').replace(/\D/g, '');
   return digits.length >= 7 ? digits.slice(-10) : '';
+};
+/** A whole number from 0 to 100, or null when the cell holds anything else. */
+const scoreOf = (value) => {
+  const number = Number(String(value ?? '').trim());
+  return String(value ?? '').trim() !== '' && Number.isFinite(number) ? Math.max(0, Math.min(100, Math.round(number))) : null;
 };
 const nameKey = (name, company) => `${String(name).trim().toLowerCase()}|${companyKey(company)}`;
 
@@ -281,13 +288,14 @@ export function planLeadImport({ headers, rows, mapping }, state, options = {}) 
       company: company?.name || '', companyId: company?.id ?? null, source: get('source') || source, notes: get('notes'),
     };
 
+    const score = scoreOf(get('score'));
     const phone = phoneKey(incoming.phone);
     const match = (email && byEmail.get(email)) || (phone && byPhone.get(phone)) || byName.get(nameKey(name, incoming.company)) || null;
     if (match && touched.has(match.id)) counts.duplicates += 1;
 
     if (!match) {
       const contact = {
-        id: newId(), ...incoming, tags: [...new Set(rowTags)], status: 'prospect', leadStatus: 'new', ownerId: ownerId || null,
+        id: newId(), ...incoming, ...(score == null ? {} : { score }), tags: [...new Set(rowTags)], status: 'prospect', leadStatus: 'new', ownerId: ownerId || null,
         listIds: listId ? [listId] : [], fields, importBatchId: batchId, createdAt: stamp, updatedAt: stamp,
       };
       changed.contacts.set(contact.id, contact);
@@ -307,6 +315,11 @@ export function planLeadImport({ headers, rows, mapping }, state, options = {}) 
         note(match.id, key);
         dirty = true;
       }
+    }
+    if (score && !Number(current.score)) {
+      next.score = score;
+      note(match.id, 'score');
+      dirty = true;
     }
     if (!current.companyId && incoming.companyId) {
       next.companyId = incoming.companyId;
