@@ -2,6 +2,7 @@ import {
   CHANNELS, DEFAULT_DAILY_CAP, DISPOSITIONS, campaignStats, dayKey, doNotContactPatch, dueQueue, enrolment, fillMessage,
   logTouch, newCampaign, nextWave, snoozePatch, touchesToday,
 } from './campaigns.js';
+import { findingsFor, findingsInBody, hasFindingParagraph, insertFinding, removeFinding, scannerHref, websiteHref } from './findings.js';
 import { leadRows } from './leads-local.js';
 import { validateCampaign } from './validation.js';
 import { plural } from './view-helpers.js';
@@ -17,7 +18,8 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
   const api = cloud?.api ?? null;
   const userId = cloud?.state.me.user.id ?? null;
   const myName = () => (cloud ? cloud.firstName() : (store.getSettings().userName !== 'there' ? store.getSettings().userName : '')) || '';
-  const state = { currentKey: null, drafts: {}, subjects: {}, problems: {}, notes: {}, lastWin: null, waveFor: api ? 'me' : 'anyone', busy: false, error: '' };
+  // checkedKey: the one lead whose site the rep has said they checked today; added: findings put in, per lead, in order.
+  const state = { currentKey: null, drafts: {}, subjects: {}, problems: {}, notes: {}, checkedKey: null, added: {}, lastWin: null, waveFor: api ? 'me' : 'anyone', busy: false, error: '' };
   // Sending from NEXUS itself (signed-in workspaces only): the rules, this person's mailbox and the emails waiting to go.
   const mail = { data: null, loading: false, busy: false, error: '', drafts: {} };
   const PENDING = ['scheduled', 'sending'];
@@ -147,7 +149,9 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     const key = queueKey(item);
     mailCall(async () => {
       try {
-        return await api.post('/api/mail/messages', { contactId: item.contact.id, campaignId: item.campaign.id, subject: subjectFor(item), body: messageFor(item) });
+        const body = messageFor(item);
+        const findings = findingsInBody(body, findingsFor(item.contact));
+        return await api.post('/api/mail/messages', { contactId: item.contact.id, campaignId: item.campaign.id, subject: subjectFor(item), body, findings });
       } catch (error) {
         // The server said what must change before this can go: show its list under the message.
         if (error.code !== 'needs_changes' && error.status !== 409 && error.status !== 403) throw error;
@@ -195,8 +199,64 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     return fillMessage(item.step.body, { contact: item.contact, company, myName: myName() });
   }
 
+  function websiteOf(item) {
+    const company = item.contact.companyId ? store.peek('companies', item.contact.companyId) : null;
+    return String(company?.website || item.contact.fields?.Website || '').trim();
+  }
+
+  /**
+   * The "What we saw on their site" panel for an email step: the crawl's findings as sentences, which a rep may add
+   * only after ticking that they checked the site today. Null on other steps or when the lead has no website.
+   */
+  function findingsView(item) {
+    if (item.step.channel !== 'email') return null;
+    const site = websiteOf(item);
+    const website = websiteHref(site);
+    if (!website) return null;
+    const key = queueKey(item);
+    const body = messageFor(item);
+    const added = state.added[key] || [];
+    return {
+      website,
+      scanner: scannerHref(mail.data?.settings?.scannerUrl, site),
+      checked: state.checkedKey === key,
+      items: findingsFor(item.contact).map((finding) => ({
+        ...finding,
+        added: added.includes(finding.kind),
+        removable: added.includes(finding.kind) && hasFindingParagraph(body, finding.sentence),
+      })),
+    };
+  }
+
+  function addFinding(kind, remove = false) {
+    const item = currentItem(queueNow());
+    if (!item) return;
+    const key = queueKey(item);
+    const findings = findingsFor(item.contact);
+    const finding = findings.find((entry) => entry.kind === kind);
+    if (!finding) return;
+    const added = state.added[key] || [];
+    if (remove) {
+      // Edited since it was added: the text is the rep's now, so leave it and drop the stale Remove button.
+      if (!hasFindingParagraph(messageFor(item), finding.sentence)) {
+        render();
+        return;
+      }
+      state.drafts[key] = removeFinding(messageFor(item), finding.sentence);
+      state.added[key] = added.filter((entry) => entry !== kind);
+    } else {
+      if (state.checkedKey !== key || added.includes(kind)) return;
+      const earlier = findings.filter((entry) => added.includes(entry.kind)).map((entry) => entry.sentence);
+      state.drafts[key] = insertFinding(messageFor(item), finding.sentence, earlier);
+      state.added[key] = [...added, kind];
+    }
+    render();
+  }
+
   function finish(key) {
     delete state.drafts[key];
+    delete state.added[key];
+    if (state.checkedKey === key) state.checkedKey = null;
     delete state.subjects[key];
     delete state.problems[key];
     delete state.notes[key];
@@ -257,6 +317,7 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
           subject: subjectFor(item),
           message: messageFor(item),
           note: state.notes[key] || '',
+          findings: findingsView(item),
           history: store.read('activities').filter((activity) => activity.contactId === item.contact.id && activity.status === 'done')
             .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 4),
         };
@@ -303,7 +364,9 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
         }
         case 'campaign-wave': releaseWave(id); return true;
         case 'campaign-leads': navigate(leadHash({ filter: { campaign: id } })); return true;
-        case 'queue-pick': state.currentKey = el.dataset.key; render(); return true;
+        case 'queue-pick': state.currentKey = el.dataset.key; state.checkedKey = null; render(); return true;
+        case 'finding-add': addFinding(el.dataset.kind); return true;
+        case 'finding-remove': addFinding(el.dataset.kind, true); return true;
         case 'queue-log': log(el.dataset.disposition); return true;
         case 'queue-snooze': {
           const item = currentItem(queueNow());
@@ -391,6 +454,12 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     },
 
     handleChange(el) {
+      if (el.hasAttribute('data-finding-check')) {
+        // The tick holds for this one lead only: opening another lead clears it.
+        state.checkedKey = el.checked ? el.dataset.findingCheck : null;
+        render();
+        return true;
+      }
       if (el.hasAttribute('data-wave-for')) {
         state.waveFor = el.value;
         return true;

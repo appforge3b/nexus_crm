@@ -268,13 +268,15 @@ Email steps of a campaign can be sent by NEXUS itself, from each person's own Go
 - A scheduled job (`jobs/worker.js`, the `nexus-jobs` Worker) runs every five minutes. It reads replies and bounces first, then sends what is due. Each email is checked again at that moment: do-not-contact, the never-contact list, a paused campaign or a lead that has moved on all cancel it.
 - A reply stops the lead's campaign and marks the lead as replied. A bounce marks the lead do not contact. A mailbox with repeated bounces pauses itself.
 - Admins can pause all sending from the Queue.
+- **What we saw on their site.** On email steps the Queue offers one plain sentence per finding in the lead's imported `Site signals` field (`js/findings.js`: overlay widget, PDF forms, unlabelled fields, images without a text description, missing page language). A rep can add one only after ticking that they checked the site today. Approving records the findings still in the text in `mail_messages.findings` (migration `0008_mail_findings.sql`).
+- Admins can set an optional **Scanner link** (https only, `{website}` is replaced by the lead's site) in the sending rules; it appears beside **Open their website**.
 
 **One-time setup**
 1. In Google Cloud, in a project owned by the same Google Workspace organisation as the outreach mailboxes, create an OAuth client (type: Web application, user type: Internal) with the redirect URI `https://scrm.snilld.in/auth/mail/callback`, and enable the Gmail API. Internal apps do not need Google's verification for the Gmail scopes.
 2. Set these secrets on the Pages project **and** on the jobs Worker (same values on both):
    - `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`: the OAuth client above.
    - `MAILBOX_KEY`: a long random string. It encrypts the mailbox tokens in the database; if it is lost, every mailbox must be connected again.
-3. Apply migrations `0006_mail.sql` and `0007_mail_replies.sql` (done by `npm run deploy:scrm`).
+3. Apply migrations `0006_mail.sql`, `0007_mail_replies.sql` and `0008_mail_findings.sql` (done by `npm run deploy:scrm`).
 4. Deploy the job: `npm run deploy:jobs`. Cron triggers need the Workers Paid plan to have enough run time.
 5. Each person connects their mailbox from the Queue (**Connect a mailbox**), and an admin enters the business postal address there.
 
