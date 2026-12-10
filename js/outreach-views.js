@@ -5,6 +5,7 @@ import { LEAD_STATUSES, LEAD_STATUS_LABELS } from './lead-filter.js';
 import { IMPORT_TARGETS } from './lead-import.js';
 import { renderCampaigns, renderQueue } from './campaign-views.js';
 import { renderReplies } from './reply-views.js';
+import { PICKABLE, cellText, textCell } from './lead-columns.js';
 
 const TAG_LIMIT = 40;
 const number = (value) => Number(value || 0).toLocaleString();
@@ -19,9 +20,15 @@ function facetGroup(title, body) {
   return body ? `<section class="facet-group"><h3>${esc(title)}</h3>${body}</section>` : '';
 }
 
-function ownerName(view, id) {
+/** Members and tags by id, built once per render instead of a search per row. */
+function lookups(view, tags) {
+  const members = new Map(view.members.map((member) => [member.userId, member]));
+  return { members, tagMap: new Map(tags.map((tag) => [tag.id, tag])) };
+}
+
+function ownerName(view, id, members = null) {
   if (!id) return 'Unassigned';
-  const member = view.members.find((item) => item.userId === id);
+  const member = members ? members.get(id) : view.members.find((item) => item.userId === id);
   return member ? (member.name || member.email) : 'Former member';
 }
 
@@ -162,9 +169,9 @@ function sortHead(view, id, label, className = '') {
   </th>`;
 }
 
-function row(lead, view, tags, now) {
+function row(lead, view, maps, now) {
   const checked = view.allMatching || view.selected.has(lead.id);
-  const tagObjects = lead.tags.map((id) => tags.find((tag) => tag.id === id)).filter(Boolean);
+  const tagObjects = lead.tags.map((id) => maps.tagMap.get(id)).filter(Boolean);
   const shown = tagObjects.slice(0, 3);
   const extra = tagObjects.length - shown.length;
   const reach = [lead.email ? icon('email', 13) : '', lead.phone ? icon('call', 13) : '', lead.linkedin ? icon('link', 13) : ''].join('');
@@ -175,11 +182,94 @@ function row(lead, view, tags, now) {
     </td>
     <td class="col-company">${esc(lead.company)}</td>
     <td class="col-tags"><div class="tags">${shown.map((tag) => `<span class="tag" data-tag style="--tag:${esc(tag.color || '#6366f1')}">${esc(tag.name)}</span>`).join('')}${extra > 0 ? `<span class="tag more">+${extra}</span>` : ''}</div></td>
-    ${view.remote ? `<td class="col-owner">${lead.ownerId ? esc(ownerName(view, lead.ownerId)) : '<span class="muted">Unassigned</span>'}</td>` : ''}
+    ${view.remote ? `<td class="col-owner">${lead.ownerId ? esc(ownerName(view, lead.ownerId, maps.members)) : '<span class="muted">Unassigned</span>'}</td>` : ''}
     <td class="col-status"><span class="lead-status" data-lead-status="${esc(lead.leadStatus)}">${esc(LEAD_STATUS_LABELS[lead.leadStatus] || lead.leadStatus)}</span>${lead.doNotContact ? '<span class="lead-status" data-lead-status="dnc">Do not contact</span>' : ''}</td>
     <td class="col-touch">${lead.lastTouchAt ? `${esc(formatRelativeTime(lead.lastTouchAt, now))}<small>${plural(lead.touchCount, 'touch', 'touches')}</small>` : '<span class="muted">Never</span>'}</td>
     <td class="col-reach">${reach}</td>
   </tr>`;
+}
+
+/* ───────────── Grid ───────────── */
+
+const statusPill = (lead) => `<span class="lead-status" data-lead-status="${esc(lead.leadStatus)}">${esc(LEAD_STATUS_LABELS[lead.leadStatus] || lead.leadStatus)}</span>`;
+
+/** Status or Owner: text that turns into a dropdown when clicked. Only the cell being edited draws a <select>. */
+function editableCell(column, lead, view, ctx) {
+  const editing = view.editing && view.editing.id === lead.id && view.editing.column === column.id;
+  if (column.id === 'status') {
+    if (lead.doNotContact) return `${statusPill(lead)}<span class="lead-status" data-lead-status="dnc">Do not contact</span>`;
+    if (editing) {
+      return `<select data-lead-cell="status" data-id="${esc(lead.id)}" aria-label="Status of ${esc(lead.name)}">${LEAD_STATUSES.map((status) => `<option value="${status}" ${status === lead.leadStatus ? 'selected' : ''}>${esc(LEAD_STATUS_LABELS[status])}</option>`).join('')}</select>`;
+    }
+    return `<button type="button" class="cell-edit" data-action="lead-cell-edit" data-column="status" data-id="${esc(lead.id)}" title="Change status" ${view.busy ? 'disabled' : ''}>${statusPill(lead)}</button>`;
+  }
+  const name = cellText(column, lead, ctx);
+  if (lead.doNotContact) return lead.ownerId ? `<span title="${esc(name)}">${esc(name)}</span>` : '<span class="muted">Unassigned</span>';
+  if (editing) {
+    return `<select data-lead-cell="owner" data-id="${esc(lead.id)}" aria-label="Owner of ${esc(lead.name)}">
+      <option value="none" ${lead.ownerId ? '' : 'selected'}>Unassigned</option>
+      ${view.members.map((member) => `<option value="${esc(member.userId)}" ${member.userId === lead.ownerId ? 'selected' : ''}>${esc(member.name || member.email)}</option>`).join('')}
+      ${lead.ownerId && !ctx.members.has(lead.ownerId) ? `<option value="${esc(lead.ownerId)}" selected>Former member</option>` : ''}
+    </select>`;
+  }
+  return `<button type="button" class="cell-edit" data-action="lead-cell-edit" data-column="owner" data-id="${esc(lead.id)}" title="Change owner" ${view.busy ? 'disabled' : ''}>${lead.ownerId ? esc(name) : '<span class="muted">Unassigned</span>'}</button>`;
+}
+
+function gridCell(column, lead, view, ctx) {
+  const frozen = column.frozen ? ' frozen' : '';
+  if (column.id === 'select') {
+    const checked = view.allMatching || view.selected.has(lead.id);
+    return `<td class="col-check${frozen}"><input type="checkbox" data-lead-select="${esc(lead.id)}" ${checked ? 'checked' : ''} aria-label="Select ${esc(lead.name)}"></td>`;
+  }
+  if (column.id === 'lead') {
+    return `<td class="col-name${frozen}"><button type="button" class="lead-name" data-action="lead-open" data-id="${esc(lead.id)}" title="${esc(lead.name)}"><strong>${esc(lead.name)}</strong></button></td>`;
+  }
+  if (column.id === 'status' || column.id === 'owner') return `<td class="${column.cls}">${editableCell(column, lead, view, ctx)}</td>`;
+  return `<td class="${column.cls}">${textCell(column, lead, ctx)}</td>`;
+}
+
+function gridHead(column, view) {
+  const frozen = column.frozen ? ' frozen' : '';
+  if (column.id === 'select') {
+    const pageSelected = view.allMatching || view.rows.every((lead) => view.selected.has(lead.id));
+    return `<th scope="col" class="col-check${frozen}"><input type="checkbox" data-action="lead-select-page" ${pageSelected ? 'checked' : ''} aria-label="Select every lead shown"></th>`;
+  }
+  if (column.sort) return sortHead(view, column.sort, column.label, `${column.cls}${frozen}`);
+  return `<th scope="col" class="${column.cls}${frozen}">${esc(column.label)}</th>`;
+}
+
+function grid(view, maps, now) {
+  const ctx = { now, tagMap: maps.tagMap, members: maps.members, ownerName: (id) => ownerName(view, id, maps.members) };
+  const width = view.columns.reduce((sum, column) => sum + column.width, 0);
+  return `<div class="lead-table-wrap lead-grid-wrap glass" data-scroll-key="leads-grid" ${view.loading ? 'aria-busy="true"' : ''}>
+    <table class="lead-table" data-density="grid" style="min-width:${width}px">
+      <colgroup>${view.columns.map((column) => `<col data-col="${column.id}" style="width:${column.width}px">`).join('')}</colgroup>
+      <thead><tr>${view.columns.map((column) => gridHead(column, view)).join('')}</tr></thead>
+      <tbody>${view.rows.map((lead) => `<tr data-lead-id="${esc(lead.id)}" ${view.allMatching || view.selected.has(lead.id) ? 'data-selected="true"' : ''} ${lead.doNotContact ? 'data-dnc="true"' : ''}>${view.columns.map((column) => gridCell(column, lead, view, ctx)).join('')}</tr>`).join('')}</tbody>
+    </table>
+  </div>`;
+}
+
+function columnPicker(view) {
+  if (!view.pickerOpen || view.mode !== 'grid') return '';
+  const chosen = new Set(view.chosenColumns);
+  return `<div class="column-picker glass" data-region="column-picker" role="group" aria-label="Columns to show">
+    <p class="muted small">Always shown: Lead, Score, Company, Email, Status.</p>
+    <div class="column-options">${PICKABLE.filter((column) => !column.remoteOnly || view.remote).map((column) => `<label><input type="checkbox" data-lead-column="${column.id}" ${chosen.has(column.id) ? 'checked' : ''}> ${esc(column.label)}</label>`).join('')}</div>
+    <div class="column-picker-actions"><button type="button" class="link-btn" data-action="lead-columns-reset">Back to the default columns</button><button type="button" class="btn ghost sm" data-action="lead-columns">Done</button></div>
+  </div>`;
+}
+
+function toolbarButtons(view) {
+  const isGrid = view.mode === 'grid';
+  return `<div class="lead-tools">
+    ${isGrid ? `<button type="button" class="btn ghost sm" data-action="lead-toggle-filters" aria-expanded="${view.filtersOpen ? 'true' : 'false'}">${icon('filter', 14)}Filters${view.activeCount ? ` <span class="count" data-filter-count>${number(view.activeCount)}</span>` : ''}</button>
+      <button type="button" class="btn ghost sm" data-action="lead-columns" aria-expanded="${view.pickerOpen ? 'true' : 'false'}">Columns</button>` : ''}
+    ${view.narrow ? '' : `<div class="segmented view-toggle" role="group" aria-label="Show leads as">
+      <button type="button" data-action="lead-view-mode" data-id="grid" aria-pressed="${isGrid ? 'true' : 'false'}">Grid</button>
+      <button type="button" data-action="lead-view-mode" data-id="list" aria-pressed="${isGrid ? 'false' : 'true'}">List</button>
+    </div>`}
+  </div>`;
 }
 
 function table(view, tags, now) {
@@ -191,8 +281,11 @@ function table(view, tags, now) {
       ? emptyState('filter', 'No leads match these filters.', 'Remove a filter or clear them all.', '<button type="button" class="btn ghost" data-action="lead-clear-filters">Clear filters</button>')
       : emptyState('roster', 'No leads yet.', 'Add contacts in the Roster or import a list from Settings.');
   }
+  const maps = lookups(view, tags);
+  const more = view.hasMore ? `<div class="lead-more"><button type="button" class="btn ghost" data-action="lead-more" ${view.loadingMore ? 'disabled' : ''}>Showing ${number(view.rows.length)} of ${number(view.total)} · ${view.loadingMore ? 'Loading…' : 'Load more'}</button></div>` : '';
+  if (view.mode === 'grid') return `${grid(view, maps, now)}${more}`;
   const pageSelected = view.allMatching || view.rows.every((lead) => view.selected.has(lead.id));
-  return `<div class="lead-table-wrap glass" ${view.loading ? 'aria-busy="true"' : ''}>
+  return `<div class="lead-table-wrap glass" data-scroll-key="leads-list" ${view.loading ? 'aria-busy="true"' : ''}>
     <table class="lead-table">
       <thead><tr>
         <th scope="col" class="col-check"><input type="checkbox" data-action="lead-select-page" ${pageSelected ? 'checked' : ''} aria-label="Select every lead shown"></th>
@@ -204,10 +297,10 @@ function table(view, tags, now) {
         ${sortHead(view, 'lastTouch', 'Last contact', 'col-touch')}
         <th scope="col" class="col-reach"><span class="sr-only">Ways to reach</span></th>
       </tr></thead>
-      <tbody>${view.rows.map((lead) => row(lead, view, tags, now)).join('')}</tbody>
+      <tbody>${view.rows.map((lead) => row(lead, view, maps, now)).join('')}</tbody>
     </table>
   </div>
-  ${view.hasMore ? `<div class="lead-more"><button type="button" class="btn ghost" data-action="lead-more">Showing ${number(view.rows.length)} of ${number(view.total)} · Load more</button></div>` : ''}`;
+  ${more}`;
 }
 
 function tabs(active, view) {
@@ -349,17 +442,26 @@ export function renderOutreach(ctx) {
     </section>
   `;
   }
+  const total = `<p class="secondary" data-lead-total>${view.facets ? `${plural(view.total, 'lead').replace(/^\d+/, number(view.total))}${Object.keys(view.activeFilter).length ? ' match' : ''}` : '&nbsp;'}</p>`;
+  const searchBox = `<label class="search-box wide">${icon('search', 16)}<input data-search data-lead-search type="search" placeholder="Search name, company, email or title" value="${esc(view.filter.q)}" aria-label="Search leads"></label>`;
+  // Grid: title, tabs, count, Filters, Columns, the Grid/List switch and search share one line to save height.
+  const header = view.mode === 'grid'
+    ? `<header class="view-header lead-toolbar" data-lead-mode="grid">
+        <h1>Leads</h1>${tabs('leads', view)}${total}${toolbarButtons(view)}${searchBox}
+      </header>`
+    : `<header class="view-header stagger" data-lead-mode="list">
+        <div><p class="eyebrow">Outreach</p><h1>Leads</h1>${tabs('leads', view)}${total}</div>
+        <div class="lead-header-tools">${toolbarButtons(view)}${searchBox}</div>
+      </header>`;
   return `
-    <section data-view="outreach" class="view">
-      <header class="view-header stagger">
-        <div><p class="eyebrow">Outreach</p><h1>Leads</h1>${tabs('leads', view)}<p class="secondary" data-lead-total>${view.facets ? `${plural(view.total, 'lead').replace(/^\d+/, number(view.total))}${Object.keys(view.activeFilter).length ? ' match' : ''}` : '&nbsp;'}</p></div>
-        <label class="search-box wide">${icon('search', 16)}<input data-search data-lead-search type="search" placeholder="Search name, company, email or title" value="${esc(view.filter.q)}" aria-label="Search leads"></label>
-      </header>
+    <section data-view="outreach" class="view" data-lead-view="${view.mode}">
+      ${header}
+      ${columnPicker(view)}
       ${segments(view)}
       ${chips(view, tags)}
       ${naming(view)}
-      <div class="lead-layout">
-        ${rail(view, tags)}
+      <div class="lead-layout" ${view.filtersOpen ? '' : 'data-filters="closed"'}>
+        ${view.filtersOpen ? rail(view, tags) : ''}
         <div class="lead-main">
           ${bulkBar(view, tags)}
           ${table(view, tags, now)}

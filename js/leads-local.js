@@ -75,6 +75,31 @@ export function queryLeads(rows, filter, { userId = null, sort = 'name', dir = '
   return { rows: matching.slice(offset, offset + limit), total: matching.length, ids: matching.map((row) => row.id) };
 }
 
+/**
+ * Same extras as GET /api/leads?extras=1, for the rows on one page: the contact's fields, the company's website and
+ * industry, and the campaign the lead is working through (active first, then paused; the soonest due).
+ * `peek(collection, id)` reads one record from the local store.
+ */
+export function withExtras(rows, peek) {
+  return rows.map((row) => {
+    const contact = peek('contacts', row.id);
+    const company = row.companyId ? peek('companies', row.companyId) : null;
+    const entries = Object.entries(contact?.outreach || row.outreach || {})
+      .filter(([, entry]) => entry && ['active', 'paused'].includes(entry.state))
+      .sort(([, a], [, b]) => Number(a.state === 'paused') - Number(b.state === 'paused')
+        || Number(!a.nextDueAt) - Number(!b.nextDueAt) || String(a.nextDueAt || '').localeCompare(String(b.nextDueAt || '')));
+    const [campaignId, entry] = entries[0] || [];
+    const campaign = campaignId ? peek('campaigns', campaignId) : null;
+    return {
+      ...row,
+      fields: contact?.fields && typeof contact.fields === 'object' ? contact.fields : {},
+      website: company?.website || '',
+      industry: company?.industry || '',
+      campaign: entry ? { id: campaignId, name: campaign?.name || '', step: entry.step, steps: campaign?.steps?.length || null, state: entry.state, nextDueAt: entry.nextDueAt ?? null } : null,
+    };
+  });
+}
+
 /** Same breakdown as GET /api/leads/facets. */
 export function leadFacets(rows, filter, { userId = null } = {}) {
   const facets = { total: 0, neverTouched: 0, doNotContact: 0, has: { email: 0, phone: 0, linkedin: 0 }, owners: {}, leadStatus: {}, status: {}, tags: {}, lists: {} };

@@ -1,5 +1,6 @@
 import { compactLeadFilter, normalizeLeadFilter } from './lead-filter.js';
-import { applyBulk, leadFacets, leadRows, queryLeads } from './leads-local.js';
+import { applyBulk, leadFacets, leadRows, queryLeads, withExtras } from './leads-local.js';
+import { GRID_MIN_WIDTH, cleanColumns, needsExtras, readLeadsView, shownColumns, writeLeadsView } from './lead-columns.js';
 import { debounce } from './debounce.js';
 import { validateList, validateSegment } from './validation.js';
 import { createLeadImport } from './outreach-import.js';
@@ -42,7 +43,7 @@ const toggled = (list, value) => (list.includes(value) ? list.filter((item) => i
  * Controller for the Outreach area. In a cloud workspace the leads come from the server a page at a time
  * (server/leads.js); in the demo and local mode the same queries run over the local store (js/leads-local.js).
  */
-export function createOutreach({ store, cloud = null, render, toast, confirm, navigate, now, openDeal }) {
+export function createOutreach({ store, cloud = null, render, toast, confirm, navigate, now, openDeal, storage = null, viewportWidth = () => (typeof window === 'undefined' ? 1280 : window.innerWidth) }) {
   const api = cloud?.api ?? null;
   const remote = Boolean(api);
   const userId = cloud?.state.me.user.id ?? null;
@@ -63,6 +64,11 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     naming: null,
     nameDraft: '',
     nameError: '',
+    // Grid layout, remembered per device: grid or list, the chosen columns, and whether the filter panel is open.
+    layout: readLeadsView(storage),
+    pickerOpen: false,
+    editing: null,
+    loadingMore: false,
   };
   let current = leadQuery();
   let token = 0;
@@ -83,10 +89,20 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
 
   const encode = (filter) => encodeURIComponent(JSON.stringify(filter));
 
+  /** Grid when chosen and the screen is wide enough; a phone always gets the list. */
+  const gridMode = () => state.layout.mode === 'grid' && viewportWidth() >= GRID_MIN_WIDTH;
+  const columns = () => (gridMode() ? shownColumns(state.layout.columns, { remote }) : []);
+  const wantExtras = () => needsExtras(columns());
+
+  function saveLayout(patch) {
+    state.layout = { ...state.layout, ...patch };
+    writeLeadsView(storage, state.layout);
+  }
+
   function loadLocal(query) {
     localRows ??= leadRows(store.read('contacts'), store.read('activities'));
     const page = queryLeads(localRows, query.filter, { userId, sort: query.sort, dir: query.dir, limit: state.limit });
-    state.rows = page.rows;
+    state.rows = wantExtras() ? withExtras(page.rows, (collection, id) => store.peek(collection, id)) : page.rows;
     state.total = page.total;
     localIds = page.ids;
     state.facets = leadFacets(localRows, query.filter, { userId });
@@ -110,19 +126,14 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     state.error = '';
     try {
       const path = `f=${encode(query.filter)}`;
-      let [page, facets] = await Promise.all([
-        api.get(`/api/leads?${path}&sort=${query.sort}&dir=${query.dir}&limit=${state.limit}`),
-        api.get(`/api/leads/facets?${path}`),
-      ]);
+      const list = () => api.get(`/api/leads?${path}&sort=${query.sort}&dir=${query.dir}&limit=${PAGE}${wantExtras() ? '&extras=1' : ''}`);
+      let [page, facets] = await Promise.all([list(), api.get(`/api/leads/facets?${path}`)]);
       if (mine !== token) return;
       if (page.needsIndex) {
         // First visit after the lead tables were added: build them once, then ask again.
         await reindex();
         if (mine !== token) return;
-        [page, facets] = await Promise.all([
-          api.get(`/api/leads?${path}&sort=${query.sort}&dir=${query.dir}&limit=${state.limit}`),
-          api.get(`/api/leads/facets?${path}`),
-        ]);
+        [page, facets] = await Promise.all([list(), api.get(`/api/leads/facets?${path}`)]);
         if (mine !== token) return;
       }
       state.rows = page.rows;
@@ -135,6 +146,63 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     }
     state.loading = false;
     render();
+  }
+
+  /**
+   * "Load more": the next 100 after the rows already shown, appended. (Asking again with a bigger limit stopped at the
+   * server's cap of 200.) In local mode the whole list is in memory, so the page just grows.
+   */
+  async function loadMore() {
+    if (!remote) {
+      state.limit += PAGE;
+      render();
+      return;
+    }
+    if (state.loadingMore) return;
+    const mine = token;
+    const query = current;
+    state.loadingMore = true;
+    render();
+    try {
+      const page = await api.get(`/api/leads?f=${encode(query.filter)}&sort=${query.sort}&dir=${query.dir}&offset=${state.rows.length}&limit=${PAGE}${wantExtras() ? '&extras=1' : ''}`);
+      if (mine === token) {
+        const seen = new Set(state.rows.map((row) => row.id));
+        state.rows = [...state.rows, ...page.rows.filter((row) => !seen.has(row.id))];
+        state.total = page.total;
+      }
+    } catch (error) {
+      toast('error', error?.message || 'More leads could not be loaded');
+    }
+    state.loadingMore = false;
+    render();
+  }
+
+  /**
+   * Saves a Status or Owner edited in a grid cell through the single-lead path of the bulk change, so the server's
+   * rules apply unchanged (a member may take a lead, only an admin may give it to someone else). A refusal shows the
+   * server's message and the cell keeps its old value.
+   */
+  function saveCell(id, column, value) {
+    state.editing = null;
+    const row = state.rows.find((item) => item.id === id);
+    if (!row || row.doNotContact || state.busy) {
+      render();
+      return;
+    }
+    const owner = value === '' || value === 'none' ? null : value;
+    if (column === 'status' ? row.leadStatus === value : (row.ownerId ?? null) === owner) {
+      render();
+      return;
+    }
+    const [action, payload] = column === 'status' ? ['setLeadStatus', { value }] : ['assign', { ownerId: owner }];
+    runBulk(action, payload, column === 'status' ? 'Status changed:' : 'Owner changed:', {
+      ids: [id],
+      after: (ok) => {
+        if (ok) Object.assign(row, column === 'status' ? { leadStatus: value } : { ownerId: owner });
+        if (!remote) reload();
+        else render();
+      },
+    });
   }
 
   /** Opens a lead's drawer. In a large workspace the lead may not be on this device yet, so fetch it first. */
@@ -213,30 +281,36 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     return state.allMatching ? state.total : state.selected.size;
   }
 
-  async function runBulk(action, payload, done) {
+  /** `ids` limits the change to those leads (a cell edit) and leaves the selection alone; `after(ok)` replaces the reload. */
+  async function runBulk(action, payload, done, { ids: only = null, after = null } = {}) {
     state.busy = true;
     render();
+    let ok = false;
     try {
       let updated;
       if (remote) {
-        const target = state.allMatching ? { filter: current.filter } : { ids: [...state.selected] };
+        const target = only ? { ids: only } : state.allMatching ? { filter: current.filter } : { ids: [...state.selected] };
         const { local: _, ...body } = payload;
         await cloud.refresh();
         updated = (await api.post('/api/leads/bulk', { ...target, action, ...body })).updated;
         await cloud.refresh();
       } else {
-        const ids = state.allMatching ? localIds : [...state.selected];
+        const ids = only ?? (state.allMatching ? localIds : [...state.selected]);
         const values = payload.ownerIds ?? [payload.local ?? ('ownerId' in payload ? payload.ownerId : payload.value)];
         updated = applyBulk(store, ids, action, values);
       }
-      state.selected = new Set();
-      state.allMatching = false;
+      if (!only) {
+        state.selected = new Set();
+        state.allMatching = false;
+      }
+      ok = true;
       toast('success', `${done} ${plural(updated, 'lead')}`);
     } catch (error) {
       toast('error', error?.message || 'That change could not be saved');
     }
     state.busy = false;
-    reload();
+    if (after) after(ok);
+    else reload();
   }
 
   function bulk(action, payload, { done, question }) {
@@ -289,15 +363,27 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
       if (tab === 'import') return { ...shared, import: importer.view() };
       if (tab === 'queue') return { ...shared, queue: campaigns.queueView() };
       if (tab === 'campaigns') return { ...shared, campaigns: campaigns.campaignsView(route) };
-      const key = `${JSON.stringify(current)}|${state.limit}`;
+      // Remote pages are appended by loadMore, so the key leaves out the page size; extras are asked for only when a
+      // shown column needs them, so turning such a column on loads again.
+      const key = `${JSON.stringify(current)}|${remote ? '' : state.limit}|${wantExtras() ? 'x' : ''}`;
       if (key !== state.key) {
         state.key = key;
         if (remote) loadRemote(current);
         else loadLocal(current);
       }
       loadMembers();
+      const grid = gridMode();
+      const activeCount = Object.entries(current.filter).filter(([field]) => field !== 'q')
+        .reduce((sum, [, value]) => sum + (Array.isArray(value) ? value.length : 1), 0);
       return {
         ...shared,
+        mode: grid ? 'grid' : 'list',
+        chosenMode: state.layout.mode,
+        narrow: viewportWidth() < GRID_MIN_WIDTH,
+        columns: columns(),
+        chosenColumns: state.layout.columns,
+        filtersOpen: !grid || state.layout.filtersOpen,
+        activeCount,
         campaignList: store.read('campaigns').filter((campaign) => campaign.status !== 'done'),
         ...state,
         ...current,
@@ -364,7 +450,18 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
           setQuery({ sort, dir: current.sort === sort && current.dir === 'asc' ? 'desc' : 'asc' });
           return true;
         }
-        case 'lead-more': state.limit += PAGE; render(); return true;
+        case 'lead-more': loadMore(); return true;
+        case 'lead-view-mode': saveLayout({ mode: value === 'list' ? 'list' : 'grid' }); state.editing = null; render(); return true;
+        case 'lead-toggle-filters': saveLayout({ filtersOpen: !state.layout.filtersOpen }); render(); return true;
+        case 'lead-columns': state.pickerOpen = !state.pickerOpen; render(); return true;
+        case 'lead-columns-reset': saveLayout({ columns: cleanColumns(undefined) }); render(); return true;
+        case 'lead-cell-edit': {
+          const row = state.rows.find((item) => item.id === value);
+          if (row && !row.doNotContact && !state.busy) state.editing = { id: value, column: el.dataset.column };
+          render();
+          return true;
+        }
+        case 'lead-cell-cancel': state.editing = null; render(); return true;
         case 'lead-refresh': reload(); return true;
         case 'lead-select-page': {
           const every = state.rows.length > 0 && state.rows.every((row) => state.selected.has(row.id));
@@ -410,6 +507,17 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
       if (importer.handleChange(el)) return true;
       if (campaigns.handleChange(el)) return true;
       if (replies.handleChange(el)) return true;
+      if (el.hasAttribute('data-lead-cell')) {
+        saveCell(el.dataset.id, el.dataset.leadCell, el.value);
+        return true;
+      }
+      if (el.hasAttribute('data-lead-column')) {
+        const id = el.dataset.leadColumn;
+        const chosen = cleanColumns(state.layout.columns);
+        saveLayout({ columns: el.checked ? [...chosen, id] : chosen.filter((item) => item !== id) });
+        render();
+        return true;
+      }
       if (el.dataset.leadSelect) {
         if (el.checked) state.selected.add(el.dataset.leadSelect);
         else state.selected.delete(el.dataset.leadSelect);
