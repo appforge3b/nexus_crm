@@ -1,0 +1,19 @@
+# nexus-jobs: runs the email sending job on a timer against the same database as nexus-scrm.
+# Deploy with `npm run deploy:jobs`. Secrets (set once with `wrangler secret put --config jobs/wrangler.toml <NAME>`):
+#   MAILBOX_KEY, GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET  (the same values as on nexus-scrm)
+name = "nexus-jobs"
+main = "worker.js"
+compatibility_date = "2026-03-01"
+workers_dev = false
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+# "live" sends real email. Anything else only records what would have been sent.
+MAIL_MODE = "dry-run"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nexus-scrm"
+database_id = "ccc3289e-2943-4021-a611-7beb94122321"

@@ -56,3 +56,25 @@ export async function verifyValue(secret, value) {
     return null;
   }
 }
+
+async function aesKey(secret) {
+  return crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', encoder.encode(secret)), 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+/** AES-GCM with a fresh nonce: "v1.<nonce>.<ciphertext>". For secrets kept in the database, such as mailbox tokens. */
+export async function encryptText(secret, text) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(secret), encoder.encode(text)));
+  return `v1.${b64urlEncode(iv)}.${b64urlEncode(sealed)}`;
+}
+
+/** The original text, or null if the value was not sealed with this secret. */
+export async function decryptText(secret, value) {
+  const [version, iv, sealed, extra] = String(value ?? '').split('.');
+  if (version !== 'v1' || !iv || !sealed || extra !== undefined) return null;
+  try {
+    return decoder.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64urlDecode(iv) }, await aesKey(secret), b64urlDecode(sealed)));
+  } catch {
+    return null;
+  }
+}
