@@ -107,7 +107,7 @@ export function createCloud({
   async function invite() {
     const email = state.drafts.inviteEmail.trim().toLowerCase();
     if (!EMAIL.test(email)) {
-      state.drafts.inviteError = 'Enter the Gmail address they sign in with';
+      state.drafts.inviteError = 'Enter the email of the Google account they sign in with';
       render();
       return;
     }

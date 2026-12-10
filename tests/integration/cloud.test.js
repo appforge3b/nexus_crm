@@ -140,7 +140,7 @@ describe('the cloud app', () => {
     expect(text()).toContain('Meera Nair');
   });
 
-  it('lists the team in Settings and invites a teammate by Gmail address', async () => {
+  it('lists the team in Settings and invites a teammate by the email of their Google account', async () => {
     const server = fakeServer({ me: meFor() });
     let invitations = [];
     server.routes = {
@@ -163,7 +163,7 @@ describe('the cloud app', () => {
 
     setValue(document.querySelector('[data-cloud-field="inviteEmail"]'), 'not-an-email');
     click('[data-action="invite-member"]');
-    expect(document.querySelector('[data-region="team"] .field-error').textContent).toContain('Gmail address');
+    expect(document.querySelector('[data-region="team"] .field-error').textContent).toBe('Enter the email of the Google account they sign in with');
 
     setValue(document.querySelector('[data-cloud-field="inviteEmail"]'), 'Ravi@Snilld.test');
     click('[data-action="invite-member"]');

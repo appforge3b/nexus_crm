@@ -204,7 +204,7 @@ A **tenant** is one company's private workspace: its contacts, companies, deals,
 | **Super admin** | Platform operators, listed in `SUPER_ADMIN_EMAILS`. They use the [Administration console](#administration-console) at `/admin` to create tenants and invite their first owner. Being a super admin doesn't give access to any tenant's data. |
 
 ### Signing in
-- **Google only, invite-only.** People sign in with Google. If their verified Gmail address has an invitation, they join that workspace on first sign-in. If it doesn't, they see "You're not in a workspace yet".
+- **Google only, invite-only.** People sign in with Google. If the verified email of their Google account (Gmail or a Google Workspace address on your own domain) has an invitation, they join that workspace on first sign-in. If it doesn't, they see "You're not in a workspace yet".
 - **Security:** standard Google authorization code flow with PKCE, a one-time state and nonce, and full ID-token checks (signature against Google's keys, audience, issuer, expiry, verified email). The session is an `HttpOnly`, `Secure`, `SameSite=Lax` cookie that lasts 30 days. The database stores only a hash of it. Every change request must come from the app's own origin and carry an `X-Nexus` header, which blocks cross-site requests.
 - **Several workspaces:** someone invited to more than one company picks one after sign-in and can switch later from the account menu.
 
@@ -217,7 +217,7 @@ A **tenant** is one company's private workspace: its contacts, companies, deals,
 ### Administration console
 ![Administration console](docs/screenshots/cloud-admin.png)
 
-At `/admin`, a super admin creates a tenant (company name, optional tenant ID, and the owner's Gmail address), sees each tenant's members, records, and pending invitations, and can invite another owner, rename, suspend, or reactivate. Suspended workspaces are hidden from their members until they're reactivated. Nothing is deleted.
+At `/admin`, a super admin creates a tenant (company name, optional tenant ID, and the email of the owner's Google account), sees each tenant's members, records, and pending invitations, and can invite another owner, rename, suspend, or reactivate. Suspended workspaces are hidden from their members until they're reactivated. Nothing is deleted.
 
 ---
 
@@ -250,7 +250,7 @@ Both instances are managed under the `snilld.in` zone on Cloudflare:
    npx wrangler pages secret put GOOGLE_CLIENT_ID --project-name nexus-scrm
    npx wrangler pages secret put GOOGLE_CLIENT_SECRET --project-name nexus-scrm
    npx wrangler pages secret put COOKIE_SECRET --project-name nexus-scrm        # a long random string, e.g. `openssl rand -base64 48`
-   npx wrangler pages secret put SUPER_ADMIN_EMAILS --project-name nexus-scrm   # comma-separated Gmail addresses
+   npx wrangler pages secret put SUPER_ADMIN_EMAILS --project-name nexus-scrm   # comma-separated Google account emails
    ```
    Never set `DEV_LOGIN` in production. It is also ignored on any host other than `localhost`.
 4. **Deploy** with `npm run deploy:scrm`. It builds `dist/`, applies any new D1 migrations remotely, and deploys `dist/` with the Functions in `functions/`.
@@ -290,7 +290,7 @@ Before multi-tenancy, everything on `scrm.snilld.in` lived only in the browser t
 
 1. **Back up first.** In the browser that holds the data, open `scrm.snilld.in` ➔ **Settings** ➔ **Export All Data**, *before* deploying the new version. Keep the JSON file somewhere safe.
 2. **Deploy** the business app (see [One-time setup](#one-time-setup-for-the-business-app)). Deploying doesn't touch the data in the browser.
-3. **Create the tenant.** A super admin signs in, opens `scrm.snilld.in/admin`, and creates the company (for example "Snilld" with tenant ID `tnt_snilld`) with the owner's Gmail address.
+3. **Create the tenant.** A super admin signs in, opens `scrm.snilld.in/admin`, and creates the company (for example "Snilld" with tenant ID `tnt_snilld`) with the email of the owner's Google account.
 4. **The owner signs in in the same browser** as before. NEXUS finds the old data and, because the new workspace is empty, offers **Bring your existing data into Snilld** with a count of what it found. Choosing **Import into workspace** uploads it in one step. The server checks and upgrades it with the same rules as a normal import.
 5. **Nothing is deleted.** After the import, the old copy is moved to `nexus_scrm_data:backup:pre-tenant` in that browser, so the prompt doesn't come back. Until then (for example after choosing **Not now**), **Settings ➔ Data Management** shows a tip to import it or download a copy.
 6. **Fallback:** if the data is on another computer or browser, the owner opens **Settings** ➔ **Import Data** in the new workspace and picks the file exported in step 1. This uses the same import.
