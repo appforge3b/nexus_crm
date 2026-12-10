@@ -236,6 +236,38 @@ describe('bulk lead changes', () => {
     expect((await bulk(owner, { ids: [], action: 'setLeadStatus', value: 'working' })).body.updated).toBe(0);
   });
 
+  it('adds fields, website and campaign step for the rows on the page only, when asked', async () => {
+    const { owner } = await seeded();
+    const camp = { id: 'camp-1', name: 'Texas dentists', status: 'active', steps: [{ dayOffset: 0, channel: 'email' }, { dayOffset: 3, channel: 'call' }, { dayOffset: 7, channel: 'email' }] };
+    await push(owner, [
+      upsert('campaigns', camp),
+      upsert('campaigns', { ...camp, id: 'camp-2', name: 'Paused one' }),
+      upsert('companies', { id: 'co-1', name: '12 Oaks Dental', website: 'https://12oaks.example', industry: 'Dental', notes: '' }),
+      upsert('contacts', contact('c1', '12 Oaks Dental (office)', {
+        email: 'hello@12oaks.example', company: '12 Oaks Dental', companyId: 'co-1', tags: ['t-direct', 't-tx'],
+        fields: { State: 'TX', 'Site signals': 'accessibility overlay widget' },
+        outreach: { 'camp-2': { step: 0, state: 'paused', nextDueAt: '2026-11-01' }, 'camp-1': { step: 1, state: 'active', nextDueAt: '2026-11-20' } },
+      })),
+    ]);
+    const plain = await leads(owner, {}, '&limit=2');
+    expect(plain.rows[0].fields).toBeUndefined();
+    expect(plain.rows[0].campaign).toBeUndefined();
+
+    const rich = await leads(owner, {}, '&limit=2&extras=1');
+    expect(rich.rows.map((row) => row.id)).toEqual(['c1', 'c2']);
+    expect(rich.rows[0]).toMatchObject({
+      fields: { State: 'TX', 'Site signals': 'accessibility overlay widget' }, website: 'https://12oaks.example', industry: 'Dental',
+      campaign: { id: 'camp-1', name: 'Texas dentists', step: 1, steps: 3, state: 'active', nextDueAt: '2026-11-20' },
+    });
+    expect(rich.rows[1]).toMatchObject({ fields: {}, website: '', industry: '', campaign: null });
+    // Another workspace with the same ids sees only its own details.
+    const orbit = await tenantWithOwner('Orbit Labs', 'arjun@gmail.com');
+    await push(orbit.owner, [upsert('contacts', contact('c1', 'Orbit Person', { company: 'Orbit', companyId: 'co-1' }))]);
+    const theirs = await leads(orbit.owner, {}, '&extras=1');
+    expect(theirs.rows).toHaveLength(1);
+    expect(theirs.rows[0]).toMatchObject({ name: 'Orbit Person', fields: {}, website: '', campaign: null });
+  });
+
   it('keeps leads, search and bulk changes inside the caller\'s own workspace', async () => {
     const { owner } = await seeded();
     const orbit = await tenantWithOwner('Orbit Labs', 'arjun@gmail.com');

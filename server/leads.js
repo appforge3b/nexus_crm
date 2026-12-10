@@ -153,7 +153,52 @@ export async function searchLeads(ctx) {
   const state = indexState.results[0];
   // Also rebuild when contacts exist but nothing is indexed at all: records loaded straight into the database.
   const needsIndex = Boolean(state?.has_contacts && (!state.ready || !state.has_index));
-  return json({ rows: rows.results.map(leadRow), total, offset, limit, needsIndex });
+  const page = rows.results.map(leadRow);
+  if (url.searchParams.get('extras') === '1' && page.length) await addExtras(db, auth.tenantId, page);
+  return json({ rows: page, total, offset, limit, needsIndex });
+}
+
+/**
+ * For the rows on one page only (the grid's extra columns): the contact's imported `fields`, its company's website
+ * and industry, and the campaign it is working through (active first, then paused; the soonest due). One batched read,
+ * with the ids passed as single JSON parameters so a page never comes near D1's parameter limit.
+ */
+async function addExtras(db, tenantId, page) {
+  const contactIds = JSON.stringify(page.map((row) => row.id));
+  const companyIds = JSON.stringify([...new Set(page.map((row) => row.companyId).filter(Boolean))]);
+  const [contacts, companies, campaigns] = await db.batch([
+    db.prepare(`SELECT id, json_extract(data, '$.fields') AS fields FROM records
+      WHERE tenant_id = ?1 AND collection = 'contacts' AND deleted = 0 AND id IN (SELECT value FROM json_each(?2))`).bind(tenantId, contactIds),
+    db.prepare(`SELECT id, json_extract(data, '$.website') AS website, json_extract(data, '$.industry') AS industry FROM records
+      WHERE tenant_id = ?1 AND collection = 'companies' AND deleted = 0 AND id IN (SELECT value FROM json_each(?2))`).bind(tenantId, companyIds),
+    db.prepare(`SELECT c.contact_id, c.campaign_id, c.state, c.step, c.next_due_at,
+        json_extract(r.data, '$.name') AS name, json_array_length(json_extract(r.data, '$.steps')) AS steps
+      FROM lead_campaigns c
+      LEFT JOIN records r ON r.tenant_id = c.tenant_id AND r.collection = 'campaigns' AND r.id = c.campaign_id AND r.deleted = 0
+      WHERE c.tenant_id = ?1 AND c.contact_id IN (SELECT value FROM json_each(?2)) AND c.state IN ('active', 'paused')
+      ORDER BY c.contact_id, c.state = 'paused', c.next_due_at IS NULL, c.next_due_at`).bind(tenantId, contactIds),
+  ]);
+  const parse = (value) => {
+    try {
+      const parsed = JSON.parse(value || '{}');
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+  const fields = new Map(contacts.results.map((row) => [row.id, parse(row.fields)]));
+  const company = new Map(companies.results.map((row) => [row.id, row]));
+  const campaign = new Map();
+  for (const row of campaigns.results) {
+    if (campaign.has(row.contact_id)) continue;
+    campaign.set(row.contact_id, { id: row.campaign_id, name: row.name || '', step: row.step, steps: row.steps || null, state: row.state, nextDueAt: row.next_due_at });
+  }
+  for (const row of page) {
+    row.fields = fields.get(row.id) || {};
+    row.website = company.get(row.companyId)?.website || '';
+    row.industry = company.get(row.companyId)?.industry || '';
+    row.campaign = campaign.get(row.id) || null;
+  }
 }
 
 /** GET /api/leads/facets?f=<filter JSON>: how the matching leads break down, for the filter rail. */
