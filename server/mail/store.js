@@ -1,5 +1,6 @@
 import { newId } from '../crypto.js';
 import { tenantRepo } from '../repo.js';
+import { cleanFindingKinds } from '../../js/findings.js';
 import { cleanMailSettings, defaultMailSettings } from './lint.js';
 
 /** Database access for mailboxes, approved emails and sending settings, plus the one way the sender changes a lead. */
@@ -16,12 +17,20 @@ export function mailboxRow(row) {
   };
 }
 
+function findingsOf(value) {
+  try {
+    return cleanFindingKinds(JSON.parse(value || '[]'));
+  } catch {
+    return [];
+  }
+}
+
 export function messageRow(row) {
   return row && {
     id: row.id, tenantId: row.tenant_id, mailboxId: row.mailbox_id, contactId: row.contact_id, campaignId: row.campaign_id, stepIndex: row.step_index,
     to: row.to_email, subject: row.subject, body: row.body, status: row.status, approvedBy: row.approved_by, approvedAt: row.approved_at,
     scheduledFor: row.scheduled_for, sentAt: row.sent_at, threadId: row.gmail_thread_id, rfcMessageId: row.rfc_message_id,
-    attempts: row.attempts, error: row.error || '', replyAt: row.reply_at, bouncedAt: row.bounced_at,
+    attempts: row.attempts, error: row.error || '', replyAt: row.reply_at, bouncedAt: row.bounced_at, findings: findingsOf(row.findings),
   };
 }
 
@@ -86,9 +95,9 @@ export async function takenSlots(db, mailboxId, since) {
 export async function insertMessage(db, message) {
   const id = newId('eml');
   await db.prepare(`INSERT INTO mail_messages (id, tenant_id, mailbox_id, contact_id, campaign_id, step_index, to_email, subject, body, status,
-      approved_by, approved_at, scheduled_for) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'scheduled', ?10, ?11, ?12)`)
+      approved_by, approved_at, scheduled_for, findings) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'scheduled', ?10, ?11, ?12, ?13)`)
     .bind(id, message.tenantId, message.mailboxId, message.contactId, message.campaignId, message.stepIndex, message.to, message.subject, message.body,
-      message.approvedBy, iso(message.now), iso(message.scheduledFor)).run();
+      message.approvedBy, iso(message.now), iso(message.scheduledFor), message.findings?.length ? JSON.stringify(message.findings) : null).run();
   return id;
 }
 

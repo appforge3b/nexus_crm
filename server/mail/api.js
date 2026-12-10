@@ -3,7 +3,8 @@ import { encryptText, randomToken, sha256, signValue, verifyValue } from '../cry
 import { GOOGLE_AUTH_URL, verifyIdToken } from '../google.js';
 import { cookieNames, isSecure } from '../session.js';
 import { GMAIL_SCOPES, TOKEN_URL, mailClient, profile } from './gmail.js';
-import { isSuppressed, lintEmail, withFooter } from './lint.js';
+import { cleanFindingKinds } from '../../js/findings.js';
+import { isSuppressed, lintEmail, scannerUrlProblem, withFooter } from './lint.js';
 import { DEFAULT_WINDOW, capFor, nextSlot, zoned } from './schedule.js';
 import {
   HOLDS_SLOT, cancelScheduled, connectMailbox, getMailbox, getMessage, insertMessage, lastSent, leadAndCampaign, listMailboxes,
@@ -51,6 +52,8 @@ export async function mailState(ctx) {
 
 export async function updateMailSettings(ctx) {
   const body = await readJson(ctx.request);
+  const problem = 'scannerUrl' in body ? scannerUrlProblem(body.scannerUrl) : '';
+  if (problem) throw new HttpError(400, 'bad_scanner_url', problem);
   const current = await mailSettings(ctx.db, ctx.auth.tenantId);
   return json({ settings: await saveMailSettings(ctx.db, ctx.auth.tenantId, { ...current, ...body }, ctx.now) });
 }
@@ -213,6 +216,8 @@ export async function approveMessage(ctx) {
     id = await insertMessage(db, {
       tenantId, mailboxId: best.mailbox.id, contactId: contact.id, campaignId: campaign.id, stepIndex: entry.step, to, subject,
       body: withFooter(text, settings), approvedBy: ctx.auth.user.id, now, scheduledFor: best.slot,
+      // Which site findings the rep kept in the email, for a later look at whether they get more replies. Unknown kinds are dropped.
+      findings: cleanFindingKinds(body.findings),
     });
   } catch (error) {
     if (/UNIQUE/i.test(String(error?.message))) refuse(409, 'already_approved', 'An email for this step is already scheduled or sent');

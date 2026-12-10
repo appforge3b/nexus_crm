@@ -15,7 +15,23 @@ export const BANNED = [
 export const MAX_SUBJECT = 120;
 export const MAX_BODY = 6000;
 
-export const defaultMailSettings = () => ({ postalAddress: '', optOutLine: 'If you would rather not hear from me, reply "no thanks" and I will not write again.', paused: false });
+export const defaultMailSettings = () => ({ postalAddress: '', optOutLine: 'If you would rather not hear from me, reply "no thanks" and I will not write again.', paused: false, scannerUrl: '' });
+
+/**
+ * Why a scanner link cannot be used, or '' when it can (blank means no scanner). It must be an https address;
+ * {website} in it is replaced by the lead's site when a rep opens it.
+ */
+export function scannerUrlProblem(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return '';
+  if (text.length > 500 || /\s/.test(text)) return 'The scanner link must be a single https address.';
+  try {
+    if (new URL(text.split('{website}').join('example.com')).protocol !== 'https:') return 'The scanner link must start with https://';
+  } catch {
+    return 'The scanner link must be a single https address.';
+  }
+  return '';
+}
 
 export function cleanMailSettings(value = {}) {
   const base = defaultMailSettings();
@@ -24,6 +40,7 @@ export function cleanMailSettings(value = {}) {
     postalAddress: text(value.postalAddress, 300),
     optOutLine: 'optOutLine' in value ? text(value.optOutLine, 300) : base.optOutLine,
     paused: value.paused === true,
+    scannerUrl: scannerUrlProblem(value.scannerUrl) ? '' : text(value.scannerUrl, 500),
   };
 }
 

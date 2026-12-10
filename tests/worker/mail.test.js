@@ -134,6 +134,33 @@ describe('approving an email', () => {
     expect((await post(rep, '/api/mail/messages', draft)).body.problems).toEqual(['An admin must add the business postal address in the sending settings first.']);
   });
 
+  it('records which site findings were kept in the email, dropping kinds it does not know', async () => {
+    const { rep } = await workspace();
+    const approved = await post(rep, '/api/mail/messages', { ...draft, findings: ['missing_lang', 'made_up', '<b>x</b>', 'overlay', 'overlay'] });
+    expect(approved.status).toBe(201);
+    expect(approved.body.message.findings).toEqual(['overlay', 'missing_lang']);
+    expect((await message(approved.body.message.id)).findings).toBe('["overlay","missing_lang"]');
+    const generic = await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2', findings: 'overlay' });
+    expect((await message(generic.body.message.id)).findings).toBeNull();
+    expect(generic.body.message.findings).toEqual([]);
+    const state = (await json(await call('GET', '/api/mail', { cookie: rep }))).body;
+    expect(state.messages.map((item) => item.findings).sort()).toEqual([[], ['overlay', 'missing_lang']]);
+  });
+
+  it('takes an https scanner link from an admin and refuses anything else', async () => {
+    const { owner, rep } = await workspace();
+    const save = (scannerUrl, cookie = owner) => call('PATCH', '/api/mail/settings', { cookie, body: { scannerUrl } }).then(json);
+    for (const bad of ['http://scan.example.com/?u={website}', 'javascript:alert(1)', 'scan.example.com', 'https://a b.example.com']) {
+      const refused = await save(bad);
+      expect(refused.status).toBe(400);
+      expect(refused.body.error).toBe('bad_scanner_url');
+    }
+    expect((await save('https://scan.example.com/?u={website}', rep)).status).toBe(403);
+    expect((await save('https://scan.example.com/?u={website}')).body.settings).toMatchObject({ scannerUrl: 'https://scan.example.com/?u={website}', postalAddress: '1 Main St, Austin, TX 78701' });
+    expect((await json(await call('GET', '/api/mail', { cookie: rep }))).body.settings.scannerUrl).toBe('https://scan.example.com/?u={website}');
+    expect((await save('')).body.settings.scannerUrl).toBe('');
+  });
+
   it('can be cancelled before it goes, by its approver, and not from another workspace', async () => {
     const { rep } = await workspace();
     const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
