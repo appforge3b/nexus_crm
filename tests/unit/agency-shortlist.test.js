@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { guessMapping, parseCsv, planLeadImport, toTable } from '../../js/lead-import.js';
 import {
   SCORED_HEADERS, SCORING, assignWaves, cheapestCarePrice, clientBook, clientIsLegacy, emailFitsPerson, emailKind, exclusionReason, marketingLed,
-  mergeAgencies, openerGroup, parsePeople, readTable, scoreAgency, scoreAll, scoredRow, sizeBand, yearsTrading,
+  howToReach, mergeAgencies, openerGroup, parsePeople, readTable, scoreAgency, scoreAll, scoredRow, sizeBand, yearsTrading,
 } from '../../scripts/prospecting/score_agencies.mjs';
 import { HEADERS, WAVES, agencyRow, chooseLead, waveTable } from '../../scripts/prospecting/export_agencies.mjs';
 import { toCsv } from '../../scripts/prospecting/export_for_import.mjs';
@@ -203,12 +203,39 @@ describe('opener groups and waves', () => {
     expect(of(agency({ segment: 'WordPress', platforms: 'WordPress', verticals: 'retail' }))).toBe('marketing-led');
   });
 
-  it('fills Wave 0 with the best agencies that have a named owner and their own email, then the rest in order', () => {
-    const make = (n, extra) => ({ row: { name: `A${n}`, tier: 'A' }, score: 100 - n, exclusion: '', owner: { name: 'X' }, emailKind: 'personal', ownEmail: true, ...extra });
-    const list = [make(1, { owner: null }), make(2), make(3, { emailKind: 'role' }), make(4), make(5, { ownEmail: false }), make(6), make(7, { exclusion: 'white-label competitor' })];
+  it('ranks the waves on promise, not reach: the strongest books lead even without a personal email', () => {
+    const make = (n, extra) => ({
+      row: { name: `A${n}`, tier: 'A', email: 'info@x.example', phone: '' }, people: [{ name: 'X' }], promise: 80 - n, lines: { reach: 5 }, exclusion: '', ...extra,
+    });
+    const list = [
+      make(1, { row: { name: 'A1', tier: 'A', email: '', phone: '' }, people: [] }), // no way in at all: not Wave 0
+      make(2, { lines: { reach: 0 } }), // best book, owner's address still to find
+      make(3, { promise: 78, lines: { reach: 15 } }), // same promise as A2 would have, reach breaks the tie
+      make(4), make(5), make(6), make(7, { exclusion: 'white-label competitor' }),
+    ];
+    list[1].promise = 78;
     const ranked = assignWaves(list, { wave0: 2, wave1: 2, wave2: 1 });
-    expect(ranked.map((item) => `${item.row.name}:${item.wave}`)).toEqual(['A2:wave-0', 'A4:wave-0', 'A1:wave-1', 'A3:wave-1', 'A5:wave-2', 'A6:reserve']);
+    expect(ranked.map((item) => `${item.row.name}:${item.wave}`)).toEqual(['A3:wave-0', 'A2:wave-0', 'A1:wave-1', 'A4:wave-1', 'A5:wave-2', 'A6:reserve']);
     expect(list[6].wave).toBe('excluded');
+  });
+
+  it('says how to reach each agency', () => {
+    const of = (extra) => howToReach(agency(extra));
+    expect(of({})).toBe('personal email');
+    expect(of({ email: 'info@acmeweb.example', people: 'Tom Brown (Lead Developer); Laura Davis (Owner, Founder)' })).toBe('role inbox: ask for Laura');
+    expect(of({ email: 'hello@acmeweb.example', people: '' })).toBe('role inbox');
+    expect(of({ email: '', phone: '404-555-0199' })).toBe('no email: phone 404-555-0199');
+    expect(of({ email: '', phone: '' })).toBe('no email: contact form / LinkedIn');
+    expect(of({ email: 'sjpettee@gmail.com', people: 'Steve Pettee (Owner)' })).toBe('personal email');
+    expect(of({ email: 'bigshop@gmail.com', people: 'Steve Pettee (Owner)' })).toBe('role inbox: ask for Steve');
+    expect(scoreAgency(agency({ email: '', phone: '404-555-0199' }), emptyBook).howToReach).toBe('no email: phone 404-555-0199');
+  });
+
+  it('keeps the full score and adds promise, which leaves out reach', () => {
+    const scored = scoreAgency(agency(), emptyBook);
+    const { demand, handover, sell, timing } = scored.lines;
+    expect(scored.promise).toBe(Math.round(demand + handover + sell + timing));
+    expect(scored.score - scored.promise).toBeGreaterThanOrEqual(scored.lines.reach - 1);
   });
 });
 
@@ -278,6 +305,25 @@ describe('exporting the waves for the Import tab', () => {
     expect(twin.filter((row) => row[HEADERS.indexOf('Email')]).length).toBe(1);
     expect(twin.map((row) => row[HEADERS.indexOf('Company')])).toEqual(['Acme Web Studio', 'Acme Web Studio (Atlanta, GA)']);
     expect(rows.some((row) => row[HEADERS.indexOf('Company')] === 'Competitor')).toBe(false);
+  });
+
+  it('imports a Wave 0 agency with a phone and no email as a lead, tagged to find the email', () => {
+    const scored = readTable(toCsv({ headers: SCORED_HEADERS, rows: scoreAll({ targets: [
+      agency({ name: 'Phone Only LLC', domain: 'phone.example', email: '', phone: '404-555-0103', people: 'Rex Allen (Founder & Lead Designer)' }),
+      agency({ name: 'Nobody Named', domain: 'nobody.example', email: '', phone: '404-555-0104', people: '' }),
+    ] }, { wave0: 2, wave1: 0, wave2: 0 }).agencies.map(scoredRow) }));
+    expect(scored.map((r) => r.wave)).toEqual(['wave-0', 'wave-0']);
+    const table = waveTable(scored, 'wave-0');
+    const parsed = toTable(parseCsv(toCsv(table)));
+    const plan = planLeadImport({ ...parsed, mapping: guessMapping(parsed.headers) }, { contacts: [], companies: [], tags: [] }, {
+      now: new Date('2026-12-10T10:00:00.000Z'), newId: (() => { let n = 0; return () => `p-${++n}`; })(), batchId: 'phone',
+    });
+    expect(plan.counts).toMatchObject({ rows: 2, created: 2, skipped: 0, duplicates: 0 });
+    const contacts = plan.ops.filter((op) => op.collection === 'contacts').map((op) => op.data);
+    expect(contacts.map((c) => [c.name, c.phone, c.email])).toEqual([['Rex Allen', '404-555-0103', ''], ['Nobody Named (office)', '404-555-0104', '']]);
+    expect(contacts[0].fields['How to reach']).toBe('no email: phone 404-555-0103');
+    const tagNames = new Map(plan.ops.filter((op) => op.collection === 'tags').map((op) => [op.data.id, op.data.name]));
+    expect(contacts.every((c) => c.tags.map((id) => tagNames.get(id)).includes('find-email'))).toBe(true);
   });
 
   it('formats one row from a scored line', () => {

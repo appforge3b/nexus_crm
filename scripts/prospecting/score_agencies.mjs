@@ -431,6 +431,8 @@ export function scoreAgency(row, book) {
 
   const lines = { demand: round1(demand), handover: round1(handover), sell: round1(sell), reach: round1(reach), timing: round1(timing) };
   const score = Math.round(Object.values(lines).reduce((sum, value) => sum + value, 0));
+  // What decides the waves: how promising the agency is, leaving out how easy it is to reach (out of 85).
+  const promise = Math.round(lines.demand + lines.handover + lines.sell + lines.timing);
   const breakdown = [
     `demand ${lines.demand}/40 (${demandNote})`,
     `handover ${lines.handover}/25 (size ${size}${led ? `, marketing-${led}` : ''}${price != null ? `, care from $${price}/mo` : text(row.care_plans) ? ', care plan unpriced' : ''})`,
@@ -438,12 +440,27 @@ export function scoreAgency(row, book) {
     `reach ${lines.reach}/15 (${owner ? `owner ${owner.name}` : people.length ? 'named person, no owner' : 'no named person'}, email ${kind || 'none'}${row.verification === 'full' ? ', verified' : ''})`,
     `timing ${lines.timing}/5 (${[drupal10 && 'Drupal 10', healthcare && 'healthcare', publicSector && 'public sector'].filter(Boolean).join(', ') || 'none'})`,
   ].join('; ');
+  const ownEmail = (kind === 'personal' || kind === 'webmail') && people.some((person) => emailFitsPerson(row.email, person));
   return {
-    // The personal address belongs to someone named on the site, so a Wave 0 email reaches a person, not a guess.
-    ownEmail: kind === 'personal' && people.some((person) => emailFitsPerson(row.email, person)),
-    score, lines, breakdown, size, marketing: led, carePrice: price, years, clientsFound, emailKind: kind, owner, people,
+    // The personal address belongs to someone named on the site, so an email reaches a person, not a guess.
+    ownEmail,
+    howToReach: howToReach(row, { kind, ownEmail, people }),
+    score, promise, lines, breakdown, size, marketing: led, carePrice: price, years, clientsFound, emailKind: kind, owner, people,
     healthcare, publicSector, drupal10, statedLegacy, accessibilityClients,
   };
+}
+
+/**
+ * The route to the owner, at a glance: "personal email", "role inbox: ask for Laura", "no email: phone 404-555-0101",
+ * or "no email: contact form / LinkedIn". A free-mail address counts as personal only when it fits a named person.
+ */
+export function howToReach(row, { kind = emailKind(row.email, row.name), ownEmail = null, people = parsePeople(row.people) } = {}) {
+  const fits = ownEmail ?? people.some((person) => emailFitsPerson(row.email, person));
+  if (kind === 'personal' || (kind === 'webmail' && fits)) return 'personal email';
+  const first = (people.find((person) => person.rank === 1) || people[0])?.name.replace(/^(dr|mr|mrs|ms)\.?\s+/i, '').split(/\s+/)[0];
+  if (kind) return first ? `role inbox: ask for ${first}` : 'role inbox';
+  if (text(row.phone)) return `no email: phone ${text(row.phone)}`;
+  return 'no email: contact form / LinkedIn';
 }
 
 /**
@@ -460,11 +477,18 @@ export function openerGroup(row, book, scored) {
 
 const TIER_ORDER = { A: 0, B: 1, C: 2 };
 
-/** Puts the scored agencies in order and gives each a wave. Wave 0 needs a named owner and a personal email that is a named person's. */
+/** Some way in: a named person, or any published email or phone. */
+const reachable = (agency) => Boolean(agency.people?.length || text(agency.row.email) || text(agency.row.phone));
+
+/**
+ * Puts the scored agencies in order and gives each a wave. The order is the promise score (the 100-point score less
+ * the reach line), so the strongest books come first even when the owner's address still has to be found; reach only
+ * breaks ties, then tier, then name. Wave 0 is the top of that order among agencies with some way in.
+ */
 export function assignWaves(agencies, sizes = SCORING.waves) {
   const eligible = agencies.filter((agency) => !agency.exclusion)
-    .sort((a, b) => b.score - a.score || (TIER_ORDER[a.row.tier] ?? 3) - (TIER_ORDER[b.row.tier] ?? 3) || a.row.name.localeCompare(b.row.name));
-  const wave0 = eligible.filter((agency) => agency.owner && agency.emailKind === 'personal' && agency.ownEmail !== false).slice(0, sizes.wave0);
+    .sort((a, b) => b.promise - a.promise || b.lines.reach - a.lines.reach || (TIER_ORDER[a.row.tier] ?? 3) - (TIER_ORDER[b.row.tier] ?? 3) || a.row.name.localeCompare(b.row.name));
+  const wave0 = eligible.filter(reachable).slice(0, sizes.wave0);
   const taken = new Set(wave0);
   const rest = eligible.filter((agency) => !taken.has(agency));
   wave0.forEach((agency) => { agency.wave = 'wave-0'; });
@@ -512,7 +536,7 @@ export function scoreAll({ targets, clients = [], overlap = [] }, sizes = SCORIN
 /* ───────────── Output ───────────── */
 
 export const SCORED_HEADERS = [
-  'rank', 'wave', 'score', 'exclusion', 'opener_group', 'name', 'domain', 'url', 'tier', 'state', 'metro', 'regions', 'segment',
+  'rank', 'wave', 'promise', 'score', 'how_to_reach', 'exclusion', 'opener_group', 'name', 'domain', 'url', 'tier', 'state', 'metro', 'regions', 'segment',
   'score_demand', 'score_handover', 'score_sell', 'score_reach', 'score_timing', 'score_breakdown',
   'mapped_clients', 'known_platform_clients', 'legacy_clients', 'healthcare_clients', 'public_sector_clients_count', 'on_504_list', 'builder_clients',
   'size_band', 'size_text', 'marketing', 'care_price', 'years_trading', 'clients_found', 'email_kind', 'owner', 'owner_title', 'people_parsed',
@@ -523,7 +547,7 @@ export const SCORED_HEADERS = [
 export function scoredRow(agency) {
   const { row, book } = agency;
   const cells = {
-    rank: agency.rank ?? '', wave: agency.wave, score: agency.score, exclusion: agency.exclusion, opener_group: agency.opener,
+    rank: agency.rank ?? '', wave: agency.wave, promise: agency.promise, score: agency.score, how_to_reach: agency.howToReach, exclusion: agency.exclusion, opener_group: agency.opener,
     name: row.name, domain: row.domain, url: row.url, tier: row.tier, state: row.state, metro: row.metro, regions: row.regions, segment: row.segment,
     score_demand: agency.lines.demand, score_handover: agency.lines.handover, score_sell: agency.lines.sell, score_reach: agency.lines.reach,
     score_timing: agency.lines.timing, score_breakdown: agency.breakdown,
@@ -554,7 +578,9 @@ export function summarise({ agencies, counts }) {
     const by = (fn) => members.reduce((acc, agency) => ({ ...acc, [fn(agency)]: (acc[fn(agency)] || 0) + 1 }), {});
     waves[wave] = {
       size: members.length,
+      promiseRange: members.length ? [Math.min(...members.map((agency) => agency.promise)), Math.max(...members.map((agency) => agency.promise))] : [],
       scoreRange: members.length ? [Math.min(...members.map((agency) => agency.score)), Math.max(...members.map((agency) => agency.score))] : [],
+      howToReach: by((agency) => agency.howToReach.replace(/: .*/, '')),
       openers: by((agency) => agency.opener),
       tiers: by((agency) => agency.row.tier || '?'),
       personalEmail: members.filter((agency) => agency.emailKind === 'personal').length,

@@ -18,7 +18,7 @@ export const WAVES = ['wave-0', 'wave-1', 'wave-2'];
 
 export const HEADERS = [
   'Name', 'Title', 'Email', 'Phone', 'Company', 'Website', 'Industry', 'Source', 'Tags', 'Score', 'Notes',
-  'State', 'Metro', 'Wave', 'Opener group', 'Account tier', 'Decision maker', 'Other people', 'Score breakdown', 'Angle', 'Care plans',
+  'How to reach', 'State', 'Metro', 'Wave', 'Opener group', 'Account tier', 'Decision maker', 'Other people', 'Score breakdown', 'Angle', 'Care plans',
   'Platforms', 'Portfolio link', 'Clients found', 'Legacy clients', 'Healthcare clients', 'Address', 'Sources',
 ];
 
@@ -59,10 +59,12 @@ export function agencyRow(r, { companyName = readableName(r.name), phone = r.pho
     'agency', r.wave, r.opener_group, r.tier ? `tier-${String(r.tier).toLowerCase()}` : '', String(r.state || '').toUpperCase(),
     PLATFORM_GROUP[r.segment] || '', truthy(r.healthcare) ? 'healthcare' : '', truthy(r.public_sector_clients) ? 'public-sector' : '',
     truthy(r.drupal10) ? 'drupal10' : '', r.size_band === 'solo' ? 'solo' : '',
+    r.how_to_reach && r.how_to_reach !== 'personal email' ? 'find-email' : '',
   ].filter(Boolean);
   const where = [r.metro, r.state].filter(Boolean).join(', ');
   const notes = [
-    `${r.segment || 'Web'} agency${where ? ` in ${where}` : ''}. ${r.wave.replace('wave-', 'Wave ')}, ${r.opener_group} opener, score ${r.score}.`,
+    `${r.segment || 'Web'} agency${where ? ` in ${where}` : ''}. ${r.wave.replace('wave-', 'Wave ')}, ${r.opener_group} opener, promise ${r.promise} (score ${r.score}).`,
+    r.how_to_reach ? `How to reach: ${r.how_to_reach}.` : '',
     lead.reason,
     email !== r.email ? 'Its email address is shared with an agency listed above in this file, so it is left off here.' : '',
     'Agency partner prospect: read the angle and their site before writing; nothing has been sent to them.',
@@ -78,6 +80,7 @@ export function agencyRow(r, { companyName = readableName(r.name), phone = r.pho
     Source: SOURCE,
     Tags: tags.join('; '),
     Score: r.score,
+    'How to reach': r.how_to_reach || '',
     Notes: notes,
     State: r.state || '',
     Metro: r.metro || '',
