@@ -1,0 +1,117 @@
+import { b64urlEncode, encodeText } from '../crypto.js';
+
+/** The small part of the Gmail API that sending and reply-checking need. No library: plain fetch calls. */
+
+export const GMAIL_SCOPES = 'openid email https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly';
+export const TOKEN_URL = 'https://oauth2.googleapis.com/token';
+export const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
+
+export class GmailError extends Error {
+  constructor(status, message, { revoked = false } = {}) {
+    super(message);
+    this.status = status;
+    this.revoked = revoked;
+    /** Worth trying again later: Google was busy or asked us to slow down. */
+    this.temporary = status === 429 || status >= 500;
+  }
+}
+
+/** The OAuth app used for mailboxes. It can be the sign-in app or a separate one owned by the outreach domain. */
+export function mailClient(env) {
+  return { id: env.GMAIL_CLIENT_ID || env.GOOGLE_CLIENT_ID, secret: env.GMAIL_CLIENT_SECRET || env.GOOGLE_CLIENT_SECRET };
+}
+
+export async function accessToken(fetchImpl, env, refreshToken) {
+  const client = mailClient(env);
+  const response = await fetchImpl(TOKEN_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: client.id, client_secret: client.secret, refresh_token: refreshToken, grant_type: 'refresh_token' }).toString(),
+  });
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}));
+    throw new GmailError(response.status, detail.error_description || detail.error || 'Google would not renew access to the mailbox', { revoked: detail.error === 'invalid_grant' });
+  }
+  return (await response.json()).access_token;
+}
+
+async function call(fetchImpl, token, path, init = {}) {
+  const response = await fetchImpl(`${GMAIL_API}${path}`, { ...init, headers: { authorization: `Bearer ${token}`, ...(init.headers || {}) } });
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}));
+    throw new GmailError(response.status, detail.error?.message || `Gmail answered ${response.status}`, { revoked: response.status === 401 });
+  }
+  return response.json();
+}
+
+const headerText = (value) => String(value ?? '').replace(/[\r\n]+/g, ' ').trim();
+const encodeWord = (value) => (/^[\x20-\x7e]*$/.test(value) ? value : `=?UTF-8?B?${btoa(String.fromCharCode(...encodeText(value)))}?=`);
+
+function base64Lines(text) {
+  const bytes = encodeText(text);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/(.{76})/g, '$1\r\n');
+}
+
+/**
+ * A plain-text email as Gmail wants it. `messageId` is ours, so a later follow-up can refer to it;
+ * `inReplyTo` and `references` put a follow-up in the same conversation as the first email.
+ */
+export function buildMime({ from, fromName = '', to, subject, body, messageId, inReplyTo = '', references = '' }) {
+  const sender = fromName ? `${encodeWord(headerText(fromName).replace(/["<>]/g, ''))} <${headerText(from)}>` : headerText(from);
+  const lines = [
+    `From: ${sender}`,
+    `To: ${headerText(to)}`,
+    `Subject: ${encodeWord(headerText(subject))}`,
+    `Message-ID: ${messageId}`,
+    ...(inReplyTo ? [`In-Reply-To: ${headerText(inReplyTo)}`, `References: ${headerText(references || inReplyTo)}`] : []),
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: base64',
+    '',
+    base64Lines(String(body).replace(/\r\n?/g, '\n').replace(/\n/g, '\r\n')),
+  ];
+  return lines.join('\r\n');
+}
+
+export async function sendMessage(fetchImpl, token, { mime, threadId = null }) {
+  return call(fetchImpl, token, '/messages/send', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ raw: b64urlEncode(encodeText(mime)), ...(threadId ? { threadId } : {}) }),
+  });
+}
+
+export const profile = (fetchImpl, token) => call(fetchImpl, token, '/profile');
+
+/** New inbox messages since `historyId`. Returns `{ historyId, messageIds, expired }`. */
+export async function newInboxMessages(fetchImpl, token, historyId) {
+  try {
+    const result = await call(fetchImpl, token, `/history?startHistoryId=${encodeURIComponent(historyId)}&historyTypes=messageAdded&labelId=INBOX&maxResults=100`);
+    const ids = new Set();
+    for (const item of result.history || []) for (const added of item.messagesAdded || []) if (added.message?.id) ids.add(added.message.id);
+    return { historyId: result.historyId || historyId, messageIds: [...ids], expired: false };
+  } catch (error) {
+    if (error.status === 404) return { historyId: null, messageIds: [], expired: true };
+    throw error;
+  }
+}
+
+/** The thread and the few headers needed to tell a reply from a bounce or an out-of-office note. */
+export async function messageSummary(fetchImpl, token, id) {
+  const names = ['From', 'Subject', 'Auto-Submitted', 'X-Failed-Recipients', 'X-Autoreply', 'Precedence'];
+  const result = await call(fetchImpl, token, `/messages/${encodeURIComponent(id)}?format=metadata${names.map((name) => `&metadataHeaders=${name}`).join('')}`);
+  const headers = Object.fromEntries((result.payload?.headers || []).map((header) => [header.name.toLowerCase(), header.value]));
+  return { id: result.id, threadId: result.threadId, labels: result.labelIds || [], headers, snippet: result.snippet || '' };
+}
+
+/** What an incoming message in one of our conversations is. */
+export function classifyIncoming({ headers, labels = [] }) {
+  if (labels.includes('SENT') && !labels.includes('INBOX')) return 'ours';
+  const from = String(headers.from || '').toLowerCase();
+  if (headers['x-failed-recipients'] || /mailer-daemon|postmaster@|mail delivery (sub)?system/.test(from)) return 'bounce';
+  const auto = String(headers['auto-submitted'] || '').toLowerCase();
+  if ((auto && auto !== 'no') || headers['x-autoreply'] || /auto[_-]?reply|bulk|junk/.test(String(headers.precedence || '').toLowerCase())) return 'auto';
+  return 'reply';
+}

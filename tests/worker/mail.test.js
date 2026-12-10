@@ -1,0 +1,332 @@
+import { env } from 'cloudflare:test';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { handleRequest } from '../../server/app.js';
+import { encryptText } from '../../server/crypto.js';
+import { resetGoogleKeyCache } from '../../server/google.js';
+import { GMAIL_API, TOKEN_URL } from '../../server/mail/gmail.js';
+import { runMailJobs } from '../../server/mail/run.js';
+import { ORIGIN, addMember, call, claimsFor, contact, cookiesFrom, google, json, signIdToken, tenantWithOwner } from './helpers.js';
+
+beforeEach(() => {
+  resetGoogleKeyCache();
+  google.tokenFor = null;
+});
+
+const post = async (cookie, path, body) => json(await call('POST', path, { cookie, body }));
+const upsert = (collection, data) => ({ op: 'upsert', collection, id: data.id, data });
+const record = async (collection, id) => {
+  const row = await env.DB.prepare('SELECT data FROM records WHERE collection = ?1 AND id = ?2 AND deleted = 0').bind(collection, id).first();
+  return row ? JSON.parse(row.data) : null;
+};
+const message = (id) => env.DB.prepare('SELECT * FROM mail_messages WHERE id = ?1').bind(id).first();
+const activities = async () => (await env.DB.prepare("SELECT data FROM records WHERE collection = 'activities' AND deleted = 0").all()).results.map((row) => JSON.parse(row.data));
+
+const steps = [
+  { dayOffset: 0, channel: 'email', subject: 'A question about {company}', body: 'Hi {firstName}', instructions: '' },
+  { dayOffset: 3, channel: 'email', subject: '', body: 'Following up', instructions: '' },
+  { dayOffset: 7, channel: 'call', subject: '', body: 'Call', instructions: '' },
+];
+const entry = (step = 0) => ({ step, state: 'active', nextDueAt: '2026-12-10', enrolledAt: '2026-12-10T09:00:00.000Z', wave: 1 });
+const draft = { contactId: 'c1', campaignId: 'camp1', subject: 'A question about Acme Care', body: 'Hi Asha,\n\nOne idea for your site: https://example.org\n\nPuja' };
+
+/** A workspace with an owner and a rep, one running campaign, two leads owned by the rep, and the rep's mailbox. */
+async function workspace({ mailbox = true, settings = true } = {}) {
+  const { owner, tenant } = await tenantWithOwner('Next Website', 'owner@gmail.com');
+  const rep = await addMember(owner, 'rep@gmail.com', 'member');
+  const members = (await json(await call('GET', '/api/members', { cookie: owner }))).body.members;
+  const repId = members.find((member) => member.email === 'rep@gmail.com').userId;
+  await post(owner, '/api/changes', { ops: [
+    upsert('campaigns', { id: 'camp1', name: '504 wave 1', status: 'active', steps }),
+    upsert('contacts', contact('c1', 'Asha Rao', { email: 'asha@acme.example', company: 'Acme Care', ownerId: repId, outreach: { camp1: entry() } })),
+    upsert('contacts', contact('c2', 'Ravi Shah', { email: 'ravi@bright.example', ownerId: repId, outreach: { camp1: entry() } })),
+    upsert('contacts', contact('c3', 'Unowned', { email: 'x@nobody.example', outreach: { camp1: entry() } })),
+  ] });
+  if (settings) await call('PATCH', '/api/mail/settings', { cookie: owner, body: { postalAddress: '1 Main St, Austin, TX 78701' } });
+  if (mailbox) {
+    await env.DB.prepare(`INSERT INTO mailboxes (id, tenant_id, user_id, email, token_enc, ramp_start, history_id, created_at)
+      VALUES ('mbx1', ?1, ?2, 'puja@out.example', ?3, '2026-01-01', '100', '2026-01-01T00:00:00.000Z')`)
+      .bind(tenant.id, repId, await encryptText(env.MAILBOX_KEY, 'refresh-1')).run();
+  }
+  return { owner, rep, repId, tenantId: tenant.id };
+}
+
+/** Pretend Gmail: records what was sent and serves whatever inbox history a test sets up. */
+function fakeGmail() {
+  const gmail = {
+    sent: [], history: [], incoming: {}, tokenStatus: 200, sendStatus: 200,
+    async fetch(input, init = {}) {
+      const url = String(input);
+      if (url === TOKEN_URL) {
+        return gmail.tokenStatus === 200 ? Response.json({ access_token: 'access-1' }) : Response.json({ error: 'invalid_grant' }, { status: gmail.tokenStatus });
+      }
+      if (url === `${GMAIL_API}/messages/send`) {
+        if (gmail.sendStatus !== 200) return Response.json({ error: { message: 'Backend error' } }, { status: gmail.sendStatus });
+        const body = JSON.parse(init.body);
+        const mime = new TextDecoder().decode(Uint8Array.from(atob(body.raw.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)));
+        const id = `g${gmail.sent.length + 1}`;
+        gmail.sent.push({ id, mime, threadId: body.threadId || `t-${id}` });
+        return Response.json({ id, threadId: body.threadId || `t-${id}` });
+      }
+      if (url.startsWith(`${GMAIL_API}/history`)) return Response.json({ historyId: '200', history: gmail.history });
+      if (url === `${GMAIL_API}/profile`) return Response.json({ historyId: '150', emailAddress: 'puja@out.example' });
+      const found = /\/messages\/([^?]+)/.exec(url);
+      if (found && gmail.incoming[found[1]]) return Response.json(gmail.incoming[found[1]]);
+      return new Response('not found', { status: 404 });
+    },
+  };
+  return gmail;
+}
+const run = (gmail, at, mode = 'live') => runMailJobs({ ...env, MAIL_MODE: mode }, { fetch: gmail.fetch, now: new Date(at) });
+const dueTime = async (id) => new Date(Date.parse((await message(id)).scheduled_for) + 60_000).toISOString();
+
+describe('approving an email', () => {
+  it('schedules it for the mailbox of the lead owner with the footer added, once', async () => {
+    const { rep } = await workspace();
+    const approved = await post(rep, '/api/mail/messages', draft);
+    expect(approved.status).toBe(201);
+    expect(approved.body.message).toMatchObject({ contactId: 'c1', campaignId: 'camp1', stepIndex: 0, to: 'asha@acme.example', status: 'scheduled' });
+    expect(Date.parse(approved.body.message.scheduledFor)).toBeGreaterThan(Date.now());
+    const row = await message(approved.body.message.id);
+    expect(row.body).toBe(`${draft.body}\n\n--\nIf you would rather not hear from me, reply "no thanks" and I will not write again.\n1 Main St, Austin, TX 78701`);
+    expect((await post(rep, '/api/mail/messages', draft)).body.error).toBe('already_approved');
+
+    const state = (await json(await call('GET', '/api/mail', { cookie: rep }))).body;
+    expect(state.mailboxes).toEqual([expect.objectContaining({ email: 'puja@out.example', mine: true, capToday: 40 })]);
+    expect(JSON.stringify(state)).not.toContain('refresh-1');
+    expect(state.messages).toHaveLength(1);
+    expect(state.messages[0].body).toBeUndefined();
+  });
+
+  it('is only for the person who owns the lead, with a connected mailbox', async () => {
+    const { owner, rep } = await workspace();
+    expect((await post(owner, '/api/mail/messages', draft)).body.error).toBe('not_owner');
+    expect((await post(rep, '/api/mail/messages', { ...draft, contactId: 'c3' })).body.error).toBe('not_owner');
+    await env.DB.prepare("UPDATE mailboxes SET status = 'paused'").run();
+    expect((await post(rep, '/api/mail/messages', draft)).body.error).toBe('no_mailbox');
+  });
+
+  it('refuses text that breaks the rules and says why', async () => {
+    const { rep } = await workspace();
+    const refused = await post(rep, '/api/mail/messages', { ...draft, body: 'Hi {firstName}, we make you compliant.' });
+    expect(refused.status).toBe(422);
+    expect(refused.body.problems).toEqual(['Fill in or remove: {firstName}.', 'Remove the word “compliant”. We never promise that.']);
+    expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM mail_messages').first()).n).toBe(0);
+  });
+
+  it('refuses leads that must not be written to, and stops while sending is paused', async () => {
+    const { owner, rep, repId } = await workspace();
+    await post(owner, '/api/changes', { ops: [
+      upsert('contacts', contact('c1', 'Asha Rao', { email: 'asha@acme.example', ownerId: repId, doNotContact: true, outreach: { camp1: entry() } })),
+      upsert('contacts', contact('c4', 'On call step', { email: 'd@d.example', ownerId: repId, outreach: { camp1: entry(2) } })),
+      { op: 'settings', data: { suppression: ['bright.example'] } },
+    ] });
+    expect((await post(rep, '/api/mail/messages', draft)).body.error).toBe('do_not_contact');
+    expect((await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.error).toBe('suppressed');
+    expect((await post(rep, '/api/mail/messages', { ...draft, contactId: 'c4' })).body.error).toBe('not_email');
+    await call('PATCH', '/api/mail/settings', { cookie: owner, body: { paused: true } });
+    await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: [] } }] });
+    expect((await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.error).toBe('paused');
+  });
+
+  it('needs the postal address before anything can be approved, which only admins can set', async () => {
+    const { rep } = await workspace({ settings: false });
+    expect((await call('PATCH', '/api/mail/settings', { cookie: rep, body: { postalAddress: 'x' } })).status).toBe(403);
+    expect((await post(rep, '/api/mail/messages', draft)).body.problems).toEqual(['An admin must add the business postal address in the sending settings first.']);
+  });
+
+  it('can be cancelled before it goes, by its approver, and not from another workspace', async () => {
+    const { rep } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const other = await tenantWithOwner('Other', 'other@gmail.com', 'tnt_other');
+    expect((await post(other.owner, `/api/mail/messages/${id}/cancel`)).status).toBe(404);
+    expect((await post(rep, `/api/mail/messages/${id}/cancel`)).body.message.status).toBe('cancelled');
+    expect((await post(rep, `/api/mail/messages/${id}/cancel`)).status).toBe(409);
+    expect((await post(rep, '/api/mail/messages', draft)).status).toBe(201);
+  });
+});
+
+describe('the sending job', () => {
+  it('sends nothing before the scheduled time, and only records in a dry run', async () => {
+    const { rep } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const gmail = fakeGmail();
+    expect(await run(gmail, new Date().toISOString())).toMatchObject({ sent: 0, dryRun: 0 });
+    expect(await run(gmail, await dueTime(id), 'dry-run')).toMatchObject({ sent: 0, dryRun: 1 });
+    expect(gmail.sent).toHaveLength(0);
+    expect((await message(id)).status).toBe('dry_run');
+    expect((await record('contacts', 'c1')).outreach.camp1.step).toBe(0);
+  });
+
+  it('sends a due email once, moves the lead to the next step and records the touch', async () => {
+    const { rep, repId } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const gmail = fakeGmail();
+    const at = await dueTime(id);
+    expect(await run(gmail, at)).toMatchObject({ sent: 1, failed: 0 });
+    expect(await run(gmail, at)).toMatchObject({ sent: 0 });
+    expect(gmail.sent).toHaveLength(1);
+    expect(gmail.sent[0].mime).toContain('To: asha@acme.example');
+    expect(gmail.sent[0].mime).toContain('From: Rep <puja@out.example>');
+    expect(await message(id)).toMatchObject({ status: 'sent', gmail_id: 'g1', gmail_thread_id: 't-g1', rfc_message_id: `<${id}@out.example>` });
+
+    const lead = await record('contacts', 'c1');
+    expect(lead.outreach.camp1).toMatchObject({ step: 1, state: 'active' });
+    expect(lead.leadStatus).toBe('working');
+    expect(await activities()).toEqual([expect.objectContaining({ type: 'email', contactId: 'c1', campaignId: 'camp1', stepIndex: 0, disposition: 'sent', byUserId: repId, mailMessageId: id })]);
+    const index = await env.DB.prepare("SELECT touch_count, lead_status FROM lead_index WHERE contact_id = 'c1'").first();
+    expect(index).toMatchObject({ touch_count: 1, lead_status: 'working' });
+  });
+
+  it('puts a follow-up in the same conversation, taking its subject from the first email', async () => {
+    const { rep } = await workspace();
+    const first = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const gmail = fakeGmail();
+    await run(gmail, await dueTime(first));
+    const second = await post(rep, '/api/mail/messages', { ...draft, subject: '', body: 'Hi Asha, following up on my note.' });
+    expect(second.body.message).toMatchObject({ stepIndex: 1, subject: 'Re: A question about Acme Care' });
+    await run(gmail, await dueTime(second.body.message.id));
+    expect(gmail.sent[1].threadId).toBe('t-g1');
+    expect(gmail.sent[1].mime).toContain(`In-Reply-To: <${first}@out.example>`);
+    expect((await record('contacts', 'c1')).outreach.camp1.step).toBe(2);
+  });
+
+  it('re-checks the lead at the moment of sending', async () => {
+    const { owner, rep } = await workspace();
+    const one = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const two = (await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.message.id;
+    await post(owner, '/api/leads/bulk', { ids: ['c1'], action: 'setDoNotContact', value: true });
+    await post(owner, '/api/changes', { ops: [upsert('campaigns', { id: 'camp1', name: '504 wave 1', status: 'paused', steps })] });
+    const gmail = fakeGmail();
+    expect(await run(gmail, await dueTime(two))).toMatchObject({ sent: 0, cancelled: 2 });
+    expect(gmail.sent).toHaveLength(0);
+    expect((await message(one)).error).toBe('The campaign is no longer running');
+    expect((await message(two)).status).toBe('cancelled');
+  });
+
+  it('waits while the workspace or the mailbox is paused, then carries on', async () => {
+    const { owner, rep } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const gmail = fakeGmail();
+    const at = await dueTime(id);
+    await call('PATCH', '/api/mail/settings', { cookie: owner, body: { paused: true } });
+    expect(await run(gmail, at)).toMatchObject({ sent: 0, cancelled: 0 });
+    await call('PATCH', '/api/mail/settings', { cookie: owner, body: { paused: false } });
+    await call('PATCH', '/api/mail/mailboxes/mbx1', { cookie: rep, body: { status: 'paused' } });
+    expect(await run(gmail, at)).toMatchObject({ sent: 0 });
+    expect((await message(id)).status).toBe('scheduled');
+    await call('PATCH', '/api/mail/mailboxes/mbx1', { cookie: rep, body: { status: 'active' } });
+    expect(await run(gmail, at)).toMatchObject({ sent: 1 });
+  });
+
+  it('stops the campaign for a lead who replies, and cancels what was waiting for them', async () => {
+    const { rep } = await workspace();
+    const first = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const gmail = fakeGmail();
+    await run(gmail, await dueTime(first));
+    const second = (await post(rep, '/api/mail/messages', { ...draft, subject: '', body: 'Following up.' })).body.message.id;
+    gmail.history = [{ messagesAdded: [{ message: { id: 'in1' } }, { message: { id: 'in2' } }] }];
+    gmail.incoming.in1 = { id: 'in1', threadId: 't-g1', labelIds: ['INBOX'], snippet: 'Thanks, can we talk Tuesday?', payload: { headers: [{ name: 'From', value: 'Asha <asha@acme.example>' }] } };
+    gmail.incoming.in2 = { id: 'in2', threadId: 'unrelated', labelIds: ['INBOX'], payload: { headers: [{ name: 'From', value: 'someone@else.example' }] } };
+    expect(await run(gmail, new Date().toISOString())).toMatchObject({ replies: 1, bounces: 0 });
+    const lead = await record('contacts', 'c1');
+    expect(lead.outreach.camp1).toMatchObject({ state: 'stopped', stoppedReason: 'replied' });
+    expect(lead.leadStatus).toBe('replied');
+    expect((await message(second)).status).toBe('cancelled');
+    expect((await activities()).find((item) => item.disposition === 'replied')).toMatchObject({ description: 'Thanks, can we talk Tuesday?', stepIndex: 0 });
+    expect((await env.DB.prepare("SELECT history_id FROM mailboxes WHERE id = 'mbx1'").first()).history_id).toBe('200');
+    expect(await run(gmail, new Date().toISOString())).toMatchObject({ replies: 0 });
+  });
+
+  it('marks a bounced address do not contact, and ignores out-of-office notes', async () => {
+    const { rep } = await workspace();
+    const one = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const two = (await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.message.id;
+    const gmail = fakeGmail();
+    await run(gmail, await dueTime(two));
+    expect(gmail.sent).toHaveLength(2);
+    gmail.history = [{ messagesAdded: [{ message: { id: 'b1' } }, { message: { id: 'o1' } }] }];
+    gmail.incoming.b1 = { id: 'b1', threadId: (await message(one)).gmail_thread_id, labelIds: ['INBOX'], payload: { headers: [{ name: 'From', value: 'Mail Delivery Subsystem <mailer-daemon@googlemail.com>' }] } };
+    gmail.incoming.o1 = { id: 'o1', threadId: (await message(two)).gmail_thread_id, labelIds: ['INBOX'], payload: { headers: [{ name: 'From', value: 'ravi@bright.example' }, { name: 'Auto-Submitted', value: 'auto-replied' }] } };
+    expect(await run(gmail, new Date().toISOString())).toMatchObject({ replies: 0, bounces: 1 });
+    expect(await record('contacts', 'c1')).toMatchObject({ doNotContact: true, leadStatus: 'bad_data', outreach: { camp1: { state: 'stopped', stoppedReason: 'bad_data' } } });
+    expect((await record('contacts', 'c2')).outreach.camp1).toMatchObject({ state: 'active', step: 1 });
+  });
+
+  it('sends nothing from the mailbox of someone who has left the workspace', async () => {
+    const { owner, rep, repId } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    expect((await call('DELETE', `/api/members/${repId}`, { cookie: owner })).status).toBeLessThan(300);
+    const gmail = fakeGmail();
+    expect(await run(gmail, await dueTime(id))).toMatchObject({ sent: 0 });
+    expect(gmail.sent).toHaveLength(0);
+    expect((await message(id)).status).toBe('scheduled');
+  });
+
+  it('disconnects a mailbox Google has revoked and keeps its emails waiting', async () => {
+    const { rep } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const gmail = fakeGmail();
+    gmail.tokenStatus = 400;
+    await run(gmail, await dueTime(id));
+    expect(await env.DB.prepare("SELECT status FROM mailboxes WHERE id = 'mbx1'").first()).toEqual({ status: 'disconnected' });
+    expect(await message(id)).toMatchObject({ status: 'scheduled', attempts: 0 });
+    expect(gmail.sent).toHaveLength(0);
+  });
+
+  it('retries when Gmail is busy, gives up after three tries, and never resends an interrupted email', async () => {
+    const { rep } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const gmail = fakeGmail();
+    gmail.sendStatus = 503;
+    let at = Date.parse(await dueTime(id));
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await run(gmail, new Date(at).toISOString());
+      expect(await message(id)).toMatchObject({ status: attempt < 3 ? 'scheduled' : 'failed', attempts: attempt });
+      at += 11 * 60_000;
+    }
+    const again = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    await env.DB.prepare("UPDATE mail_messages SET status = 'sending', claimed_at = '2026-01-01T00:00:00.000Z' WHERE id = ?1").bind(again).run();
+    gmail.sendStatus = 200;
+    expect(await run(gmail, new Date(at).toISOString())).toMatchObject({ interrupted: 1, sent: 0 });
+    expect((await message(again)).status).toBe('failed');
+    expect(gmail.sent).toHaveLength(0);
+  });
+});
+
+describe('connecting a mailbox', () => {
+  it('stores the Google token encrypted, for the signed-in member only', async () => {
+    const { rep } = await workspace({ mailbox: false });
+    const bindings = { ...env, GMAIL_CLIENT_ID: 'mail-client', GMAIL_CLIENT_SECRET: 'mail-secret' };
+    let nonce = '';
+    const fetchImpl = async (input, init = {}) => {
+      const url = String(input);
+      if (url === TOKEN_URL) {
+        expect(new URLSearchParams(init.body).get('client_id')).toBe('mail-client');
+        return Response.json({
+          access_token: 'access-1', refresh_token: 'refresh-secret', scope: 'openid email https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly',
+          id_token: await signIdToken(claimsFor('Puja@Out.example', { aud: 'mail-client', nonce })),
+        });
+      }
+      if (url === `${GMAIL_API}/profile`) return Response.json({ historyId: '4242' });
+      return google.fetch(input, init);
+    };
+    const get = (path, cookie) => handleRequest(new Request(`${ORIGIN}${path}`, { headers: { cookie }, redirect: 'manual' }), bindings, { fetch: fetchImpl });
+
+    const start = await get('/auth/mail/connect', rep);
+    const target = new URL(start.headers.get('location'));
+    expect(target.searchParams.get('scope')).toContain('gmail.send');
+    expect(target.searchParams.get('access_type')).toBe('offline');
+    nonce = target.searchParams.get('nonce');
+    const done = await get(`/auth/mail/callback?code=x&state=${target.searchParams.get('state')}`, `${rep}; ${cookiesFrom(start).join('; ')}`);
+    expect(done.headers.get('location')).toBe('/#/outreach?tab=queue&mail=connected');
+
+    const row = await env.DB.prepare('SELECT email, token_enc, history_id, status FROM mailboxes').first();
+    expect(row).toMatchObject({ email: 'puja@out.example', history_id: '4242', status: 'active' });
+    expect(row.token_enc).toMatch(/^v1\./);
+    expect(row.token_enc).not.toContain('refresh-secret');
+
+    const stale = await get(`/auth/mail/callback?code=x&state=wrong`, `${rep}; ${cookiesFrom(start).join('; ')}`);
+    expect(stale.headers.get('location')).toContain('mail=expired');
+    expect((await call('GET', '/auth/mail/connect')).status).toBe(401);
+  });
+});

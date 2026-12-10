@@ -4,6 +4,7 @@ import { membershipsFor } from './repo.js';
 import * as auth from './auth.js';
 import * as api from './api.js';
 import * as leads from './leads.js';
+import * as mail from './mail/api.js';
 
 const RANK = { member: 0, admin: 1, owner: 2 };
 
@@ -35,6 +36,14 @@ const ROUTES = [
   ['POST', '/api/leads/lookup', leads.lookupLeads, 'member'],
   ['POST', '/api/leads/undo-import', leads.undoImport, 'admin'],
   ['GET', '/api/leads/:id', leads.leadRecord, 'member'],
+  ['GET', '/auth/mail/connect', mail.connect, 'member'],
+  ['GET', '/auth/mail/callback', mail.connectCallback, 'member'],
+  ['GET', '/api/mail', mail.mailState, 'member'],
+  ['PATCH', '/api/mail/settings', mail.updateMailSettings, 'admin'],
+  ['PATCH', '/api/mail/mailboxes/:id', mail.updateMailbox, 'member'],
+  ['DELETE', '/api/mail/mailboxes/:id', mail.removeMailbox, 'member'],
+  ['POST', '/api/mail/messages', mail.approveMessage, 'member'],
+  ['POST', '/api/mail/messages/:id/cancel', mail.cancelMessage, 'member'],
   ['POST', '/api/import', api.importDocument, 'owner'],
   ['POST', '/api/clear', api.clearData, 'owner'],
 ].map(([method, pattern, handler, access]) => ({

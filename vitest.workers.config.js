@@ -20,6 +20,7 @@ export default defineWorkersConfig(async () => {
               GOOGLE_CLIENT_SECRET: 'test-secret',
               COOKIE_SECRET: 'test-cookie-secret',
               SUPER_ADMIN_EMAILS: 'root@nexus.test',
+              MAILBOX_KEY: 'test-mailbox-key',
             },
           },
         },

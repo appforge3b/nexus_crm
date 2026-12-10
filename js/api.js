@@ -30,7 +30,10 @@ export function createApi({ fetch: fetchImpl = globalThis.fetch?.bind(globalThis
       data = await response.json();
     } catch { /* non-JSON error page */ }
     if (!response.ok) {
-      throw new ApiError(response.status, data?.error || 'http_error', data?.message || `Request failed (${response.status})`);
+      const error = new ApiError(response.status, data?.error || 'http_error', data?.message || `Request failed (${response.status})`);
+      // Some refusals come with a list of what must change (for example an email that breaks the sending rules).
+      if (Array.isArray(data?.problems)) error.problems = data.problems;
+      throw error;
     }
     return data;
   }
