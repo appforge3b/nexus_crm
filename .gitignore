@@ -4,3 +4,4 @@ dist/
 *.log
 .dev.vars
 .wrangler/
+data/
