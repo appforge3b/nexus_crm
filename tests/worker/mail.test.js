@@ -41,7 +41,7 @@ async function workspace({ mailbox = true, settings = true } = {}) {
     upsert('contacts', contact('c2', 'Ravi Shah', { email: 'ravi@bright.example', ownerId: repId, outreach: { camp1: entry() } })),
     upsert('contacts', contact('c3', 'Unowned', { email: 'x@nobody.example', outreach: { camp1: entry() } })),
   ] });
-  if (settings) await call('PUT', '/api/mail/settings', { cookie: owner, body: { postalAddress: '1 Main St, Austin, TX 78701' } });
+  if (settings) await call('PATCH', '/api/mail/settings', { cookie: owner, body: { postalAddress: '1 Main St, Austin, TX 78701' } });
   if (mailbox) {
     await env.DB.prepare(`INSERT INTO mailboxes (id, tenant_id, user_id, email, token_enc, ramp_start, history_id, created_at)
       VALUES ('mbx1', ?1, ?2, 'puja@out.example', ?3, '2026-01-01', '100', '2026-01-01T00:00:00.000Z')`)
@@ -123,14 +123,14 @@ describe('approving an email', () => {
     expect((await post(rep, '/api/mail/messages', draft)).body.error).toBe('do_not_contact');
     expect((await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.error).toBe('suppressed');
     expect((await post(rep, '/api/mail/messages', { ...draft, contactId: 'c4' })).body.error).toBe('not_email');
-    await call('PUT', '/api/mail/settings', { cookie: owner, body: { paused: true } });
+    await call('PATCH', '/api/mail/settings', { cookie: owner, body: { paused: true } });
     await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: [] } }] });
     expect((await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.error).toBe('paused');
   });
 
   it('needs the postal address before anything can be approved, which only admins can set', async () => {
     const { rep } = await workspace({ settings: false });
-    expect((await call('PUT', '/api/mail/settings', { cookie: rep, body: { postalAddress: 'x' } })).status).toBe(403);
+    expect((await call('PATCH', '/api/mail/settings', { cookie: rep, body: { postalAddress: 'x' } })).status).toBe(403);
     expect((await post(rep, '/api/mail/messages', draft)).body.problems).toEqual(['An admin must add the business postal address in the sending settings first.']);
   });
 
@@ -208,9 +208,9 @@ describe('the sending job', () => {
     const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
     const gmail = fakeGmail();
     const at = await dueTime(id);
-    await call('PUT', '/api/mail/settings', { cookie: owner, body: { paused: true } });
+    await call('PATCH', '/api/mail/settings', { cookie: owner, body: { paused: true } });
     expect(await run(gmail, at)).toMatchObject({ sent: 0, cancelled: 0 });
-    await call('PUT', '/api/mail/settings', { cookie: owner, body: { paused: false } });
+    await call('PATCH', '/api/mail/settings', { cookie: owner, body: { paused: false } });
     await call('PATCH', '/api/mail/mailboxes/mbx1', { cookie: rep, body: { status: 'paused' } });
     expect(await run(gmail, at)).toMatchObject({ sent: 0 });
     expect((await message(id)).status).toBe('scheduled');
@@ -250,6 +250,16 @@ describe('the sending job', () => {
     expect(await run(gmail, new Date().toISOString())).toMatchObject({ replies: 0, bounces: 1 });
     expect(await record('contacts', 'c1')).toMatchObject({ doNotContact: true, leadStatus: 'bad_data', outreach: { camp1: { state: 'stopped', stoppedReason: 'bad_data' } } });
     expect((await record('contacts', 'c2')).outreach.camp1).toMatchObject({ state: 'active', step: 1 });
+  });
+
+  it('sends nothing from the mailbox of someone who has left the workspace', async () => {
+    const { owner, rep, repId } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    expect((await call('DELETE', `/api/members/${repId}`, { cookie: owner })).status).toBeLessThan(300);
+    const gmail = fakeGmail();
+    expect(await run(gmail, await dueTime(id))).toMatchObject({ sent: 0 });
+    expect(gmail.sent).toHaveLength(0);
+    expect((await message(id)).status).toBe('scheduled');
   });
 
   it('disconnects a mailbox Google has revoked and keeps its emails waiting', async () => {

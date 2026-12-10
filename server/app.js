@@ -39,7 +39,7 @@ const ROUTES = [
   ['GET', '/auth/mail/connect', mail.connect, 'member'],
   ['GET', '/auth/mail/callback', mail.connectCallback, 'member'],
   ['GET', '/api/mail', mail.mailState, 'member'],
-  ['PUT', '/api/mail/settings', mail.updateMailSettings, 'admin'],
+  ['PATCH', '/api/mail/settings', mail.updateMailSettings, 'admin'],
   ['PATCH', '/api/mail/mailboxes/:id', mail.updateMailbox, 'member'],
   ['DELETE', '/api/mail/mailboxes/:id', mail.removeMailbox, 'member'],
   ['POST', '/api/mail/messages', mail.approveMessage, 'member'],

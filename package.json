@@ -11,6 +11,7 @@
     "dev": "npm run build:scrm && wrangler d1 migrations apply nexus-scrm --local && wrangler pages dev --port 8788",
     "deploy": "npm run build && cd dist && npx wrangler pages deploy . --project-name nexus-crm --branch main --commit-dirty=true",
     "deploy:scrm": "npm run build:scrm && wrangler d1 migrations apply nexus-scrm --remote && wrangler pages deploy --project-name nexus-scrm --branch main --commit-dirty=true",
+    "deploy:jobs": "wrangler deploy --config jobs/wrangler.toml",
     "deploy:all": "npm run deploy && npm run deploy:scrm",
     "deploy:prod": "infisical run --env=prod -- npm run deploy",
     "db:migrate:local": "wrangler d1 migrations apply nexus-scrm --local",

@@ -138,12 +138,22 @@ export function renderCampaigns(view, { team, remote }) {
 
 /* ───────────── Queue ───────────── */
 
-function reachButton(current) {
+/** True when this email step can be approved here and sent by NEXUS, rather than from the person's own email program. */
+const sendsFromNexus = (current, mail) => Boolean(mail?.ready && mail.mailbox && current.step.channel === 'email' && current.contact.email);
+
+function reachButton(current, mail) {
   const { contact, step, subject, message } = current;
   if (step.channel === 'email') {
     if (!contact.email) return '<p class="muted">No email address on file. Add one, or log “Wrong person or bad details”.</p>';
     const href = `mailto:${encodeURIComponent(contact.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
-    return `<a class="btn primary" data-reach="email" href="${esc(href)}">${icon('email', 16)}Open in email</a>`;
+    if (!sendsFromNexus(current, mail)) return `<a class="btn primary" data-reach="email" href="${esc(href)}">${icon('email', 16)}Open in email</a>`;
+    const room = `${number(mail.mailbox.usedToday)} of ${number(mail.mailbox.capToday)} used today`;
+    return `${mail.problems.length ? `<ul class="mail-problems" role="alert">${mail.problems.map((problem) => `<li>${esc(problem)}</li>`).join('')}</ul>` : ''}
+      ${mail.ownsLead
+    ? `<button type="button" class="btn primary" data-action="mail-approve" ${mail.busy ? 'disabled' : ''}>${icon('check', 16)}Approve and schedule</button>`
+    : '<p class="muted">Only the person who owns a lead can approve its emails. Assign this lead to yourself first.</p>'}
+      <a class="link-btn" data-reach="email" href="${esc(href)}">Open in my own email instead</a>
+      <p class="muted small mail-how">Goes from ${esc(mail.mailbox.email)} at its next free time, weekdays 8am to 1pm Eastern (${room}). The opt-out line and postal address are added underneath.${mail.live ? '' : ' Test mode is on: it will be recorded, not sent.'}</p>`;
   }
   if (step.channel === 'call') {
     if (!contact.phone) return '<p class="muted">No phone number on file. Add one, or log “Wrong person or bad details”.</p>';
@@ -175,6 +185,49 @@ function leadSide(current, tags, now) {
   </aside>`;
 }
 
+function mailboxLine(mailbox, mail) {
+  const state = mailbox.status === 'active' ? `${number(mailbox.usedToday)} of ${number(mailbox.capToday)} today` : mailbox.pauseReason || (mailbox.status === 'paused' ? 'Paused' : 'Disconnected');
+  const toggle = mailbox.status === 'disconnected' ? '' : `<button type="button" class="link-btn" data-action="mail-mailbox" data-id="${esc(mailbox.id)}" data-status="${mailbox.status === 'active' ? 'paused' : 'active'}" ${mail.busy ? 'disabled' : ''}>${mailbox.status === 'active' ? 'Pause' : 'Resume'}</button>`;
+  return `<li data-mailbox="${esc(mailbox.id)}" data-status="${esc(mailbox.status)}">
+    <span><strong>${esc(mailbox.email)}</strong><small class="muted">${esc(state)}</small></span>
+    <span>${toggle}${mailbox.status === 'disconnected' ? '' : `<button type="button" class="link-btn danger" data-action="mail-disconnect" data-id="${esc(mailbox.id)}">Disconnect</button>`}</span>
+  </li>`;
+}
+
+/** Sending from NEXUS: this person's mailbox, what is waiting to go, what went wrong, and (for admins) the rules. */
+function sendingPanel(mail) {
+  if (!mail) return '';
+  if (!mail.loaded) {
+    return mail.error ? `<section class="panel glass mail-panel"><h2>Sending from NEXUS</h2><p class="muted">${esc(mail.error)} <button type="button" class="link-btn" data-action="mail-refresh">Try again</button></p></section>` : '';
+  }
+  if (!mail.ready) {
+    return mail.admin ? '<section class="panel glass mail-panel"><h2>Sending from NEXUS</h2><p class="muted">Sending is not set up on the server yet, so email steps open in your own email program.</p></section>' : '';
+  }
+  const settings = mail.settings;
+  const value = (key) => (key in mail.settingsDraft ? mail.settingsDraft[key] : settings[key]);
+  return `<section class="panel glass mail-panel" data-region="mail-panel">
+    <h2>Sending from NEXUS</h2>
+    ${mail.live ? '' : '<p class="mail-banner" role="status">Test mode: approved emails are recorded at their scheduled time but not sent.</p>'}
+    ${settings.paused ? '<p class="mail-banner warn" role="status">Sending is paused for the whole workspace. Approved emails wait until it is resumed.</p>' : ''}
+    ${mail.mailboxes.length ? `<ul class="mail-list">${mail.mailboxes.map((mailbox) => mailboxLine(mailbox, mail)).join('')}</ul>` : '<p class="muted">Connect your outreach mailbox to approve emails here and have NEXUS send them for you.</p>'}
+    <button type="button" class="btn ghost sm" data-action="mail-connect">${icon('plus', 14)}${mail.mailbox ? 'Connect another mailbox' : 'Connect a mailbox'}</button>
+    ${mail.waiting.length ? `<h3>Waiting to go (${number(mail.waiting.length)})</h3>
+      <ul class="mail-list" data-region="mail-waiting">${mail.waiting.map((message) => `<li>
+        <span><strong>${esc(message.name)}</strong><small class="muted">${esc(message.subject)} · ${message.status === 'sending' ? 'sending now' : esc(message.when)}</small></span>
+        ${message.status === 'scheduled' ? `<button type="button" class="link-btn" data-action="mail-cancel" data-id="${esc(message.id)}" ${mail.busy ? 'disabled' : ''}>Cancel</button>` : ''}
+      </li>`).join('')}</ul>` : ''}
+    ${mail.trouble.length ? `<h3>Did not go</h3>
+      <ul class="mail-list" data-region="mail-trouble">${mail.trouble.map((message) => `<li><span><strong>${esc(message.name)}</strong><small class="muted">${esc(message.error || 'Not sent')}</small></span></li>`).join('')}</ul>` : ''}
+    ${mail.admin ? `<h3>Rules for every email</h3>
+      <label class="field"><span>Business postal address (required by law, added under every email)</span><input data-mail-setting="postalAddress" data-field="mailPostalAddress" value="${esc(value('postalAddress'))}" placeholder="Street, city, state, postcode"></label>
+      <label class="field"><span>Opt-out line</span><input data-mail-setting="optOutLine" data-field="mailOptOutLine" value="${esc(value('optOutLine'))}"></label>
+      <div class="mail-admin">
+        <button type="button" class="btn ghost sm" data-action="mail-save-settings" ${mail.busy ? 'disabled' : ''}>Save rules</button>
+        <button type="button" class="btn ghost sm ${settings.paused ? '' : 'danger'}" data-action="mail-pause-all" data-paused="${settings.paused ? 'false' : 'true'}" ${mail.busy ? 'disabled' : ''}>${settings.paused ? 'Resume all sending' : 'Pause all sending'}</button>
+      </div>` : ''}
+  </section>`;
+}
+
 export function renderQueue(view, { tags, now }) {
   const { queue, current, done, cap } = view;
   const win = view.lastWin ? `<div class="queue-win glass" role="status">
@@ -192,7 +245,7 @@ export function renderQueue(view, { tags, now }) {
       : !view.anyActive
         ? emptyState('pause', 'No campaign is running.', 'Start or resume a campaign to see its leads here.', '<button type="button" class="btn primary" data-action="lead-tab" data-id="campaigns">Go to Campaigns</button>')
         : emptyState('check', 'You are done for today.', 'Nothing else is due. Release another wave from Campaigns if you have time for more.');
-    return `${win}${progress}${empty}`;
+    return `${win}${progress}${empty}${sendingPanel(view.mail)}`;
   }
   const { contact, campaign, step, stepIndex } = current;
   const outcomes = dispositionsFor(step.channel);
@@ -203,11 +256,13 @@ export function renderQueue(view, { tags, now }) {
         <p class="eyebrow">${esc(campaign.name)} · Step ${stepIndex + 1} of ${campaign.steps.length}${current.overdueDays > 0 ? ` · ${plural(current.overdueDays, 'day')} overdue` : ''}</p>
         <h2>${icon(CHANNEL_ICON[step.channel], 18)}${CHANNEL_LABELS[step.channel]} ${esc(contact.name.replace(/\s*\(office\)$/i, ''))}</h2>
         ${step.instructions ? `<p class="queue-instructions">${esc(step.instructions)}</p>` : ''}
-        ${step.channel === 'email' && current.subject ? `<p class="queue-subject"><span class="muted">Subject</span> ${esc(current.subject)}</p>` : ''}
+        ${step.channel !== 'email' ? '' : sendsFromNexus(current, view.mail)
+    ? `<label class="field"><span>Subject${stepIndex > 0 ? ' (leave blank to reply in the same conversation)' : ''}</span><input data-queue-subject="${esc(current.key)}" data-field="queueSubject" value="${esc(current.subject)}"></label>`
+    : current.subject ? `<p class="queue-subject"><span class="muted">Subject</span> ${esc(current.subject)}</p>` : ''}
         <label class="field"><span>${step.channel === 'call' ? 'Call script' : 'Message'}</span><textarea rows="8" data-queue-message="${esc(current.key)}" data-field="queueMessage">${esc(current.message)}</textarea></label>
-        <div class="queue-reach">${reachButton(current)}</div>
+        <div class="queue-reach">${reachButton(current, view.mail)}</div>
         <label class="field"><span>Note for the Chronicle</span><input data-queue-note="${esc(current.key)}" data-field="queueNote" value="${esc(current.note)}" placeholder="Optional: what happened"></label>
-        <h3>What happened?</h3>
+        <h3>${sendsFromNexus(current, view.mail) ? 'Or log what happened yourself' : 'What happened?'}</h3>
         <div class="queue-outcomes">
           ${outcomes.map((item, index) => `<button type="button" class="btn ${item.next === 'advance' ? 'primary' : 'ghost'}" data-action="queue-log" data-disposition="${item.id}" data-outcome="${item.next}" title="Alt+${index + 1}">${esc(DISPOSITION_LABELS[item.id])}</button>`).join('')}
         </div>
@@ -226,5 +281,6 @@ export function renderQueue(view, { tags, now }) {
           ${icon(CHANNEL_ICON[item.step.channel], 14)}<strong>${esc(item.contact.name)}</strong>
           <span class="muted">${esc(item.campaign.name)} · step ${item.stepIndex + 1}${item.overdueDays > 0 ? ` · ${plural(item.overdueDays, 'day')} overdue` : ''}</span>
         </button></li>`).join('')}</ul>
-    </section>` : ''}`;
+    </section>` : ''}
+    ${sendingPanel(view.mail)}`;
 }

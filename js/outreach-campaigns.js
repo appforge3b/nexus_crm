@@ -17,7 +17,42 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
   const api = cloud?.api ?? null;
   const userId = cloud?.state.me.user.id ?? null;
   const myName = () => (cloud ? cloud.firstName() : (store.getSettings().userName !== 'there' ? store.getSettings().userName : '')) || '';
-  const state = { currentKey: null, drafts: {}, notes: {}, lastWin: null, waveFor: api ? 'me' : 'anyone', busy: false, error: '' };
+  const state = { currentKey: null, drafts: {}, subjects: {}, problems: {}, notes: {}, lastWin: null, waveFor: api ? 'me' : 'anyone', busy: false, error: '' };
+  // Sending from NEXUS itself (signed-in workspaces only): the rules, this person's mailbox and the emails waiting to go.
+  const mail = { data: null, loading: false, busy: false, error: '', drafts: {} };
+  const PENDING = ['scheduled', 'sending'];
+
+  async function loadMail() {
+    if (!api || mail.loading) return;
+    mail.loading = true;
+    try {
+      mail.data = await api.get('/api/mail');
+      mail.error = '';
+    } catch (error) {
+      mail.error = error.message || 'Could not load the sending status';
+    }
+    mail.loading = false;
+    render();
+  }
+
+  async function mailCall(work, done) {
+    if (mail.busy) return;
+    mail.busy = true;
+    render();
+    try {
+      const result = await work();
+      if (done) done(result);
+    } catch (error) {
+      toast('error', error.message || 'That did not work. Try again.');
+    }
+    mail.busy = false;
+    await loadMail();
+  }
+
+  const pendingKeys = () => new Set((mail.data?.messages || []).filter((message) => PENDING.includes(message.status))
+    .map((message) => `${message.campaignId}|${message.contactId}|${message.stepIndex}`));
+  const myMailbox = () => (mail.data?.mailboxes || []).find((mailbox) => mailbox.mine && mailbox.status === 'active') || null;
+  const slotLabel = (time) => `${new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(time))} Eastern`;
 
   const campaigns = () => store.read('campaigns');
   const today = () => dayKey(now());
@@ -92,8 +127,65 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     return queue.find((item) => queueKey(item) === state.currentKey) || queue[0] || null;
   }
 
+  /** Touches due today. A lead whose email for this step is approved and waiting to go is not shown again. */
   function queueNow() {
-    return dueQueue(store.read('contacts'), campaigns(), { userId, today: today() });
+    const waiting = pendingKeys();
+    const due = dueQueue(store.read('contacts'), campaigns(), { userId, today: today() });
+    return waiting.size ? due.filter((item) => !waiting.has(`${item.campaign.id}|${item.contact.id}|${item.stepIndex}`)) : due;
+  }
+
+  function subjectFor(item) {
+    const key = queueKey(item);
+    if (key in state.subjects) return state.subjects[key];
+    const company = item.contact.companyId ? store.peek('companies', item.contact.companyId) : null;
+    return fillMessage(item.step.subject, { contact: item.contact, company, myName: myName() });
+  }
+
+  function approve() {
+    const item = currentItem(queueNow());
+    if (!item || item.step.channel !== 'email') return;
+    const key = queueKey(item);
+    mailCall(async () => {
+      try {
+        return await api.post('/api/mail/messages', { contactId: item.contact.id, campaignId: item.campaign.id, subject: subjectFor(item), body: messageFor(item) });
+      } catch (error) {
+        // The server said what must change before this can go: show its list under the message.
+        if (error.code !== 'needs_changes' && error.status !== 409 && error.status !== 403) throw error;
+        return { refused: error };
+      }
+    }, (result) => {
+      if (result.refused) {
+        state.problems[key] = result.refused.problems || [result.refused.message];
+        return;
+      }
+      finish(key);
+      toast('success', `Approved. It goes ${slotLabel(result.message.scheduledFor)} from ${result.mailbox}.`);
+    });
+  }
+
+  function mailView(item) {
+    if (!api) return null;
+    const data = mail.data;
+    const contactName = (id) => store.peek('contacts', id)?.name || 'A lead';
+    const mine = (data?.messages || []).filter((message) => message.approvedBy === userId);
+    return {
+      loaded: Boolean(data),
+      error: mail.error,
+      busy: mail.busy,
+      ready: Boolean(data?.ready),
+      live: Boolean(data?.live),
+      admin: cloud.isAdmin(),
+      settings: data?.settings || null,
+      settingsDraft: mail.drafts,
+      mailboxes: (data?.mailboxes || []).filter((mailbox) => mailbox.mine || cloud.isAdmin()),
+      mailbox: myMailbox(),
+      ownsLead: item ? item.contact.ownerId === userId : false,
+      problems: item ? state.problems[queueKey(item)] || [] : [],
+      waiting: mine.filter((message) => PENDING.includes(message.status)).sort((a, b) => a.scheduledFor.localeCompare(b.scheduledFor))
+        .map((message) => ({ ...message, name: contactName(message.contactId), when: slotLabel(message.scheduledFor) })),
+      trouble: mine.filter((message) => message.status === 'failed' || (message.status === 'cancelled' && message.error !== 'Cancelled by a person')).slice(0, 10)
+        .map((message) => ({ ...message, name: contactName(message.contactId) })),
+    };
   }
 
   function messageFor(item) {
@@ -105,6 +197,8 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
 
   function finish(key) {
     delete state.drafts[key];
+    delete state.subjects[key];
+    delete state.problems[key];
     delete state.notes[key];
     state.currentKey = null;
   }
@@ -147,6 +241,7 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     },
 
     queueView() {
+      if (api && !mail.data && !mail.loading && !mail.error) loadMail();
       const queue = queueNow();
       const item = currentItem(queue);
       const done = touchesToday(store.read('activities'), { userId, today: today() });
@@ -159,14 +254,14 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
           ...item,
           key,
           company,
-          subject: fillMessage(item.step.subject, { contact: item.contact, company, myName: myName() }),
+          subject: subjectFor(item),
           message: messageFor(item),
           note: state.notes[key] || '',
           history: store.read('activities').filter((activity) => activity.contactId === item.contact.id && activity.status === 'done')
             .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 4),
         };
       }
-      return { queue, current, done, cap, lastWin: state.lastWin, anyActive: campaigns().some((campaign) => campaign.status === 'active'), anyCampaign: campaigns().length > 0 };
+      return { queue, current, done, cap, mail: mailView(item), lastWin: state.lastWin, anyActive: campaigns().some((campaign) => campaign.status === 'active'), anyCampaign: campaigns().length > 0 };
     },
 
     handleAction(action, el) {
@@ -245,6 +340,32 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
           return true;
         }
         case 'queue-dismiss-win': state.lastWin = null; render(); return true;
+        case 'mail-approve': approve(); return true;
+        case 'mail-connect': window.location.assign('/auth/mail/connect'); return true;
+        case 'mail-refresh': mail.error = ''; loadMail(); return true;
+        case 'mail-cancel':
+          mailCall(() => api.post(`/api/mail/messages/${encodeURIComponent(id)}/cancel`), () => toast('info', 'Email cancelled. The lead is back in your queue.'));
+          return true;
+        case 'mail-mailbox':
+          mailCall(() => api.patch(`/api/mail/mailboxes/${encodeURIComponent(id)}`, { status: el.dataset.status }));
+          return true;
+        case 'mail-disconnect':
+          confirm({
+            title: 'Disconnect this mailbox?',
+            message: 'NEXUS will stop sending from it, and emails still waiting to go from it are cancelled.',
+            yes: 'Disconnect',
+            onYes: () => mailCall(() => api.del(`/api/mail/mailboxes/${encodeURIComponent(id)}`), (result) => toast('info', `Mailbox disconnected. ${plural(result.cancelled, 'waiting email')} cancelled.`)),
+          });
+          return true;
+        case 'mail-save-settings':
+          mailCall(() => api.patch('/api/mail/settings', mail.drafts), () => {
+            mail.drafts = {};
+            toast('success', 'Sending settings saved');
+          });
+          return true;
+        case 'mail-pause-all':
+          mailCall(() => api.patch('/api/mail/settings', { paused: el.dataset.paused === 'true' }));
+          return true;
         default: return false;
       }
     },
@@ -252,6 +373,14 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     handleInput(el) {
       if (el.hasAttribute('data-queue-message')) {
         state.drafts[el.dataset.queueMessage] = el.value;
+        return true;
+      }
+      if (el.hasAttribute('data-queue-subject')) {
+        state.subjects[el.dataset.queueSubject] = el.value;
+        return true;
+      }
+      if (el.hasAttribute('data-mail-setting')) {
+        mail.drafts[el.dataset.mailSetting] = el.value;
         return true;
       }
       if (el.hasAttribute('data-queue-note')) {

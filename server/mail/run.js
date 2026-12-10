@@ -202,7 +202,8 @@ export async function runMailJobs(env, { fetch: fetchImpl = globalThis.fetch.bin
   run.summary.interrupted = stuck.meta.changes;
 
   const { results: boxes } = await db.prepare(`SELECT b.* FROM mailboxes b JOIN tenants t ON t.id = b.tenant_id
-    WHERE b.status = 'active' AND b.token_enc IS NOT NULL AND t.status = 'active'`).all();
+    WHERE b.status = 'active' AND b.token_enc IS NOT NULL AND t.status = 'active'
+      AND EXISTS (SELECT 1 FROM memberships x WHERE x.tenant_id = b.tenant_id AND x.user_id = b.user_id)`).all();
   const mailboxes = new Map(boxes.map((row) => [row.id, mailboxRow(row)]));
 
   if (run.live) {
@@ -220,12 +221,14 @@ export async function runMailJobs(env, { fetch: fetchImpl = globalThis.fetch.bin
   }
 
   // Claim what is due in one statement, so two overlapping runs can never both take the same email.
+  // A mailbox whose owner has left the workspace sends nothing.
   const { results: due } = await db.prepare(`UPDATE mail_messages SET status = 'sending', claimed_at = ?1, attempts = attempts + 1
     WHERE id IN (
       SELECT m.id FROM mail_messages m JOIN mailboxes b ON b.id = m.mailbox_id JOIN tenants t ON t.id = m.tenant_id
         LEFT JOIN mail_settings s ON s.tenant_id = m.tenant_id
       WHERE m.status = 'scheduled' AND m.scheduled_for <= ?1 AND b.status = 'active' AND b.token_enc IS NOT NULL AND t.status = 'active'
         AND COALESCE(json_extract(s.data, '$.paused'), 0) = 0
+        AND EXISTS (SELECT 1 FROM memberships x WHERE x.tenant_id = m.tenant_id AND x.user_id = b.user_id)
       ORDER BY m.scheduled_for LIMIT ?2)
     RETURNING *`).bind(iso(now), SENDS_PER_RUN).all();
   for (const row of due) {

@@ -274,6 +274,8 @@ export function createCloud({
       };
     },
 
+    isAdmin,
+
     firstName() {
       const { name, email } = state.me.user;
       return String(name || '').trim().split(/\s+/)[0] || String(email || '').split('@')[0] || 'there';
