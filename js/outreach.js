@@ -4,6 +4,7 @@ import { debounce } from './debounce.js';
 import { validateList, validateSegment } from './validation.js';
 import { createLeadImport } from './outreach-import.js';
 import { createCampaigns } from './outreach-campaigns.js';
+import { createReplies } from './outreach-replies.js';
 import { enrolment } from './campaigns.js';
 import { plural } from './view-helpers.js';
 
@@ -71,7 +72,8 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
   let pendingBulk = null;
   const importer = createLeadImport({ store, cloud, render, toast, confirm, navigate, leadHash, now });
   const campaigns = createCampaigns({ store, cloud, render, toast, confirm, navigate, leadHash, now, openDeal, team: () => state.members });
-  const TABS = ['leads', 'queue', 'campaigns', 'import'];
+  const replies = createReplies({ cloud, render, toast, confirm, openDeal, openLead: (id) => openLead(id), now });
+  const TABS = remote ? ['leads', 'queue', 'replies', 'campaigns', 'import'] : ['leads', 'queue', 'campaigns', 'import'];
 
   store.subscribe(() => {
     if (remote) return;
@@ -281,7 +283,9 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     view(route) {
       current = leadQuery(route.params);
       const tab = TABS.includes(route.params.tab) ? route.params.tab : 'leads';
-      const shared = { tab, remote, members: state.members, dueCount: campaigns.dueCount() };
+      if (remote && tab !== 'replies') replies.ensure();
+      const shared = { tab, remote, members: state.members, dueCount: campaigns.dueCount(), replyCount: replies.count() };
+      if (tab === 'replies') return { ...shared, replies: replies.view(), replyCount: replies.count() };
       if (tab === 'import') return { ...shared, import: importer.view() };
       if (tab === 'queue') return { ...shared, queue: campaigns.queueView() };
       if (tab === 'campaigns') return { ...shared, campaigns: campaigns.campaignsView(route) };
@@ -312,6 +316,7 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     handleAction(action, el) {
       if (importer.handleAction(action, el)) return true;
       if (campaigns.handleAction(action, el)) return true;
+      if (replies.handleAction(action, el)) return true;
       if (action === 'lead-tab') {
         navigate(el.dataset.id === 'leads' || !TABS.includes(el.dataset.id) ? leadHash(current) : `#/outreach?tab=${el.dataset.id}`);
         return true;
@@ -378,6 +383,7 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     handleInput(el) {
       if (importer.handleInput(el)) return true;
       if (campaigns.handleInput(el)) return true;
+      if (replies.handleInput(el)) return true;
       if (el.hasAttribute('data-lead-search')) {
         search(el.value);
         return true;
@@ -403,6 +409,7 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
       }
       if (importer.handleChange(el)) return true;
       if (campaigns.handleChange(el)) return true;
+      if (replies.handleChange(el)) return true;
       if (el.dataset.leadSelect) {
         if (el.checked) state.selected.add(el.dataset.leadSelect);
         else state.selected.delete(el.dataset.leadSelect);

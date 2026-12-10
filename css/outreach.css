@@ -1111,3 +1111,141 @@ th[aria-sort="descending"] .sort-btn {
   flex-wrap: wrap;
   gap: 10px;
 }
+
+/* Replies */
+
+.reply-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.reply-intro .mail-banner {
+  margin: 0;
+}
+
+.reply-list {
+  display: grid;
+  gap: 14px;
+  max-width: 980px;
+}
+
+.reply-card {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+}
+
+.reply-card[data-late="true"] {
+  border-color: var(--warning);
+}
+
+.reply-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.reply-who {
+  display: grid;
+  flex: 1 1 220px;
+  gap: 2px;
+  min-width: 0;
+}
+
+.reply-who small {
+  overflow-wrap: anywhere;
+}
+
+.reply-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.reply-wait.late {
+  padding: 2px 8px;
+  background: var(--warning-dim);
+  border-radius: 999px;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.reply-subject {
+  margin: 0;
+  font-size: 13px;
+}
+
+.reply-text {
+  max-height: 360px;
+  margin: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.reply-original summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.reply-original .reply-text {
+  margin-top: 8px;
+  opacity: 0.85;
+}
+
+.reply-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.reply-actions > .field {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.reply-send {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.reply-later {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.reply-later .field {
+  margin: 0;
+}
+
+.reply-always {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 13px;
+}
+
+.reply-later-list,
+.reply-history-toggle {
+  max-width: 980px;
+  margin-top: 16px;
+}
