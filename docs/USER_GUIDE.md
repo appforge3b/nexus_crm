@@ -40,7 +40,7 @@ Your session lasts 30 days on that device. **Sign out** (account menu or Setting
 
 ### 1.2 The Account Menu and Sync
 
-Your avatar sits at the bottom of the sidebar, with your workspace's name under it. The small dot shows sync status: **green** means all changes are saved, **pulsing purple** means it's syncing, **grey** means offline, and **red** means there's a problem. Click it to see your account and workspace, open **Team & workspace** settings, switch workspace, or sign out.
+Your avatar sits at the bottom of the sidebar, with your workspace's name under it. The small dot shows sync status: **green** means all changes are saved, **pulsing** (pale indigo) means it's syncing, **grey** means offline, and **red** means there's a problem. Click it to see your account and workspace, open **Team & workspace** settings, switch workspace, or sign out.
 
 **Working offline:** NEXUS keeps working without signal. A banner tells you you're offline and how many changes are waiting. They sync automatically when you reconnect, even if you close the tab in between. Your teammates' changes appear when you return to the tab, and otherwise within a minute.
 
@@ -98,7 +98,7 @@ Tags group contacts and deals (for example `Enterprise`, `SMB`, `Hot Lead`):
 List email addresses or whole domains, one per line, that must never be imported or contacted. Imports skip any lead that matches.
 
 ### 2.5 Messaging & Voice
-- **Default country code:** the code added to numbers saved without one (for example `+91` for India), for WhatsApp and calls. A number like `98450 12873` then opens WhatsApp as `+91 98450 12873`.
+- **Default country code:** the code added to numbers saved without one (for example `+91` for India), for WhatsApp and calls. A number like `98XXX XXXXX` then opens WhatsApp as `+91 98XXX XXXXX`.
 - **Message templates:** edit the ready-made messages (Follow-up, Thanks for your time, Meeting confirmation, Proposal sent, Check-in), add your own with **Add template**, or go back to the originals with **Restore defaults**. Templates can use these placeholders, which are filled in when you compose:
 
 | Placeholder | Becomes |
@@ -129,10 +129,9 @@ Your day starts here.
 
 1. **Greeting and date**, with a line on how many deals are expected to close in the next seven days and what they're worth. Under it, up to three chips point at the most urgent priorities.
 2. **Three figures:**
-   - **Pipeline Value:** the total value of open deals and how many there are.
-   - **Won This Month:** the value and number of deals won this month.
-   - **Conversion Rate:** this month's win rate.
-   Each shows the change from last month.
+   - **Pipeline Value:** the total value of open deals and how many there are. Its percentage compares the value of deals created this month with the value of deals created last month.
+   - **Won This Month:** the value and number of deals won this month. Its percentage compares that value with last month's.
+   - **Conversion Rate:** this month's win rate (deals won out of deals won or lost this month). The change beside it is in percentage points against last month's rate.
 3. **Today's Priorities:** the eight open deals that most need attention, ranked by a score. A deal scores higher when:
    - its expected close date is within seven days, or has passed;
    - nobody has been in touch for 7 days or more (14 or more, or never, counts as going cold);
@@ -297,7 +296,7 @@ The menu item is **Customers**; the page itself is headed **Customer HQ**. When 
 Outreach is for working a large list of prospects: bring the list in, slice it, release it to the team in batches, and work it one lead at a time. It has five tabs: **Leads**, **Queue**, **Replies** (business app only), **Campaigns** and **Import**.
 
 #### Leads
-- **Grid (the default):** one line per lead, so 20 or more fit on a large screen. Lead, Score, Company, Email and Status are always shown; Phone, Title and Website are on until you turn them off. **Columns** adds Type, State, City, Seen on site, Platform, Deadline, Account tier, Email kind, Owner, Campaign step, Next due, Last contact, Touches, Tags and Source (the details that came with an import). The tick box and Lead column stay put while you scroll sideways; long text is cut short, and hovering shows it in full. Click Lead, Score, Company, Next due, Last contact or Touches to sort.
+- **Grid (the default):** one line per lead, so 20 or more fit on a large screen. Lead, Score, Company, Email and Status are always shown; Phone, Title and Website are on until you turn them off. **Columns** adds Type, State, City, Seen on site, Platform, Deadline, Account tier, Email kind, Owner (business app only), Campaign step, Next due, Last contact, Touches, Tags and Source (the details that came with an import). The tick box and Lead column stay put while you scroll sideways; long text is cut short, and hovering shows it in full. Click Lead, Score, Company, Next due, Last contact or Touches to sort.
 - **Change Status or Owner in the grid:** click the cell, pick from the list, and it is saved. The usual rules apply: you can take a lead yourself, but only an admin can give it to someone else; if the change is not allowed, the message says why and the cell goes back. Do-not-contact leads can't be changed here.
 - **Grid or List:** the switch beside the search box goes back to the earlier list (with the tags and last contact under each name). Phones and narrow windows always get the list. Your choice, your columns and whether the filters are open are remembered on this device only.
 - **Filters** (behind the **Filters** button in the grid, which shows how many are on) with a live count beside each option: never contacted, has email / phone / LinkedIn, owner, lead status, lists and tags. Click a tag to require it; use the small × beside it to leave those leads out. Filters in use show as chips above the grid either way.
@@ -305,12 +304,13 @@ Outreach is for working a large list of prospects: bring the list in, slice it, 
 - **Search** matches the start of any word in the name, company, email or title.
 - **Saved views:** once filters are applied, choose **Save this view** and name it. It appears as a chip above the table and can be used as a campaign's audience. The filters also live in the page link, so a view can be bookmarked or shared.
 - **Bulk changes:** tick leads (or tick the heading box, then **Select all N that match**) to assign an owner, share leads evenly across the team, add or remove a tag, add to a list or campaign, set the status, or mark do not contact. Changes to more than 25 leads ask for confirmation first.
+- **What members can change in bulk (business app):** members can change up to 200 leads at once and can assign leads only to themselves. Admins and owners can change more at once, assign leads to other people (including **Share evenly**), add leads to a campaign in bulk, and take a lead off do not contact. If a change isn't allowed, the message says why.
 
 #### Queue
 The Queue lists the touches due for you today, oldest first, one lead at a time.
 - The lead's details, extra fields and earlier touches are on one side; the step and its filled-in message are on the other. Edit the message before sending if you want to personalise it.
 - **Email steps:** in the business app, once you have connected your mailbox (**Connect a mailbox**), the lead's owner reads the email and clicks **Approve and schedule**. NEXUS sends it from that mailbox at its next free time, weekdays 8am to 1pm Eastern, and adds the opt-out line and postal address. Only the lead's owner can approve. **Open in my own email instead** is always there. Without a connected mailbox, or on the demo, the button opens your email program with the subject and body filled in.
-- **Call steps** dial the number; **LinkedIn steps** open the profile.
+- **Call steps** dial the number. **LinkedIn steps** show **Open LinkedIn profile** when the lead has a saved profile, or **Find on LinkedIn** (a LinkedIn search for the name and company) when not, plus **Copy message** so you can paste the message there.
 - Then choose what happened. **Sent**, **No answer**, **Left voicemail** and **Spoke, follow up** move the lead to the next step. **Replied**, **Interested**, **Meeting booked**, **Not interested** and **Wrong person or bad details** stop the sequence and set the lead's status. Every outcome is saved to the Chronicle.
 - `Alt` + `1`–`9` picks an outcome from the keyboard, in the order shown.
 - **Skip until tomorrow**, **Skip a week** and **Do not contact** are below the outcomes.
@@ -319,7 +319,7 @@ The Queue lists the touches due for you today, oldest first, one lead at a time.
 Leads with no owner appear in everyone's queue, so assign owners before releasing a wave to a team. The Briefing shows a card when you have outreach touches due today.
 
 #### Replies (business app)
-Replies to emails sent from NEXUS appear here, oldest first, for the person whose mailbox received them. Read the reply, change its category if needed, and answer it with **Send answer**, set a reminder date, or mark the lead never to be contacted again.
+Replies to emails sent from NEXUS appear here, oldest first. Members see the replies that reached their own mailbox; admins and owners see everyone's. Only the person whose mailbox received a reply can answer it. Read the reply, change its category if needed, and answer it with **Send answer**, set a reminder date, or mark the lead never to be contacted again.
 
 #### Campaigns
 A campaign is a sequence of touches for a group of leads.
@@ -352,7 +352,7 @@ These three actions are available across the app: on contacts, companies, deals,
 3. Click **Send on WhatsApp**. WhatsApp opens (the app on a phone, WhatsApp Web on a computer) with that person's chat and your message ready. Tap send there.
 4. A copy is saved to the Chronicle as a WhatsApp entry against the person and deal. If you didn't send it after all, use **Undo** in the toast.
 
-**Email** opens your mail app with the same text, and **Copy** copies it for any other channel. If the person has no phone number, NEXUS tells you and offers Email or Copy instead.
+**Copy** copies the message for any other channel. **Email**, shown only when the person has an email address, opens your mail app with the same text. If the person has no phone number, **Send on WhatsApp** is greyed out and a note says they have no phone number yet, with **Add phone number** to fill it in.
 
 #### Call Someone
 ![Call options](./screenshots/call-options.png)
@@ -481,7 +481,7 @@ It's safe to import the same file again after fixing the problem rows. Rows that
 4. For big loads, split the work into several files (for example, contacts first, then deals). Each file is previewed on its own, so problems are easier to fix.
 5. Choose **Import from Excel**, check the preview, fix any listed rows in the file if needed, and choose **Import N changes**. Teammates see the new records on their next sync.
 
-**Very large workspaces:** once a business workspace holds more than 5,000 leads, Excel import is turned off there. NEXUS says so and points you to **Outreach ➔ Import**, which checks for existing leads on the server.
+**Large workspaces:** in a large business workspace (more than about 5,000 leads by default), Excel import is turned off. NEXUS says so and points you to **Outreach ➔ Import**, which checks for existing leads on the server.
 
 **On the demo**, data stays in this browser, which has limited room. Use the business app for large amounts of data.
 
