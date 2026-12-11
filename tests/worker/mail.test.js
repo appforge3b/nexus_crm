@@ -76,7 +76,9 @@ function fakeGmail() {
   };
   return gmail;
 }
-const run = (gmail, at, mode = 'live') => runMailJobs({ ...env, MAIL_MODE: mode }, { fetch: gmail.fetch, now: new Date(at) });
+/** mode is a MAIL_MODE, or extra settings such as { MAIL_MODE: 'live', APP_ENV: 'staging' }. */
+const modeEnv = (mode) => (typeof mode === 'string' ? { MAIL_MODE: mode } : mode);
+const run = (gmail, at, mode = 'live') => runMailJobs({ ...env, ...modeEnv(mode) }, { fetch: gmail.fetch, now: new Date(at) });
 const dueTime = async (id) => new Date(Date.parse((await message(id)).scheduled_for) + 60_000).toISOString();
 
 describe('approving an email', () => {
@@ -182,6 +184,19 @@ describe('the sending job', () => {
     expect(gmail.sent).toHaveLength(0);
     expect((await message(id)).status).toBe('dry_run');
     expect((await record('contacts', 'c1')).outreach.camp1.step).toBe(0);
+  });
+
+  it('never sends on staging, even when MAIL_MODE says live', async () => {
+    const { rep } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const gmail = fakeGmail();
+    expect(await run(gmail, await dueTime(id), { MAIL_MODE: 'live', APP_ENV: 'staging' })).toMatchObject({ sent: 0, dryRun: 1 });
+    expect(gmail.sent).toHaveLength(0);
+    expect((await message(id)).status).toBe('dry_run');
+
+    const state = (bindings) => handleRequest(new Request(`${ORIGIN}/api/mail`, { headers: { cookie: rep } }), { ...env, ...bindings }).then((r) => r.json());
+    expect((await state({ MAIL_MODE: 'live', APP_ENV: 'staging' })).live).toBe(false);
+    expect((await state({ MAIL_MODE: 'live' })).live).toBe(true);
   });
 
   it('sends a due email once, moves the lead to the next step and records the touch', async () => {

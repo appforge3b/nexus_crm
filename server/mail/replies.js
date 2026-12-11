@@ -1,3 +1,4 @@
+import { mailIsLive } from '../app-env.js';
 import { HttpError, json, readJson } from '../http.js';
 import { decryptText, newId } from '../crypto.js';
 import { tenantRepo } from '../repo.js';
@@ -150,7 +151,7 @@ export async function listReplies(ctx) {
   const handled = ctx.url.searchParams.get('status') === 'handled';
   const { results } = await listQuery(ctx,
     handled ? `r.status = 'handled' ORDER BY r.handled_at DESC LIMIT ${LIST_LIMIT}` : `r.status = 'open' ORDER BY r.received_at LIMIT ${LIST_LIMIT}`, []);
-  return json({ replies: results.map((row) => listItem(row, ctx.auth.user.id)), live: ctx.env.MAIL_MODE === 'live' });
+  return json({ replies: results.map((row) => listItem(row, ctx.auth.user.id)), live: mailIsLive(ctx.env) });
 }
 
 async function setLeadStatus(ctx, reply, leadStatus) {
@@ -233,7 +234,7 @@ export async function answerReply(ctx) {
   const claimed = await db.prepare("UPDATE mail_replies SET answer_status = 'sending' WHERE id = ?1 AND answer_status IS NULL").bind(reply.id).run();
   if (!claimed.meta.changes) throw new HttpError(409, 'already_answered', 'This reply has already been answered');
 
-  const live = env.MAIL_MODE === 'live';
+  const live = mailIsLive(env);
   let gmailId = null;
   if (live) {
     try {
