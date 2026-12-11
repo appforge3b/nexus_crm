@@ -10,6 +10,13 @@
  *  - Accessibility ranking signals (overlay widgets, PDF intake/referral forms, imgs without alt, unlabelled fields, missing html lang)
  *
  * Results are saved incrementally to data/national_504/crawl_cache.json.
+ *
+ *   node scripts/prospecting/crawl_signals.mjs [concurrency]
+ *   node scripts/prospecting/crawl_signals.mjs --credits [concurrency]
+ *
+ * `--credits` (opt-in) fetches only each provider site's home page and records the footer credit ("Website by …",
+ * "Designed by …") in data/national_504/credits_cache.json, so agencies can be ranked by the at-risk client sites
+ * they built. It never reads or writes the crawl cache, and the default run is unchanged.
  */
 
 import { existsSync } from 'node:fs';
@@ -22,10 +29,13 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DATA_DIR = join(ROOT, 'data', 'national_504');
 const WEBSITES_CACHE = join(DATA_DIR, 'websites_cache.json');
 const CRAWL_CACHE = join(DATA_DIR, 'crawl_cache.json');
+const CREDITS_CACHE = join(DATA_DIR, 'credits_cache.json');
 // Optional: an earlier cms-cache.json, used only as a fallback email source.
 const V1_CMS_CACHE = process.env.V1_CMS_CACHE || '';
 
-const CONCURRENCY = Number(process.argv[2] || 20);
+const CLI_ARGS = process.argv.slice(2);
+const CREDITS_MODE = CLI_ARGS.includes('--credits');
+const CONCURRENCY = Number(CLI_ARGS.find((arg) => /^\d+$/.test(arg)) || 20);
 const TIMEOUT_MS = 12000;
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 
@@ -102,6 +112,94 @@ function classifyPlatform(body, headers) {
   if (/__VIEWSTATE|\.aspx\b/i.test(body) || /asp\.net/i.test(powered)) return 'ASP.NET';
   if (/php/i.test(powered) || /\.php\b/i.test(body)) return 'PHP (custom)';
   return 'unknown';
+}
+
+/* ───────────── Footer credits (--credits) ───────────── */
+
+// Builders, CMSs, themes, hosts, tools and template platforms that sites credit in their footers: never an agency.
+const NOT_AGENCIES = /\b(wordpress|wp engine|wpengine|wix|squarespace|godaddy|go daddy|weebly|shopify|webflow|duda|joomla|drupal|elementor|divi|elegant themes|genesis|studiopress|astra|generatepress|oceanwp|avada|themeforest|themefusion|bluehost|hostgator|siteground|hostinger|dreamhost|ionos|namecheap|cloudflare|google|blogger|jimdo|strikingly|site123|yola|hubspot|mailchimp|constant contact|vimeo|youtube|facebook|instagram|jquery|bootstrap|netlify|vercel|github|ghost|tumblr|carrd|showit|zyro|webnode|network solutions|prosites|officite|pbhs|nexhealth|solutionreach|doctor multimedia|practice builders)\b/i;
+const CREDIT_VERB = "(?:web\\s*site|web|site|website design|web design|design(?:ed)?|develop(?:ed|ment)|built|created|made(?: with love)?|crafted|powered|hosted|maintained|marketing)"
+  + "(?:\\s+(?:and|&|\\+)\\s+(?:design(?:ed)?|develop(?:ed|ment)|hosted|maintained|marketing|built))?";
+const CREDIT = new RegExp(`\\b${CREDIT_VERB}\\s+by\\s*:?\\s*(?:\\[\\[A:([^|\\]]*)\\|([^\\]]*)\\]\\]|([A-Z0-9][\\w&.'’-]*(?:\\s+(?:[A-Z0-9&][\\w&.'’-]*|of|and|the)){0,5}))`, 'gi');
+
+const decodeEntities = (value) => String(value ?? '').replace(/&amp;/gi, '&').replace(/&nbsp;|&#160;/gi, ' ')
+  .replace(/&#8217;|&rsquo;|&#0?39;/gi, "'").replace(/&quot;/gi, '"').replace(/&copy;|&#169;/gi, '©');
+
+/** The part of a page a credit lives in: every <footer>, else anything marked footer, copyright or credit, else the last fifth. */
+export function footerHtml(html) {
+  const page = String(html ?? '');
+  const footers = [...page.matchAll(/<footer\b[\s\S]*?<\/footer>/gi)];
+  if (footers.length) return footers.map((match) => match[0]).join('\n');
+  const marked = /<(div|section|p|span)\b[^>]*(id|class)=["'][^"']*(footer|copyright|credit|colophon|site-info)[^"']*["'][\s\S]*$/i.exec(page);
+  if (marked) return marked[0];
+  return page.slice(Math.floor(page.length * 0.8));
+}
+
+const hostOf = (link) => {
+  try {
+    return /^https?:/i.test(link) ? new URL(link).hostname.toLowerCase().replace(/^www\./, '') : '';
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * The agency a site credits in its footer ("Website by Acme Digital", "Designed & developed by <a href=…>Acme</a>"),
+ * as `{ agency, link, phrase }`, or null. Platforms and hosts ("Powered by WordPress") and the site itself are ignored.
+ */
+export function footerCredit(html, siteDomain = '') {
+  const own = String(siteDomain).toLowerCase().replace(/^www\./, '');
+  const flat = decodeEntities(footerHtml(html)
+    .replace(/<(script|style|noscript|svg)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<a\b[^>]*?href=["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href, inner) => ` [[A:${href.replace(/[|\]]/g, '')}|${inner.replace(/<[^>]+>/g, ' ').replace(/[|\]]/g, '').replace(/\s+/g, ' ').trim()}]] `)
+    .replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
+  for (const match of flat.matchAll(CREDIT)) {
+    const link = (match[1] || '').trim();
+    const agency = (match[2] || match[3] || '').replace(/[\s.,;:!|©-]+$/, '').replace(/^[\s.,;:]+/, '').trim();
+    if (!agency || agency.length < 2 || agency.length > 80) continue;
+    const host = hostOf(link);
+    if (NOT_AGENCIES.test(agency) || NOT_AGENCIES.test(host)) continue;
+    if (own && host && (host === own || host.endsWith(`.${own}`))) continue;
+    if (/^(the|our|us|a|an|me|you|this|clicking|using|continuing)$/i.test(agency)) continue;
+    return { agency, link: host ? link : '', phrase: match[0].replace(/\[\[A:[^|]*\|([^\]]*)\]\]/g, '$1').trim().slice(0, 160) };
+  }
+  return null;
+}
+
+async function creditFor(domain, url) {
+  const { res, body } = await fetchPage(url);
+  const checked = new Date().toISOString().slice(0, 10);
+  if (!res.ok) return { status: 'error', http: res.status, checked };
+  return { status: 'ok', final_url: res.url, credit: footerCredit(body, domain), checked };
+}
+
+/** --credits: the home page of every verified provider site, its footer credit only, in its own cache file. */
+async function creditsMain() {
+  const webCache = JSON.parse(await readFile(WEBSITES_CACHE, 'utf8'));
+  const cache = existsSync(CREDITS_CACHE) ? JSON.parse(await readFile(CREDITS_CACHE, 'utf8')) : {};
+  const domainMap = new Map();
+  for (const v of Object.values(webCache)) {
+    if (!v?.url) continue;
+    const d = domainOf(v.url);
+    if (d && !domainMap.has(d)) domainMap.set(d, v.url);
+  }
+  const todo = [...domainMap.entries()].filter(([d]) => !cache[d] || cache[d].status === 'error');
+  console.log(`Unique verified domains: ${domainMap.size}. Home pages to check for a footer credit: ${todo.length} (concurrency=${CONCURRENCY})`);
+  let done = 0;
+  const queue = [...todo];
+  await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
+    while (queue.length) {
+      const [domain, url] = queue.shift();
+      cache[domain] = await creditFor(domain, url).catch(() => ({ status: 'error', checked: new Date().toISOString().slice(0, 10) }));
+      if (++done % 100 === 0) {
+        console.log(`  checked ${done}/${todo.length}`);
+        await atomicSave(CREDITS_CACHE, cache);
+      }
+    }
+  }));
+  await atomicSave(CREDITS_CACHE, cache);
+  const credited = Object.values(cache).filter((entry) => entry?.credit).length;
+  console.log(`Done. Checked ${done} home pages. Sites with a footer credit: ${credited}/${Object.keys(cache).length}. Saved to ${CREDITS_CACHE}`);
 }
 
 function extractEmails(body, domain) {
@@ -269,4 +367,4 @@ async function main() {
   console.log(`Done. Crawled ${done} domains. Domains with published email: ${withEmail}/${domainMap.size}`);
 }
 
-main();
+if (import.meta.url === `file://${process.argv[1]}`) (CREDITS_MODE ? creditsMain() : main());
