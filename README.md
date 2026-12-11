@@ -8,7 +8,8 @@ NEXUS is an ultra-fast, zero-runtime-dependency sales command center built with 
 
 ## 🌟 Table of Contents
 - [Executive Overview](#executive-overview)
-- [📖 Enterprise User Operations Guide](docs/USER_GUIDE.md) *(Step-by-step setup, workflows, and visual screenshots)*
+- [📖 User Guide](docs/USER_GUIDE.md) *(for team members: settings, daily workflow, shortcuts, backups and Excel)*
+- [🛠️ Operator Guide](docs/OPERATOR_GUIDE.md) *(for super admins and workspace owners: the two sites, creating workspaces, data from before sign-in)*
 - [Key Business Scenarios](#key-business-scenarios)
 - [Feature Walkthrough](#feature-walkthrough)
 - [Technical Architecture](#technical-architecture)
