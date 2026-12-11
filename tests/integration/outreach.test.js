@@ -27,6 +27,8 @@ describe('outreach leads in a local workspace', () => {
       zed: add('Zed Plumbing', { company: 'Zed Plumbing', doNotContact: true }),
     };
     app.store.create('activities', { type: 'call', status: 'done', contactId: people.oaks.id, dealId: null, title: 'Intro call', date: at(2026, 10, 19, 10).toISOString() });
+    // The grid is the default; these tests cover the list, which stays one click away.
+    click('[data-action="lead-view-mode"][data-id="list"]');
   });
 
   afterEach(() => vi.useRealTimers());
@@ -205,6 +207,8 @@ describe('outreach leads in a cloud workspace', () => {
         return { updated: 20551, cursor: 5 };
       },
     });
+    // List mode, as the rest of this test reads the list's filter panel and owner column.
+    click('[data-action="lead-view-mode"][data-id="list"]');
     expect(names()).toEqual(['1 800 Striper (office)', '101 Market (office)']);
     expect(total()).toBe('20,551 leads');
     expect(queries[0]).toMatchObject({ f: '{}', sort: 'name', dir: 'asc', limit: '100' });
@@ -281,6 +285,8 @@ describe('saved views and lists', () => {
     for (const [name, tags] of [['Alpha Dental', [tag.id]], ['Beta Roofing', []], ['Gamma Law', [tag.id]]]) {
       app.store.create('contacts', { name, email: '', phone: '', company: name, tags, status: 'prospect' });
     }
+    // These run in the grid (the default), with its filter panel opened.
+    click('[data-action="lead-toggle-filters"]');
   });
 
   it('saves the current filters as a named view, reopens it later, and deletes it', () => {

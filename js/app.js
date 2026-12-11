@@ -157,6 +157,7 @@ export function createApp({
     navigate: (hash) => go(hash),
     now: () => now(),
     openDeal: (contactId) => { openModal({ type: 'deal', preset: { contactId } }); render(); },
+    storage,
   });
 
   function context() {
@@ -2654,7 +2655,15 @@ export function createApp({
     stopPrevious();
     alive = true;
     const onHash = () => render();
+    // The Leads grid falls back to the list below 768 px: redraw when the window crosses that width.
+    let wide = window.innerWidth >= 768;
+    const onResize = () => {
+      if ((window.innerWidth >= 768) === wide) return;
+      wide = !wide;
+      render();
+    };
     window.addEventListener('hashchange', onHash);
+    window.addEventListener('resize', onResize);
     window.addEventListener('keydown', onKey);
     root.addEventListener('click', onClick);
     root.addEventListener('input', onInput);
@@ -2681,6 +2690,7 @@ export function createApp({
       window.removeEventListener('blur', onAway);
       window.removeEventListener('focus', onBack);
       window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('resize', onResize);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);

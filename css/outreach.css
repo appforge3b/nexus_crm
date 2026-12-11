@@ -1072,6 +1072,206 @@ th[aria-sort="descending"] .sort-btn {
   text-align: center;
 }
 
+/* ───────────── Leads grid: one line per lead, frozen select and Lead columns ───────────── */
+
+.lead-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 12px;
+}
+
+.lead-toolbar h1 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.lead-toolbar [data-lead-total] {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.lead-toolbar .search-box {
+  flex: 1 1 220px;
+  max-width: 360px;
+  margin-left: auto;
+}
+
+.lead-header-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.lead-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lead-tools .count {
+  display: inline-grid;
+  min-width: 18px;
+  height: 18px;
+  place-items: center;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-primary);
+  color: #fff;
+  font-size: 11px;
+}
+
+.view-toggle button {
+  height: 32px;
+  font-size: 13px;
+}
+
+.lead-layout[data-filters="closed"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.column-picker {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  background: var(--bg-glass);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md, 12px);
+}
+
+.column-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px 14px;
+  font-size: 13px;
+}
+
+.column-options label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.column-picker-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.lead-grid-wrap {
+  max-height: calc(100vh - 150px);
+  overflow: auto;
+}
+
+.lead-table[data-density="grid"] {
+  table-layout: fixed;
+  font-size: 12.5px;
+}
+
+/* 27 px plus the 1 px bottom border: 28 px a row. */
+.lead-table[data-density="grid"] th,
+.lead-table[data-density="grid"] td {
+  height: 27px;
+  padding: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 26px;
+}
+
+.lead-table[data-density="grid"] th {
+  z-index: 2;
+  height: 30px;
+  background: var(--bg-surface);
+}
+
+.lead-table[data-density="grid"] td.frozen,
+.lead-table[data-density="grid"] th.frozen {
+  position: sticky;
+  z-index: 1;
+  background: var(--bg-surface);
+}
+
+.lead-table[data-density="grid"] th.frozen {
+  z-index: 3;
+}
+
+.lead-table[data-density="grid"] .col-check.frozen {
+  left: 0;
+}
+
+.lead-table[data-density="grid"] .col-name.frozen {
+  left: 34px;
+  border-right: 1px solid var(--glass-border);
+}
+
+.lead-table[data-density="grid"] tr[data-selected="true"] td.frozen {
+  background: #1b1b3a;
+}
+
+.lead-table[data-density="grid"] .lead-name {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lead-table[data-density="grid"] .col-company {
+  max-width: none;
+}
+
+.lead-table[data-density="grid"] td > span,
+.lead-table[data-density="grid"] td > a {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lead-table[data-density="grid"] td > a {
+  color: var(--accent-soft);
+}
+
+.lead-table[data-density="grid"] .lead-status {
+  height: 20px;
+  font-size: 10.5px;
+}
+
+.lead-table[data-density="grid"] .col-score {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.cell-edit {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cell-edit:hover,
+.cell-edit:focus-visible {
+  outline: 1px dashed var(--glass-border-hover);
+  outline-offset: -2px;
+}
+
+.lead-table[data-density="grid"] select {
+  width: 100%;
+  height: 24px;
+  font-size: 12px;
+}
+
 @media (max-width: 1023px) {
   .lead-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -1082,8 +1282,8 @@ th[aria-sort="descending"] .sort-btn {
     max-height: 260px;
   }
 
-  .lead-table .col-tags,
-  .lead-table .col-reach {
+  .lead-table:not([data-density="grid"]) .col-tags,
+  .lead-table:not([data-density="grid"]) .col-reach {
     display: none;
   }
 }

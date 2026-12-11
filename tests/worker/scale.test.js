@@ -49,6 +49,12 @@ describe('a large workspace', () => {
 
     const first = await timed('first page by name', 1500, () => get('/api/leads?limit=100'));
     expect(first.total).toBe(CONTACTS);
+    // The grid's extra columns: fields, website and campaign step for the page's 100 rows, inside the same limit.
+    const rich = await timed('first page by name with extras', 1500, () => get('/api/leads?limit=100&extras=1'));
+    expect(rich.rows).toHaveLength(100);
+    expect(rich.rows[0]).toHaveProperty('fields');
+    const later = await timed('a later page with extras', 1500, () => get('/api/leads?limit=100&offset=19900&extras=1'));
+    expect(later.rows).toHaveLength(100);
     const tagged = await timed('filter by two tags', 1500, () => get(`/api/leads?f=${f({ tagsAll: ['tx', 'agency'] })}`));
     expect(tagged.total).toBe(CONTACTS / 4);
     const never = await timed('never touched, sorted by company', 1500, () => get(`/api/leads?f=${f({ touched: 'never' })}&sort=company`));
