@@ -37,5 +37,5 @@ MAIL_MODE = "dry-run"
 [[env.staging.d1_databases]]
 binding = "DB"
 database_name = "nexus-scrm-staging"
-# Paste the same id as in the root wrangler.toml [env.preview] block.
-database_id = "PASTE-NEXUS-SCRM-STAGING-DATABASE-ID-HERE"
+# The same id as in the root wrangler.toml [env.preview] block.
+database_id = "2a732d77-d186-4e50-9b5d-63331891e942"

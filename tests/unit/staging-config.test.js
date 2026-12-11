@@ -10,7 +10,9 @@ const jobs = read('jobs/wrangler.toml');
 const scripts = JSON.parse(read('package.json')).scripts;
 const PRODUCTION_ID = 'ccc3289e-2943-4021-a611-7beb94122321';
 const STAGING_ID = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0';
-const withId = (text, id) => text.replace('PASTE-NEXUS-SCRM-STAGING-DATABASE-ID-HERE', id);
+const PLACEHOLDER = 'PASTE-NEXUS-SCRM-STAGING-DATABASE-ID-HERE';
+/** Swaps the staging database id, whatever the files hold today, so these tests do not depend on the real one. */
+const withId = (text, id) => text.replace(/(database_name = "nexus-scrm-staging"[^]*?database_id = ")[^"]*"/, `$1${id}"`);
 
 describe('staging environment marker', () => {
   it('sends real email only when MAIL_MODE is live and this is not staging', () => {
@@ -27,9 +29,13 @@ describe('staging environment marker', () => {
 
 describe('staging deploy check', () => {
   it('refuses while the database id is still the placeholder', () => {
-    const problems = checkStagingConfig({ pages, jobs });
+    const problems = checkStagingConfig({ pages: withId(pages, PLACEHOLDER), jobs: withId(jobs, PLACEHOLDER) });
     expect(problems).toHaveLength(2);
     expect(problems.join('\n')).toMatch(/still the placeholder.*npx wrangler d1 create nexus-scrm-staging/);
+  });
+
+  it('accepts the committed config: staging has its own real database id', () => {
+    expect(checkStagingConfig({ pages, jobs })).toEqual([]);
   });
 
   it('allows the deploy once the same real id is pasted in both files', () => {

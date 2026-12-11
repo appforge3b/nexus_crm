@@ -24,7 +24,7 @@ MAIL_MODE = "dry-run"
 [[env.preview.d1_databases]]
 binding = "DB"
 database_name = "nexus-scrm-staging"
-# One-time setup: run `npx wrangler d1 create nexus-scrm-staging` and paste the id it prints here, and in
-# jobs/wrangler.toml. scripts/check-staging-config.mjs refuses every staging deploy while this placeholder is here.
-database_id = "PASTE-NEXUS-SCRM-STAGING-DATABASE-ID-HERE"
+# The id of nexus-scrm-staging (created 11 Dec 2026). jobs/wrangler.toml must hold the same one.
+# scripts/check-staging-config.mjs refuses every staging deploy if this is missing, differs, or is production's.
+database_id = "2a732d77-d186-4e50-9b5d-63331891e942"
 migrations_dir = "migrations"

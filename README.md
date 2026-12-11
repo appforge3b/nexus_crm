@@ -265,7 +265,7 @@ Staging is a second copy of the business app: the same Pages project deployed to
 
 - **It never sends email.** Both the site and the job set `APP_ENV = "staging"` in their Wrangler config. Whenever `APP_ENV` is `"staging"`, NEXUS treats mail as test mode, whatever `MAIL_MODE` says (`server/app-env.js`). Approved emails and answers are recorded as test sends.
 - **It says so on every page.** `/api/me` returns `environment: "staging"` there, and the app shows a "Staging: test data, nothing is sent" banner above everything and puts "Staging" in the tab title. Production does not return the field and shows no banner.
-- **It cannot reach the production database by mistake.** `wrangler.toml` binds the database for every non-production branch deploy (Pages calls these "preview" deployments) in `[env.preview]`, and `jobs/wrangler.toml` does the same in `[env.staging]`. Until the real id is pasted in, both hold the placeholder `PASTE-NEXUS-SCRM-STAGING-DATABASE-ID-HERE`, and `npm run check:staging` (run first by every staging command) refuses to go on. It also refuses the production id, two different ids in the two files, or a missing `APP_ENV`.
+- **It cannot reach the production database by mistake.** `wrangler.toml` binds the database for every non-production branch deploy (Pages calls these "preview" deployments) in `[env.preview]`, and `jobs/wrangler.toml` does the same in `[env.staging]`. `npm run check:staging` (run first by every staging command) refuses to go on if either id is missing or not a D1 id, is the production id, differs between the two files, or if `APP_ENV` is missing.
 - **Every preview deploy uses staging.** Pages has no per-branch settings, so any deploy to a branch other than `main` gets the `[env.preview]` block, the staging database and the banner. Before this setup, such a deploy would have used the production database.
 
 **Commands**
@@ -276,7 +276,7 @@ npm run db:migrate:staging    # check, then apply migrations to nexus-scrm-stagi
 ```
 
 **One-time setup (run once by the owner, signed in to Wrangler)**
-1. **Create the database** and paste the `database_id` it prints into **both** `wrangler.toml` (`[[env.preview.d1_databases]]`) and `jobs/wrangler.toml` (`[[env.staging.d1_databases]]`), replacing the placeholder. Then check it:
+1. **Create the database** (done on 11 Dec 2026; its id is already in both files). If it is ever recreated, paste the new `database_id` into **both** `wrangler.toml` (`[[env.preview.d1_databases]]`) and `jobs/wrangler.toml` (`[[env.staging.d1_databases]]`). Then check it:
    ```bash
    npx wrangler d1 create nexus-scrm-staging
    npm run check:staging
