@@ -17,3 +17,25 @@ MAIL_MODE = "dry-run"
 binding = "DB"
 database_name = "nexus-scrm"
 database_id = "ccc3289e-2943-4021-a611-7beb94122321"
+
+# ── Staging ────────────────────────────────────────────────────────────────────────────────────────────
+# nexus-jobs-staging: the same job on the same timer, against the staging database only.
+# Deploy with `npm run deploy:jobs:staging`. Secrets (set once with
+# `wrangler secret put --config jobs/wrangler.toml --env staging <NAME>`): MAILBOX_KEY, GMAIL_CLIENT_ID,
+# GMAIL_CLIENT_SECRET (the same values as on the staging site, not production's MAILBOX_KEY).
+# Workers do not inherit vars, bindings or triggers into an environment, so all three are repeated here.
+[env.staging]
+name = "nexus-jobs-staging"
+
+[env.staging.triggers]
+crons = ["*/5 * * * *"]
+
+[env.staging.vars]
+APP_ENV = "staging"
+MAIL_MODE = "dry-run"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "nexus-scrm-staging"
+# Paste the same id as in the root wrangler.toml [env.preview] block.
+database_id = "PASTE-NEXUS-SCRM-STAGING-DATABASE-ID-HERE"
