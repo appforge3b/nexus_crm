@@ -14,7 +14,7 @@ NEXUS is an ultra-fast, zero-runtime-dependency sales command center built with 
 - [Technical Architecture](#technical-architecture)
 - [Data Storage & Isolation](#data-storage--isolation)
 - [Multi-Tenant Workspaces & Google Sign-In](#multi-tenant-workspaces--google-sign-in)
-- [Deployment & Environments](#deployment--environments)
+- [Deployment & Environments](#deployment--environments) *(including [Staging](#staging))*
 - [Migrating the Original scrm Data](#migrating-the-original-scrm-data)
 - [Local Development & Testing](#local-development--testing)
 - [Secret & Config Management (Infisical)](#secret--config-management-infisical)
@@ -223,13 +223,17 @@ At `/admin`, a super admin creates a tenant (company name, optional tenant ID, a
 
 ## 🚀 Deployment & Environments
 
-NEXUS CRM is deployed on Cloudflare Pages across two independent projects:
+NEXUS CRM is deployed on Cloudflare Pages across two projects. The business app project has a production copy and a staging copy, each with its own database and its own sending job:
 
-| Environment | Purpose | URL | Cloudflare Project |
-|---|---|---|---|
-| **Demo Instance** | Showcase / Testing (Seeded, static only) | [https://crm.snilld.in](https://crm.snilld.in) | `nexus-crm` |
-| **Business App** | Multi-tenant production (Google sign-in, D1) | [https://scrm.snilld.in](https://scrm.snilld.in) | `nexus-scrm` |
-| **Staging Preview** | Direct Pages edge deploy | [https://nexus-scrm.pages.dev](https://nexus-scrm.pages.dev) | `nexus-scrm` |
+| Environment | Purpose | URL | Cloudflare Project | Database | Sending job |
+|---|---|---|---|---|---|
+| **Demo Instance** | Showcase (seeded, static only) | [https://crm.snilld.in](https://crm.snilld.in) | `nexus-crm` | none (browser only) | none |
+| **Business App** | Multi-tenant production (Google sign-in, D1) | [https://scrm.snilld.in](https://scrm.snilld.in) | `nexus-scrm` (branch `main`) | `nexus-scrm` | `nexus-jobs` |
+| **Staging** | Try changes and migrations before production. Test data, never sends email | [https://staging.nexus-scrm.pages.dev](https://staging.nexus-scrm.pages.dev) | `nexus-scrm` (branch `staging`) | `nexus-scrm-staging` | `nexus-jobs-staging` |
+
+`https://nexus-scrm.pages.dev` is the same production deployment as `scrm.snilld.in`, on the same database. It is not a staging copy.
+
+**Working rule: staging first, then production.** Deploy every change with `npm run deploy:staging`, try it on the staging address (with its migrations), and only then run `npm run deploy:scrm`.
 
 ### Cloudflare DNS Configuration
 Both instances are managed under the `snilld.in` zone on Cloudflare:
@@ -254,6 +258,54 @@ Both instances are managed under the `snilld.in` zone on Cloudflare:
    ```
    Never set `DEV_LOGIN` in production. It is also ignored on any host other than `localhost`.
 4. **Deploy** with `npm run deploy:scrm`. It builds `dist/`, applies any new D1 migrations remotely, and deploys `dist/` with the Functions in `functions/`.
+
+### Staging
+
+Staging is a second copy of the business app: the same Pages project deployed to the branch `staging`, bound to its own database `nexus-scrm-staging`, with its own copy of the sending job, `nexus-jobs-staging`.
+
+- **It never sends email.** Both the site and the job set `APP_ENV = "staging"` in their Wrangler config. Whenever `APP_ENV` is `"staging"`, NEXUS treats mail as test mode, whatever `MAIL_MODE` says (`server/app-env.js`). Approved emails and answers are recorded as test sends.
+- **It says so on every page.** `/api/me` returns `environment: "staging"` there, and the app shows a "Staging: test data, nothing is sent" banner above everything and puts "Staging" in the tab title. Production does not return the field and shows no banner.
+- **It cannot reach the production database by mistake.** `wrangler.toml` binds the database for every non-production branch deploy (Pages calls these "preview" deployments) in `[env.preview]`, and `jobs/wrangler.toml` does the same in `[env.staging]`. `npm run check:staging` (run first by every staging command) refuses to go on if either id is missing or not a D1 id, is the production id, differs between the two files, or if `APP_ENV` is missing.
+- **Every preview deploy uses staging.** Pages has no per-branch settings, so any deploy to a branch other than `main` gets the `[env.preview]` block, the staging database and the banner. Before this setup, such a deploy would have used the production database.
+
+**Commands**
+```bash
+npm run deploy:staging        # check, build, apply migrations to nexus-scrm-staging only, deploy the "staging" branch
+npm run deploy:jobs:staging   # check, then deploy nexus-jobs-staging (same five-minute timer, staging database)
+npm run db:migrate:staging    # check, then apply migrations to nexus-scrm-staging only
+```
+
+**One-time setup (run once by the owner, signed in to Wrangler)**
+1. **Create the database** (done on 11 Dec 2026; its id is already in both files). If it is ever recreated, paste the new `database_id` into **both** `wrangler.toml` (`[[env.preview.d1_databases]]`) and `jobs/wrangler.toml` (`[[env.staging.d1_databases]]`). Then check it:
+   ```bash
+   npx wrangler d1 create nexus-scrm-staging
+   npm run check:staging
+   ```
+2. **Set the site's secrets for the preview environment.** `--env preview` is what makes them apply to the staging branch and not to production:
+   ```bash
+   npx wrangler pages secret put GOOGLE_CLIENT_ID --project-name nexus-scrm --env preview
+   npx wrangler pages secret put GOOGLE_CLIENT_SECRET --project-name nexus-scrm --env preview
+   npx wrangler pages secret put COOKIE_SECRET --project-name nexus-scrm --env preview
+   npx wrangler pages secret put SUPER_ADMIN_EMAILS --project-name nexus-scrm --env preview
+   npx wrangler pages secret put GMAIL_CLIENT_ID --project-name nexus-scrm --env preview
+   npx wrangler pages secret put GMAIL_CLIENT_SECRET --project-name nexus-scrm --env preview
+   npx wrangler pages secret put MAILBOX_KEY --project-name nexus-scrm --env preview
+   ```
+3. **Set the job's secrets** on `nexus-jobs-staging` (the same values as step 2):
+   ```bash
+   npx wrangler secret put MAILBOX_KEY --config jobs/wrangler.toml --env staging
+   npx wrangler secret put GMAIL_CLIENT_ID --config jobs/wrangler.toml --env staging
+   npx wrangler secret put GMAIL_CLIENT_SECRET --config jobs/wrangler.toml --env staging
+   ```
+   If Wrangler says the Worker does not exist yet, run `npm run deploy:jobs:staging` first and then set the secrets.
+4. **Use a different `COOKIE_SECRET` and `MAILBOX_KEY` from production** (for example `openssl rand -base64 48` for each). `COOKIE_SECRET` signs the sign-in cookies, so a separate one means a staging session can never be accepted by production. `MAILBOX_KEY` encrypts the mailbox tokens, so a separate one means tokens stored in staging cannot be read with the production key, and a key leaked from staging does not open production's mailboxes.
+5. **Add the redirect URIs in Google Cloud.** On the sign-in OAuth client: `https://staging.nexus-scrm.pages.dev/auth/callback`. On the Gmail OAuth client: `https://staging.nexus-scrm.pages.dev/auth/mail/callback`.
+6. **Deploy:**
+   ```bash
+   npm run deploy:staging
+   npm run deploy:jobs:staging
+   ```
+7. **Create the first tenant.** The staging database starts empty. A super admin (an address in the staging `SUPER_ADMIN_EMAILS`) signs in at `https://staging.nexus-scrm.pages.dev/admin` and creates a test company, then imports test data only.
 
 ---
 
@@ -367,8 +419,13 @@ npm run deploy
 # Deploy the business app (scrm.snilld.in): applies D1 migrations, then deploys with Functions
 npm run deploy:scrm
 
+# Deploy to staging first (staging.nexus-scrm.pages.dev, its own database, never sends email)
+npm run deploy:staging
+npm run deploy:jobs:staging
+
 # Apply database migrations on their own
 npm run db:migrate:local
+npm run db:migrate:staging
 npm run db:migrate:remote
 
 # Deploy to both instances simultaneously

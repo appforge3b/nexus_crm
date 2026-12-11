@@ -9,3 +9,22 @@ database_name = "nexus-scrm"
 # Replace with the id printed by `npx wrangler d1 create nexus-scrm` before the first remote deploy.
 database_id = "ccc3289e-2943-4021-a611-7beb94122321"
 migrations_dir = "migrations"
+
+# ── Staging ────────────────────────────────────────────────────────────────────────────────────────────
+# Every deploy to a branch other than the production branch (main) is a Pages "preview" deployment and uses this
+# block instead of the one above. `npm run deploy:staging` deploys the branch "staging": https://staging.nexus-scrm.pages.dev
+# Pages does not inherit bindings or vars into an environment, so both are repeated here in full.
+[env.preview]
+
+[env.preview.vars]
+# Marks this copy as staging: the app shows a banner, and mail is always test mode, whatever MAIL_MODE says.
+APP_ENV = "staging"
+MAIL_MODE = "dry-run"
+
+[[env.preview.d1_databases]]
+binding = "DB"
+database_name = "nexus-scrm-staging"
+# The id of nexus-scrm-staging (created 11 Dec 2026). jobs/wrangler.toml must hold the same one.
+# scripts/check-staging-config.mjs refuses every staging deploy if this is missing, differs, or is production's.
+database_id = "2a732d77-d186-4e50-9b5d-63331891e942"
+migrations_dir = "migrations"

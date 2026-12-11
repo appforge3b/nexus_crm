@@ -1,3 +1,4 @@
+import { isStaging } from './app-env.js';
 import { cleanFields, mergeStale } from './merge.js';
 import { HttpError, json, rawJson, readJson } from './http.js';
 import { newId } from './crypto.js';
@@ -66,6 +67,8 @@ export async function me(ctx) {
     superAdmin: auth.superAdmin,
     tenant: current ? tenantView(current, current.role) : null,
     memberships,
+    // Only the staging copy says so, and the app then shows a banner on every page. Production answers as before.
+    ...(isStaging(ctx.env) ? { environment: 'staging' } : {}),
   });
 }
 

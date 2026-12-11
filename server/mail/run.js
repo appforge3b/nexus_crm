@@ -1,3 +1,4 @@
+import { mailIsLive } from '../app-env.js';
 import { decryptText } from '../crypto.js';
 import { logTouch } from '../../js/campaigns.js';
 import { GmailError, accessToken, buildMime, classifyIncoming, messageSummary, newInboxMessages, profile, sendMessage } from './gmail.js';
@@ -10,7 +11,7 @@ import { cancelScheduled, changeLead, lastSent, leadAndCampaign, mailboxRow, mes
  * The sending job, run every few minutes by the nexus-jobs Worker.
  * It reads replies and bounces first, so nothing is sent to someone who has just answered, then sends what is due.
  * Nothing goes out unless a person approved it, and each email is re-checked at the moment of sending.
- * Unless MAIL_MODE is "live" it only records what it would have sent.
+ * Unless MAIL_MODE is "live" (and never on staging) it only records what it would have sent.
  */
 
 const SENDS_PER_RUN = 5;
@@ -199,7 +200,7 @@ async function sendOne(run, message, mailbox) {
 export async function runMailJobs(env, { fetch: fetchImpl = globalThis.fetch.bind(globalThis), now = new Date() } = {}) {
   const db = env.DB;
   const run = {
-    db, env, now, fetch: fetchImpl, live: env.MAIL_MODE === 'live', tokens: new Map(), bodyBudget: REPLY_BODIES_PER_RUN,
+    db, env, now, fetch: fetchImpl, live: mailIsLive(env), tokens: new Map(), bodyBudget: REPLY_BODIES_PER_RUN,
     summary: {
       sent: 0, dryRun: 0, cancelled: 0, failed: 0, rescheduled: 0, replies: 0, repliesStored: 0, replyBodies: 0, bounces: 0, paused: 0, interrupted: 0, errors: [],
     },

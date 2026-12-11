@@ -74,11 +74,13 @@ function fakeGmail() {
   };
   return gmail;
 }
+/** mode is a MAIL_MODE, or extra settings such as { MAIL_MODE: 'live', APP_ENV: 'staging' }. */
+const modeEnv = (mode) => (typeof mode === 'string' ? { MAIL_MODE: mode } : mode);
 /** Calls the API with sending live (or in another mode) and the pretend Gmail behind it. */
 const answer = async (cookie, id, text, gmail, mode = 'live') => json(await handleRequest(new Request(`${ORIGIN}/api/mail/replies/${id}/answer`, {
   method: 'POST', headers: { cookie, origin: ORIGIN, 'x-nexus': '1', 'content-type': 'application/json' }, body: JSON.stringify({ body: text }),
-}), { ...env, MAIL_MODE: mode }, { fetch: gmail.fetch }));
-const run = (gmail, at = new Date().toISOString(), mode = 'live') => runMailJobs({ ...env, MAIL_MODE: mode }, { fetch: gmail.fetch, now: new Date(at) });
+}), { ...env, ...modeEnv(mode) }, { fetch: gmail.fetch }));
+const run = (gmail, at = new Date().toISOString(), mode = 'live') => runMailJobs({ ...env, ...modeEnv(mode) }, { fetch: gmail.fetch, now: new Date(at) });
 
 /** An owner, two reps each owning a lead with a sent campaign email, and both reps' mailboxes. */
 async function workspace() {
@@ -306,6 +308,14 @@ describe('working a reply', () => {
     expect(response.body).toMatchObject({ sent: false, reply: { answerStatus: 'dry_run', status: 'handled' } });
     expect(gmail.sent).toHaveLength(sentBefore);
     expect((await activities()).find((item) => item.mailReplyId === reply.id).title).toContain('test mode');
+  });
+
+  it('never sends an answer on staging, even when MAIL_MODE says live', async () => {
+    const { rep, reply, gmail } = await withReply();
+    const sentBefore = gmail.sent.length;
+    const response = await answer(rep, reply.id, 'Thanks Asha. Tuesday?', gmail, { MAIL_MODE: 'live', APP_ENV: 'staging' });
+    expect(response.body).toMatchObject({ sent: false, reply: { answerStatus: 'dry_run', status: 'handled' } });
+    expect(gmail.sent).toHaveLength(sentBefore);
   });
 
   it('refuses an answer that breaks the rules, and leaves the reply open', async () => {

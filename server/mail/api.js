@@ -1,3 +1,4 @@
+import { mailIsLive } from '../app-env.js';
 import { HttpError, json, parseCookies, readJson, redirect, serializeCookie } from '../http.js';
 import { encryptText, randomToken, sha256, signValue, verifyValue } from '../crypto.js';
 import { GOOGLE_AUTH_URL, verifyIdToken } from '../google.js';
@@ -40,7 +41,7 @@ export async function mailState(ctx) {
   }
   return json({
     ready: missingConfig(ctx.env).length === 0,
-    live: ctx.env.MAIL_MODE === 'live',
+    live: mailIsLive(ctx.env),
     window: DEFAULT_WINDOW,
     settings,
     mailboxes: mailboxes.map(({ historyId, lastPolledAt, hasToken, tenantId: _tenant, ...mailbox }) => ({
