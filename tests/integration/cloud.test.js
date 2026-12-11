@@ -104,6 +104,22 @@ describe('cloud boot screens', () => {
     expect(document.querySelector('.sync-banner').textContent).toContain('Offline.');
   });
 
+  it('shows a staging banner above the app only when the server says it is staging', async () => {
+    const result = await boot(fakeServer({ me: { ...meFor(), environment: 'staging' } }));
+    expect(result.kind).toBe('app');
+    const banner = document.getElementById('env-banner');
+    expect(banner.textContent).toBe('Staging: test data, nothing is sent');
+    expect(banner.getAttribute('role')).toBe('status');
+    expect(banner.nextElementSibling.id).toBe('app');
+    expect(document.title).toBe('Staging · Snilld · NEXUS');
+    result.sync.stop();
+
+    const production = await boot(fakeServer({ me: meFor() }));
+    expect(production.kind).toBe('app');
+    expect(document.getElementById('env-banner')).toBeNull();
+    expect(document.title).toBe('Snilld · NEXUS');
+  });
+
   it('sends people who are not super admins away from /admin', async () => {
     const server = fakeServer({ me: meFor() });
     const { navigateTo } = await boot(server, { path: '/admin' });

@@ -17,6 +17,27 @@ function readCachedMe(storage) {
 }
 
 /**
+ * The staging copy says so in /api/me. Show a banner above everything on every page there, so nobody mistakes it
+ * for the real thing. Production sends no environment, and nothing is added.
+ */
+export function showEnvironment(root, me) {
+  const existing = root.ownerDocument.getElementById('env-banner');
+  if (me?.environment !== 'staging') {
+    existing?.remove();
+    return false;
+  }
+  if (existing) return true;
+  const banner = root.ownerDocument.createElement('div');
+  banner.id = 'env-banner';
+  banner.className = 'env-banner';
+  banner.setAttribute('role', 'status');
+  banner.dataset.environment = 'staging';
+  banner.textContent = 'Staging: test data, nothing is sent';
+  root.before(banner);
+  return true;
+}
+
+/**
  * Starts the multi-tenant app: who is signed in, which workspace, then the normal NEXUS app
  * running on that tenant's local cache with sync to the server.
  */
@@ -74,7 +95,7 @@ export async function bootCloud({
     app = createAppImpl({ root, storage, clock, seed: false, store, cloud });
     app.start();
     sync.start();
-    document.title = `${me.tenant.name} · NEXUS`;
+    document.title = `${showEnvironment(root, me) ? 'Staging · ' : ''}${me.tenant.name} · NEXUS`;
     return { kind: 'app', app, sync, cloud, store, me };
   }
 
@@ -121,6 +142,7 @@ export async function bootCloud({
     }
     me = cached;
   }
+  showEnvironment(root, me);
 
   if (adminPage) {
     if (!me.superAdmin) {

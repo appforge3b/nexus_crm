@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { env } from 'cloudflare:test';
+import { handleRequest } from '../../server/app.js';
 import { resetGoogleKeyCache } from '../../server/google.js';
-import { ROOT, call, claimsFor, cookiesFrom, google, json, signIdToken, signIn, tenantWithOwner } from './helpers.js';
+import { ORIGIN, ROOT, call, claimsFor, cookiesFrom, google, json, signIdToken, signIn, tenantWithOwner } from './helpers.js';
 
 beforeEach(() => {
   resetGoogleKeyCache();
@@ -111,6 +112,14 @@ describe('Google sign-in', () => {
     const root = await json(await call('GET', '/api/me', { cookie: await signIn(ROOT) }));
     expect(root.body.superAdmin).toBe(true);
     expect(root.body.tenant).toBeNull();
+  });
+
+  it('says it is staging only on the staging copy, so the app can show its banner', async () => {
+    const { owner } = await tenantWithOwner('Helios Bank', 'priya@gmail.com');
+    const me = (bindings) => handleRequest(new Request(`${ORIGIN}/api/me`, { headers: { cookie: owner } }), { ...env, ...bindings }).then((r) => r.json());
+    expect(await me({ APP_ENV: 'staging' })).toMatchObject({ environment: 'staging', tenant: { name: 'Helios Bank' } });
+    expect(await me({})).not.toHaveProperty('environment');
+    expect(await me({ APP_ENV: 'production' })).not.toHaveProperty('environment');
   });
 
   it('keeps the dev login switched off unless DEV_LOGIN is set on localhost', async () => {
