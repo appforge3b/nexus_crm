@@ -70,14 +70,32 @@ export function evidenceLevel({ olderClients = [], mentions = {}, directory = nu
   return { level: 'search-term-only', url: '', platforms: [], detail: '' };
 }
 
+/**
+ * PHP, ASP.NET and Magento are current platforms as well as old ones: "PHP Web Development", "Laravel is the most
+ * popular PHP framework" or "Magento development" says nothing about older work. A mention of one of them counts only
+ * when the words around it say the work is on an older or legacy version.
+ */
+export const AMBIGUOUS_PLATFORMS = new Set(['PHP (custom)', 'ASP.NET', 'Magento']);
+const OLDER_QUALIFIER = /\b(legacy|older|outdated|aging|ageing|end[- ]of[- ]life|unsupported|out of support|rescue|moderni[sz]\w*|upgrad\w*|migrat\w*|web ?forms|classic asp|vb\.?net|magento ?1|php ?[4-7](?:\.\d+)?)\b/i;
+const QUALIFIER_REACH = 60;
+
 /** Legacy platforms named on the agency's pages, each with the first page and a short quote. */
 export function siteMentions(pages) {
+  // The first mention is the one shown as evidence; up to five are kept, so a later "Drupal development" still counts
+  // as selling when the first was a list.
   const found = {};
   for (const page of pages) {
     for (const [platform, pattern] of Object.entries(PLATFORM_TERMS)) {
-      if (found[platform]) continue;
-      const match = pattern.exec(page.text);
-      if (match) found[platform] = { url: page.url, quote: page.text.slice(Math.max(0, match.index - 60), match.index + match[0].length + 60).replace(/\s*\.\s*\.\s*/g, ' . ').trim() };
+      if (found[platform]?.all.length >= 5) continue;
+      const global = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
+      for (const match of page.text.matchAll(global)) {
+        const near = page.text.slice(Math.max(0, match.index - QUALIFIER_REACH), match.index + match[0].length + QUALIFIER_REACH);
+        if (AMBIGUOUS_PLATFORMS.has(platform) && !OLDER_QUALIFIER.test(near)) continue;
+        const mention = { url: page.url, quote: page.text.slice(Math.max(0, match.index - 60), match.index + match[0].length + 60).replace(/\s*\.\s*\.\s*/g, ' . ').trim() };
+        if (!found[platform]) found[platform] = { ...mention, all: [] };
+        found[platform].all.push(mention);
+        if (found[platform].all.length >= 5) break;
+      }
     }
   }
   return found;
@@ -209,6 +227,8 @@ export const WEB_HOSTS = new Set(['scalahosting.com', 'cfdynamics.com', 'glowhos
 export const NOT_AGENCY_DOMAINS = new Set([
   // Found when the top 40 were read live: a real-estate company and a retail marketing software product.
   'dtplv.com', 'snapretail.com', 'salesloft.com',
+  // Drupal.org lists organisations that use Drupal, not only agencies: a fitness company and an identity cooperative.
+  'purplepatchfitness.com', 'hello.coop',
   'hacm.org', 'npconnect.org', 'opensourcematters.org', 'bureauveritas.com.au', 'mmac.org', 'communitydc.org', 'nationaltheatre.org.uk', 'idahosbdc.org',
 ]);
 // Names the rules catch that are agencies after all (reviewed by eye, December 2026). Keyed by domain.
@@ -220,12 +240,15 @@ export function exclusionFor(row, { earlier = null, crawl = null, emailKindNew =
   if (earlier?.exclusion) return `earlier exclusion: ${earlier.exclusion}`;
   if (scrubbed?.white_label_competitor === 'yes') return 'white-label competitor (flagged by the global crawl)';
   if (WEB_HOSTS.has(domain)) return 'web host, not an agency';
+  if (REVIEWED_EXCLUSIONS[domain]) return REVIEWED_EXCLUSIONS[domain];
+  if (addressOutsideUs(row)) return 'address outside the US';
   if (NOT_AGENCY_DOMAINS.has(domain) || (!REVIEWED_AGENCIES.has(domain) && (NON_AGENCY_DOMAIN.test(domain) || NON_AGENCY_NAME.test(row.Company)))) return 'not an agency';
   if (/hosting/i.test(row.Company) && !/design|develop|marketing|agency|studio|creative|digital|web\s?site/i.test(row.Company)) return 'web host, not an agency';
   if (sells.whiteLabel) return 'sells white-label or outsourced development itself';
   if (sells.outsourcer) return 'development outsourcer, not a marketing-led agency';
   if (sells.paidLinks) return 'sells paid links or placements';
   if (String(row['Size band']).toLowerCase() === 'large') return 'size band large';
+  if (sells.enterprise) return 'enterprise-scale agency, too large for this offer';
   if (emailKindNew === 'webmail') return 'webmail-only email';
   // Only a page that is gone or a domain that no longer resolves. 5xx and dropped connections are usually a firewall
   // turning the crawler away from a live site, so those rows stay in, just without fresh evidence.
@@ -308,6 +331,89 @@ export const servicesNamed = (pages) => {
   return SERVICE_NAMES.filter(([, pattern]) => pattern.test(text)).map(([name]) => name);
 };
 
+// Two or more of these named on its own pages marks an agency that serves enterprises: too large for this offer.
+const ENTERPRISE_CMS = /\b(sitecore|sitefinity|kentico|optimizely|episerver|adobe experience manager)\b/gi;
+export function enterpriseScale(pages) {
+  const named = distinct(pages, ENTERPRISE_CMS);
+  if (named.size < 2) return null;
+  return { ...named.values().next().value, why: `enterprise platforms named: ${[...named.keys()].join(', ')}` };
+}
+
+// Inboxes that are not for a first sales email: accounts, support desks, tenders, hiring and the like.
+export const NOT_FIRST_CONTACT = new Set(`
+  finance accounting accounts accountspayable ap billing invoices invoice payments payroll trainingadmin training rfp rfps tenders
+  procurement support helpdesk help tickets ticket servicedesk clients client careers jobs hr recruiting recruitment privacy legal
+  compliance noreply donotreply abuse postmaster webmaster press media
+`.trim().split(/\s+/));
+const localOf = (email) => String(email ?? '').trim().toLowerCase().split('@')[0].replace(/[^a-z]/g, '');
+export const unfitFirstContact = (email) => NOT_FIRST_CONTACT.has(localOf(email));
+// Shared inboxes that suit a first email, best first.
+const GOOD_INBOXES = ['hello', 'info', 'contact', 'contactus', 'team', 'sales', 'newbusiness', 'inquiries', 'enquiries', 'office', 'start', 'projects', 'studio'];
+
+/**
+ * The address for a first email. The list's address is kept unless it is a finance, support, RFP or similar inbox;
+ * then another address on the agency's own domain, found on its own pages, is used: a person named on the row first,
+ * then a general inbox. With none, the row keeps its address and says why it should not lead a wave.
+ */
+export function firstContactEmail(email, pages, domain, row = {}) {
+  if (!unfitFirstContact(email)) return { email, url: row['Email found at'] || '', problem: '' };
+  const people = parsePeople([row['Decision maker'], row['Other people']].filter(Boolean).join('; ')).filter((person) => plausibleName(person.name));
+  const found = new Map();
+  for (const page of pages) {
+    for (const match of page.text.matchAll(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi)) {
+      const address = match[0].toLowerCase().replace(/\.$/, '');
+      const host = address.split('@')[1];
+      if ((host === domain || host.endsWith(`.${domain}`)) && !unfitFirstContact(address) && !found.has(address)) found.set(address, page.url);
+    }
+  }
+  const candidates = [...found.keys()];
+  const pick = candidates.find((address) => people.some((person) => emailFitsPerson(address, person)))
+    || GOOD_INBOXES.map((inbox) => candidates.find((address) => localOf(address) === inbox)).find(Boolean)
+    || candidates.find((address) => emailKind(address, row.Company) === 'personal');
+  if (pick) return { email: pick, url: found.get(pick), problem: '' };
+  return { email, url: row['Email found at'] || '', problem: `the only address is ${localOf(email)}@, not one for a first email` };
+}
+
+const STATE_CODES = {
+  alabama: 'AL', alaska: 'AK', arizona: 'AZ', arkansas: 'AR', california: 'CA', colorado: 'CO', connecticut: 'CT', delaware: 'DE', florida: 'FL',
+  georgia: 'GA', hawaii: 'HI', idaho: 'ID', illinois: 'IL', indiana: 'IN', iowa: 'IA', kansas: 'KS', kentucky: 'KY', louisiana: 'LA', maine: 'ME',
+  maryland: 'MD', massachusetts: 'MA', michigan: 'MI', minnesota: 'MN', mississippi: 'MS', missouri: 'MO', montana: 'MT', nebraska: 'NE',
+  nevada: 'NV', 'new hampshire': 'NH', 'new jersey': 'NJ', 'new mexico': 'NM', 'new york': 'NY', 'north carolina': 'NC', 'north dakota': 'ND',
+  ohio: 'OH', oklahoma: 'OK', oregon: 'OR', pennsylvania: 'PA', 'rhode island': 'RI', 'south carolina': 'SC', 'south dakota': 'SD',
+  tennessee: 'TN', texas: 'TX', utah: 'UT', vermont: 'VT', virginia: 'VA', washington: 'WA', 'west virginia': 'WV', wisconsin: 'WI', wyoming: 'WY',
+  'district of columbia': 'DC',
+};
+// Cities the list gives without a state.
+const CITY_STATES = { chicago: 'IL', nyc: 'NY', 'new york city': 'NY', philadelphia: 'PA', 'san francisco': 'CA', 'san fransisco': 'CA', 'los angeles': 'CA', boston: 'MA', seattle: 'WA', miami: 'FL', atlanta: 'GA', austin: 'TX', houston: 'TX', dallas: 'TX', denver: 'CO' };
+const ALL_CODES = new Set(Object.values(STATE_CODES));
+
+/** A two-letter US state from the list's region text or the address, or '' when neither says. */
+export function usState(region, address = '') {
+  const value = String(region ?? '').trim();
+  if (/^[A-Z]{2}$/.test(value) && ALL_CODES.has(value)) return value;
+  const fromAddress = /,\s*([A-Z]{2})\s+\d{5}(?:-\d{4})?\b/.exec(String(address ?? ''));
+  if (fromAddress && ALL_CODES.has(fromAddress[1])) return fromAddress[1];
+  const code = /(?:^|[,\s])([A-Z]{2})(?=,|\s|$)/.exec(value);
+  if (code && ALL_CODES.has(code[1])) return code[1];
+  const lower = value.toLowerCase();
+  const name = Object.keys(STATE_CODES).sort((a, b) => b.length - a.length).find((state) => new RegExp(`\\b${state}\\b`).test(lower) && !(state === 'washington' && /washington,? d\.?c/.test(lower)));
+  if (name) return STATE_CODES[name];
+  const city = Object.keys(CITY_STATES).find((place) => new RegExp(`\\b${place}\\b`).test(lower));
+  return city ? CITY_STATES[city] : '';
+}
+
+// A "US" row whose address is in another country: the list's country was wrong.
+const FOREIGN_ADDRESS = /\b(India|Pakistan|Bangladesh|Sri Lanka|Nepal|Philippines|Vietnam|Indonesia|Nigeria|Kenya|Egypt|Ukraine|Poland|Romania|Colombia|Argentina|Brazil|Mexico|United Kingdom|Canada|Australia|United Arab Emirates|UAE)\b/;
+export const addressOutsideUs = (row) => String(row.Country) === 'US' && FOREIGN_ADDRESS.test(String(row.Address ?? '')) && !/\b(USA|United States)\b/.test(String(row.Address ?? ''));
+
+/** Decided by reading the site, December 2026, when wave A was reviewed: not marketing-led web agencies. */
+export const REVIEWED_EXCLUSIONS = {
+  'softprocorp.com': 'title-insurance software vendor, not an agency',
+  'flexion.us': 'government software consultancy, not a marketing-led agency',
+  'appzoro.com': 'app development shop, not a marketing-led agency',
+  'jangomail.com': 'email marketing software, not an agency',
+};
+
 /* ───────────── Labels ───────────── */
 
 export const slug = (value) => String(value ?? '').toLowerCase().replace(/\+/g, 'plus').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -337,7 +443,7 @@ export const GLOBAL_SCORING = {
     level: { 'client-older': 26, 'named-on-site': 18, directory: 12, 'own-site-older': 6, 'search-term-only': 0 },
     // The same level backed only by weak signals: client sites whose only sign of age is a PHP version below 8.1 in the
     // server header, or a site that names only PHP or Magento.
-    weakClientOlder: 16, weakNamedOnSite: 10,
+    weakClientOlder: 16,
     perExtraOlderClient: 4, extraOlderClientCap: 8, // more older client sites, up to +8
     secondPlatformNamed: 2, // two or more legacy platforms named on the site
     healthcare: 4, publicSector: 4, // a focus found on the agency's own pages (not for search-term-only rows)
@@ -355,7 +461,6 @@ export function scoreGlobal({ evidence, olderClientCount = 0, healthcare, public
   const weak = evidence.platforms.length > 0 && evidence.platforms.every((platform) => WEAK_PLATFORMS.has(platform));
   let demand = G.demand.level[evidence.level] ?? 0;
   if (weak && evidence.level === 'client-older') demand = G.demand.weakClientOlder;
-  if (weak && evidence.level === 'named-on-site') demand = G.demand.weakNamedOnSite;
   if (evidence.level === 'client-older') demand += Math.min(G.demand.extraOlderClientCap, G.demand.perExtraOlderClient * Math.max(0, olderClientCount - 1));
   if (evidence.level === 'named-on-site' && evidence.platforms.filter((platform) => !WEAK_PLATFORMS.has(platform)).length >= 2) demand += G.demand.secondPlatformNamed;
   if (evidence.level !== 'search-term-only') demand += (healthcare ? G.demand.healthcare : 0) + (publicSector ? G.demand.publicSector : 0);
@@ -374,7 +479,7 @@ export function scoreGlobal({ evidence, olderClientCount = 0, healthcare, public
   const timing = clamp((drupal10 ? G.timing.drupal10Client : 0) + (healthcare ? G.timing.healthcare : 0) + (publicSector ? G.timing.publicSector : 0), S.timing.max);
   const lines = { demand: round1(demand), handover: round1(handover), sell: round1(sell), reach: round1(reach), timing: round1(timing) };
   const score = Math.round(Object.values(lines).reduce((sum, value) => sum + value, 0));
-  const breakdown = `demand ${lines.demand}/40 (${evidence.level}${weak ? ', weak: PHP or Magento only' : ''}${healthcare ? ', healthcare' : ''}${publicSector ? ', public sector' : ''}); handover ${lines.handover}/25 (size ${size}${marketing ? `, marketing-${marketing}` : ''}${carePrice != null ? `, care from ${carePrice}/mo` : ''}); sell ${lines.sell}/15 (${clients} client sites${carePlans ? ', care plans' : ''}${years != null ? `, ${years} years` : ''}); reach ${lines.reach}/15 (${owner ? `owner ${owner.name}` : people.length ? 'named person' : 'no named person'}, email ${emailKindNew || 'none'}); timing ${lines.timing}/5`;
+  const breakdown = `demand ${lines.demand}/40 (${evidence.level}${weak && evidence.level === 'client-older' ? ', weak: only a PHP version header' : ''}${healthcare ? ', healthcare' : ''}${publicSector ? ', public sector' : ''}); handover ${lines.handover}/25 (size ${size}${marketing ? `, marketing-${marketing}` : ''}${carePrice != null ? `, care from ${carePrice}/mo` : ''}); sell ${lines.sell}/15 (${clients} client sites${carePlans ? ', care plans' : ''}${years != null ? `, ${years} years` : ''}); reach ${lines.reach}/15 (${owner ? `owner ${owner.name}` : people.length ? 'named person' : 'no named person'}, email ${emailKindNew || 'none'}); timing ${lines.timing}/5`;
   return { score, lines, breakdown };
 }
 
@@ -408,8 +513,15 @@ export function levelBefore({ row, scrubbed, seed }) {
 const digits = (value) => String(value ?? '').replace(/\D/g, '').slice(-10);
 
 /** Everything decided about one input row. Pure: all inputs are passed in. */
-export function cleanRow(row, { scrubbed = null, seed = null, earlier = null, crawl = null, pages = [], clients = {} }) {
-  const domain = normalDomain(row.Website);
+export function cleanRow(input, { scrubbed = null, seed = null, earlier = null, crawl = null, pages = [], clients = {} }) {
+  const domain = normalDomain(input.Website);
+  // US rows get a two-letter state, and a first-contact address that is not a finance, support or RFP inbox.
+  const contactEmail = firstContactEmail(input.Email, pages, domain, input);
+  const row = {
+    ...input,
+    ...(String(input.Country) === 'US' ? { Region: usState(input.Region, input.Address) } : {}),
+    ...(contactEmail.email !== input.Email ? { Email: contactEmail.email, 'Email found at': contactEmail.url } : {}),
+  };
   const clientDomains = [...new Set([...(scrubbed?.client_domains || []), normalDomain(row['Sample legacy client'])].filter(Boolean))]
     .filter((client) => isClientOf(client, domain));
   const checkedClients = clientDomains.map((client) => ({ domain: client, ...(clients[client] || {}) }));
@@ -419,13 +531,16 @@ export function cleanRow(row, { scrubbed = null, seed = null, earlier = null, cr
   const mentions = siteMentions(pages);
   const sources = seed?.seed_sources || scrubbed?.seed_sources || [];
   let directory = null;
-  const earlierLegacy = legacyPlatformsIn(earlier?.platforms || '');
+  // A research label has no words around it, so PHP, ASP.NET or Magento alone in one is not evidence (see siteMentions).
+  const unambiguous = (platforms) => platforms.filter((platform) => !AMBIGUOUS_PLATFORMS.has(platform));
+  const earlierLegacy = unambiguous(legacyPlatformsIn(earlier?.platforms || ''));
+  const seedLegacy = unambiguous(legacyPlatformsIn(seed?.stated_platforms || []));
   if (sources.includes('drupal_org_api') || sources.includes('joomla_jrd')) {
     directory = { url: scrubbed?.drupal_org_url || '', platforms: sources.includes('joomla_jrd') ? ['Joomla'] : ['Drupal'], note: sources.includes('joomla_jrd') ? 'Joomla Resources Directory listing' : 'Drupal.org organisation listing' };
   } else if (earlierLegacy.length) {
     directory = { url: '', platforms: earlierLegacy, note: `earlier research listed ${earlierLegacy.join(', ')}` };
-  } else if (sources.some((source) => source.startsWith('v1_research')) && sources.every((source) => source.startsWith('v1_research')) && legacyPlatformsIn(seed?.stated_platforms || []).length) {
-    directory = { url: '', platforms: legacyPlatformsIn(seed.stated_platforms), note: 'earlier research listed it' };
+  } else if (sources.some((source) => source.startsWith('v1_research')) && sources.every((source) => source.startsWith('v1_research')) && seedLegacy.length) {
+    directory = { url: '', platforms: seedLegacy, note: 'earlier research listed it' };
   }
   const own = crawl?.own ? { ...crawl.own, url: crawl.finalUrl } : null;
   const evidence = evidenceLevel({ olderClients, mentions, directory, own });
@@ -442,9 +557,10 @@ export function cleanRow(row, { scrubbed = null, seed = null, earlier = null, cr
   const emailPerson = emailKindNew === 'named' ? rowPeople.find((person) => emailFitsPerson(row.Email, person)) : null;
   const mxOk = scrubbed ? scrubbed.email_mx_ok === 'yes' : /ok$/.test(row['Email status'] || '');
   const phoneOnSite = row['Phone on site'] === 'yes';
-  const sells = { whiteLabel: sellsWhiteLabel(pages), outsourcer: developmentOutsourcer(pages), paidLinks: sellsPaidLinks(pages) };
+  const sells = { whiteLabel: sellsWhiteLabel(pages), outsourcer: developmentOutsourcer(pages), paidLinks: sellsPaidLinks(pages), enterprise: enterpriseScale(pages) };
   const exclusion = exclusionFor(row, { earlier, crawl, emailKindNew, scrubbed, sells });
-  const exclusionEvidence = /white-label/.test(exclusion) ? sells.whiteLabel : /outsourcer/.test(exclusion) ? sells.outsourcer : /paid links/.test(exclusion) ? sells.paidLinks : null;
+  const exclusionEvidence = /white-label/.test(exclusion) ? sells.whiteLabel : /outsourcer/.test(exclusion) ? sells.outsourcer
+    : /paid links/.test(exclusion) ? sells.paidLinks : /enterprise/.test(exclusion) ? sells.enterprise : null;
   const wave = String(row.Country) === 'US' ? 'global-us' : 'global-reserve';
   const tags = honestTags(row, { evidence, healthcare, publicSector, emailKindNew, mxOk, phoneOnSite, drupal10, wave });
   const { score, breakdown, lines } = scoreGlobal({
@@ -455,7 +571,7 @@ export function cleanRow(row, { scrubbed = null, seed = null, earlier = null, cr
   });
   return {
     domain, row, evidence, olderClients, checkedClients, mentions, healthcare, healthcareFocus, healthcareClient, publicSector, publicFocus, people, emailKindNew, emailPerson,
-    mxOk, phoneOnSite, exclusion, exclusionEvidence, services: servicesNamed(pages), tags, score, breakdown, lines, drupal10, crawl, earlier, before: levelBefore({ row, scrubbed, seed }), oldScore: Number(row.Score) || 0,
+    mxOk, phoneOnSite, exclusion, exclusionEvidence, contactProblem: contactEmail.problem, emailReplaced: contactEmail.email !== input.Email ? input.Email : '', services: servicesNamed(pages), marketingServices: distinct(pages, MARKETING_SERVICES).size, tags, score, breakdown, lines, drupal10, crawl, earlier, before: levelBefore({ row, scrubbed, seed }), oldScore: Number(row.Score) || 0,
   };
 }
 
@@ -463,7 +579,7 @@ export function cleanRow(row, { scrubbed = null, seed = null, earlier = null, cr
 
 export const ALL_HEADERS = [
   'domain', 'company', 'country', 'region', 'evidence_level', 'evidence_level_before', 'evidence_platforms', 'evidence_url', 'evidence_detail',
-  'older_client_sites', 'client_sites_checked', 'own_site', 'crawl_status', 'pages_read', 'exclusion', 'exclusion_evidence', 'earlier_wave', 'old_score', 'new_score',
+  'older_client_sites', 'client_sites_checked', 'own_site', 'crawl_status', 'pages_read', 'exclusion', 'exclusion_evidence', 'email_replaced', 'contact_problem', 'earlier_wave', 'old_score', 'new_score',
   'score_change', 'score_breakdown', 'email', 'email_kind_old', 'email_kind_new', 'name_new', 'decision_maker_old', 'decision_maker_new',
   'other_people_new', 'healthcare_evidence', 'public_sector_evidence', 'size_band', 'tags_old', 'tags_new',
 ];
@@ -476,7 +592,7 @@ export function allRow(c) {
     evidence_platforms: c.evidence.platforms.join(', '), evidence_url: c.evidence.url, evidence_detail: c.evidence.detail,
     older_client_sites: c.olderClients.map((client) => client.domain).join('; '), client_sites_checked: c.checkedClients.filter((client) => client.status).length,
     own_site: c.crawl?.own ? `${c.crawl.own.platform} ${c.crawl.own.version}`.trim() : '', crawl_status: c.crawl?.status || 'not crawled',
-    pages_read: (c.crawl?.pages || []).filter((page) => page.status >= 200 && page.status < 400).length, exclusion: c.exclusion, exclusion_evidence: c.exclusionEvidence ? `${c.exclusionEvidence.why ? `${c.exclusionEvidence.why}: ` : ''}"${c.exclusionEvidence.quote.slice(0, 160)}" (${c.exclusionEvidence.url})` : '', earlier_wave: c.earlier?.wave || '',
+    pages_read: (c.crawl?.pages || []).filter((page) => page.status >= 200 && page.status < 400).length, exclusion: c.exclusion, email_replaced: c.emailReplaced || '', contact_problem: c.contactProblem || '', exclusion_evidence: c.exclusionEvidence ? `${c.exclusionEvidence.why ? `${c.exclusionEvidence.why}: ` : ''}"${c.exclusionEvidence.quote.slice(0, 160)}" (${c.exclusionEvidence.url})` : '', earlier_wave: c.earlier?.wave || '',
     old_score: c.oldScore, new_score: c.score, score_change: c.score - c.oldScore, score_breakdown: c.breakdown, email: r.Email,
     email_kind_old: r['Email kind'], email_kind_new: c.emailKindNew, name_new: c.emailPerson?.name || '', decision_maker_old: r['Decision maker'],
     decision_maker_new: c.people[0] ? personLabel(c.people[0]) : '', other_people_new: c.people.slice(1).map(personLabel).join('; '),
@@ -555,14 +671,14 @@ const emailDomainOf = (email) => String(email ?? '').trim().toLowerCase().split(
 /** True when the address is on the agency's own domain, or a subdomain of it (mail.acme.com for acme.com). */
 export const onOwnDomain = (email, domain) => {
   const host = emailDomainOf(email).replace(/^www\./, '');
-  return Boolean(host) && (host === domain || host.endsWith(`.${domain}`) || domain.endsWith(`.${host}`));
+  return Boolean(host) && (host === domain || host.endsWith(`.${domain}`));
 };
 const usableEmail = (c) => Boolean(c.row.Email) && c.emailKindNew !== 'webmail';
 
 // A platform named only where it says nothing about the agency's own work: a testimonial, a "PHP errors" line in a
 // maintenance list, a hosting line, or a tag in a portfolio filter. Judged on the quote kept as evidence.
 const SERVICE_CONTEXT = /develop|design|build|support|migrat|upgrad|rebuild|theme|module|custom|expert|special|certif|platform|cms|integrat|consult|websites?\b|sites\b|store/i;
-const INCIDENTAL_CONTEXT = /\b(?:drupal|joomla|magento|typo3|concrete\s?cms)\s+seo\b|\berrors?\b|testimonial|stressful|thank you|they (?:were|did|made)|we migrated to\b|\bhosting for\b|outdated, error/i;
+const INCIDENTAL_CONTEXT = /\b(?:job openings?|view all openings|open positions?|we.re hiring|apply now)\b|\b(?:drupal|joomla|magento|typo3|concrete\s?cms)\s+seo\b|\berrors?\b|testimonial|stressful|thank you|they (?:were|did|made)|we migrated to\b|\bhosting for\b|outdated, error/i;
 
 /** Why a row's evidence is incidental and should not lead the first wave, or '' when it describes real work. */
 export function incidentalEvidence(c) {
@@ -583,11 +699,53 @@ export function incidentalEvidence(c) {
   return reasons.includes('') ? '' : reasons[0];
 }
 
-/** The first wave: every row with a live-checked older client site, then the best of the rest by score, none incidental. */
+// Country endings that say a client site is abroad; a US agency's evidence should be a US client.
+const GENERIC_ENDINGS = /\.(com|org|net|us|edu|gov|io|co|info|biz|app|dev|agency|digital|design|site|online|health|church|law|studio)$/i;
+const domesticClient = (client) => GENERIC_ENDINGS.test(client.domain);
+
+// A platform plainly sold: a service word right beside it ("Drupal development", "Joomla Design", "maintain … Drupal sites").
+const SOLD_AFTER = /^[^.;]{0,3}?(?:\w+[ \t,&/-]+)?(development|developers?|design|web ?design|websites?|sites|support|maintenance|migrations?|hosting|services?|themes?|modules?|experts?|agency|builds?|upgrades?|rebuilds?|programming)\b/i;
+const SOLD_BEFORE = /\b(develop\w*|build\w*|maintain\w*|support\w*|experts? in|expertise in|specialists? in|speciali[sz]e in|migrat\w*|upgrad\w*|custom|certified|rebuild\w*)[ \t,&/-]+(?:[\w']+[ \t,&/-]+){0,5}$/i;
+const STRONG_FOR_WAVE = (platform) => !AMBIGUOUS_PLATFORMS.has(platform);
+
+/** True when the agency's own pages plainly sell work on an older platform, not just name it. */
+export function plainlySells(c) {
+  for (const [platform, first] of Object.entries(c.mentions || {})) {
+    if (!STRONG_FOR_WAVE(platform)) continue;
+    for (const mention of first.all || [first]) {
+      const at = mention.quote.search(PLATFORM_TERMS[platform]);
+      if (at < 0) continue;
+      const word = PLATFORM_TERMS[platform].exec(mention.quote)[0];
+      if (SOLD_AFTER.test(mention.quote.slice(at + word.length, at + word.length + 40)) || SOLD_BEFORE.test(mention.quote.slice(Math.max(0, at - 50), at))) return { platform, ...mention };
+    }
+  }
+  return null;
+}
+
+/** Why a row may not lead wave A, or '' when it may. */
+export function waveAProblem(c) {
+  if (c.contactProblem) return c.contactProblem;
+  if (c.evidence.level === 'client-older') {
+    if (!c.marketingServices) return 'no marketing services named on its site';
+    return c.olderClients.some(domesticClient) ? '' : 'its only older client sites are abroad';
+  }
+  if (!c.marketingServices) return 'no marketing services named on its site';
+  if (c.evidence.level === 'named-on-site') {
+    if (incidentalEvidence(c)) return incidentalEvidence(c);
+    return plainlySells(c) ? '' : 'names a platform without plainly selling work on it';
+  }
+  if (c.evidence.level === 'directory' && /Drupal\.org|Joomla Resources/.test(c.evidence.detail)) return '';
+  return 'evidence is a research label only';
+}
+
+/**
+ * The first wave: agencies with a live-checked older client site in the US, then those whose pages plainly sell work
+ * on an older platform (or a Drupal.org or Joomla directory listing), best score first, up to `size`. Smaller is fine.
+ */
 export function pickWaveA(evidenced, size = 40) {
-  const clientOlder = evidenced.filter((c) => c.evidence.level === 'client-older');
-  const rest = evidenced.filter((c) => c.evidence.level !== 'client-older' && !incidentalEvidence(c));
-  return [...clientOlder, ...rest].slice(0, Math.max(size, clientOlder.length));
+  const fit = evidenced.filter((c) => !waveAProblem(c));
+  const clientOlder = fit.filter((c) => c.evidence.level === 'client-older');
+  return [...clientOlder, ...fit.filter((c) => c.evidence.level !== 'client-older')].slice(0, size);
 }
 
 const REGION_OF = Object.fromEntries([
@@ -696,7 +854,8 @@ export function usExports(cleaned, { waveSize = 40, testSize = 100 } = {}) {
     .sort((a, b) => handSellReach(b) - handSellReach(a) || a.domain.localeCompare(b.domain));
   const waveA = pickWaveA(evidenced, waveSize);
   const inWave = new Set(waveA.map((c) => c.domain));
-  const test = matchedTestGroups(evidenced.filter((c) => !inWave.has(c.domain)), general, testSize);
+  // Rows whose only address is a finance, support or similar inbox stay in the file but out of wave A and the test.
+  const test = matchedTestGroups(evidenced.filter((c) => !inWave.has(c.domain) && !c.contactProblem), general.filter((c) => !c.contactProblem), testSize);
   return { evidenced, general, waveA, test };
 }
 
@@ -719,7 +878,10 @@ export function usImportTables({ evidenced, general, waveA, test }, { takenNames
   return { evidenced: evidencedTable, general: { headers: GENERAL_HEADERS, rows } };
 }
 
-export const NEW_RULES = ['sells white-label or outsourced development itself', 'development outsourcer, not a marketing-led agency', 'sells paid links or placements'];
+export const NEW_RULES = [
+  'sells white-label or outsourced development itself', 'development outsourcer, not a marketing-led agency', 'sells paid links or placements',
+  'enterprise-scale agency, too large for this offer', 'address outside the US', ...new Set(Object.values(REVIEWED_EXCLUSIONS)),
+];
 
 /** What the US files hold, for SUMMARY.md: what the new rules removed, wave A a line each, and the test method and mix. */
 export function usSummary({ evidenced, general, waveA, test }, cleaned) {
@@ -730,8 +892,16 @@ export function usSummary({ evidenced, general, waveA, test }, cleaned) {
   }
   lines.push(`- agencies_us_evidenced.csv: ${evidenced.length} rows (tag agency-evidenced and the evidence tag). Wave A (agency-wave-a): ${waveA.length}.`);
   lines.push(`- agencies_us_general.csv: ${general.length} rows (tag agency-general), scored on handover, sell and reach only (out of 55), email on the agency's own domain only.`);
-  lines.push('', '### Wave A', '', 'Every row with a live-checked older client site comes first, then the best of the rest by score, leaving out rows whose only evidence is incidental: only PHP or Magento named; a platform named in a testimonial, an error list or a hosting line; or named with no service beside it (a portfolio filter tag or a bare list).', '');
-  waveA.forEach((c, index) => lines.push(`${index + 1}. ${c.row.Company} (${c.domain}, ${c.row.Region}), score ${c.score}: ${c.evidence.level}; ${c.evidence.detail.slice(0, 150).replace(/\|/g, '/')}`));
+  const both = [...evidenced, ...general];
+  lines.push(`- First-contact address: ${both.filter((c) => c.emailReplaced).length} rows had a finance, support, RFP or similar inbox replaced by another address on their own domain found on their own pages; ${both.filter((c) => c.contactProblem).length} had no other address and stay in the files but out of wave A and the test (${evidenced.filter((c) => c.contactProblem).length} evidenced, ${general.filter((c) => c.contactProblem).length} general).`);
+  lines.push(`- States: every US row's State is the two-letter code, read from the list, then the address, then a state or city name; ${evidenced.filter((c) => !c.row.Region).length} evidenced rows say only "USA" and are left blank.`);
+  lines.push('- PHP, ASP.NET and Magento count as evidence only when the words around them say the work is on an older or legacy version (legacy, outdated, upgrade, migrate, Web Forms, classic ASP, Magento 1, PHP 5 or 7). A research label naming only one of them no longer counts.');
+  lines.push('', '### Wave A', '', 'Agencies that name at least one marketing service on their own site and either have a live-checked older client site in the US (shown first) or plainly sell work on an older platform: a service word right beside it ("Drupal development", "Joomla Design", "maintain … Drupal sites", "ColdFusion Development"), or a Drupal.org or Joomla directory listing. Left out: incidental mentions (a testimonial, an error list, a hosting line, a job opening, "<platform> SEO"), platform lists with no service beside them, clients abroad only, and rows whose only address is a finance, support or RFP inbox. Fewer than 40 qualified, and the wave is not padded.', '');
+  waveA.forEach((c, index) => {
+    const sold = c.evidence.level === 'named-on-site' ? plainlySells(c) : null;
+    const why = sold ? `"${sold.quote}" (${sold.url})` : c.evidence.detail;
+    lines.push(`${index + 1}. ${c.row.Company} (${c.domain}, ${c.row.Region || 'state not given'}), score ${c.score}: ${c.evidence.level}; ${why.slice(0, 190).replace(/\|/g, '/')}`);
+  });
   const mix = (group, key) => [...tally(group, key)].sort((a, b) => b[1] - a[1]).map(([name, count]) => `${name} ${count}`).join(', ');
   const mean = (group, value) => Math.round(group.reduce((sum, c) => sum + value(c), 0) / Math.max(1, group.length) * 10) / 10;
   lines.push('', '### The test: 100 evidenced against 100 general', '');

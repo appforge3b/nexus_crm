@@ -5,7 +5,7 @@ import {
 } from '../../scripts/prospecting/agency_evidence.mjs';
 import {
   GENERAL_HEADERS, IMPORT_HEADERS, cleanRow, developmentOutsourcer, generalRow, incidentalEvidence, matchedTestGroups, onOwnDomain, pickWaveA, sellsPaidLinks, sellsWhiteLabel, usExports, usRegion, eligible, isClientOf, emailKindStrict, evidenceLevel, exclusionFor, focusEvidence, honestTags, importTable, legacyPlatformsIn,
-  levelBefore, plausibleName, scoreGlobal, siteMentions, slug, verifiedPeople,
+  addressOutsideUs, enterpriseScale, firstContactEmail, plainlySells, usState, waveAProblem, levelBefore, plausibleName, scoreGlobal, siteMentions, slug, verifiedPeople,
 } from '../../scripts/prospecting/clean_global_agencies.mjs';
 import { toCsv } from '../../scripts/prospecting/export_for_import.mjs';
 
@@ -211,7 +211,8 @@ describe('scoring and the import file', () => {
     expect(named.lines.demand).toBe(24);
     expect(named.score).toBeGreaterThan(search.score);
     // PHP or Magento alone is weak evidence, and an old PHP header is the weakest kind of older client site.
-    expect(scoreGlobal({ ...base, evidence: { level: 'named-on-site', platforms: ['PHP (custom)', 'Magento'] } }).lines.demand).toBe(10);
+    // PHP or Magento reach named-on-site only with an older-version qualifier, and then they count like any platform.
+    expect(scoreGlobal({ ...base, evidence: { level: 'named-on-site', platforms: ['PHP (custom)', 'Magento'] } }).lines.demand).toBe(18);
     expect(scoreGlobal({ ...base, evidence: { level: 'client-older', platforms: ['PHP (custom)'] } }).lines.demand).toBe(16);
     expect(client.score).toBeLessThanOrEqual(100);
   });
@@ -225,7 +226,7 @@ describe('scoring and the import file', () => {
     expect(one.checkedClients.map((client) => client.domain)).toEqual(['oldclinic.example']);
     expect(one).toMatchObject({ healthcare: true, emailKindNew: 'named', exclusion: '' });
     expect(one.people.map((person) => person.name)).toEqual(['Jane Smith']);
-    const two = cleanRow(readyRow({ Company: 'Beta Web', Website: 'https://beta.example/', Email: 'info@beta.example', Phone: '+1 404-555-0101' }), { crawl, pages: [page('https://beta.example/', 'We build PHP apps')] });
+    const two = cleanRow(readyRow({ Company: 'Beta Web', Website: 'https://beta.example/', Email: 'info@beta.example', Phone: '+1 404-555-0101' }), { crawl, pages: [page('https://beta.example/', 'We upgrade legacy PHP apps')] });
     expect(two.evidence.level).toBe('named-on-site');
     expect([one, two].every(eligible)).toBe(true);
 
@@ -281,13 +282,13 @@ describe('the US import files', () => {
   );
 
   it('keeps incidental mentions out of wave A and puts older client sites first', () => {
-    const real = make(1, { text: 'Custom Drupal module development for universities.' });
+    const real = make(1, { text: 'Custom Drupal module development for universities. SEO too.' });
     const testimonial = make(2, { text: 'We migrated to Shopify from an outdated, error-prone Drupal site, a stressful time.' });
     const tagOnly = make(3, { text: 'Portfolio . construction . Drupal . education . logo' });
     expect(incidentalEvidence(real)).toBe('');
     expect(incidentalEvidence(testimonial)).toBe('named in a testimonial, an error list or a hosting line');
     expect(incidentalEvidence(tagOnly)).toBe('named without any service beside it (a portfolio tag or a list)');
-    const older = { ...make(4), evidence: { level: 'client-older', platforms: ['Drupal'], detail: 'old.example (Drupal 7)', url: '' }, score: 10 };
+    const older = { ...make(4, { text: 'Web design and SEO.' }), evidence: { level: 'client-older', platforms: ['Drupal'], detail: 'old.com (Drupal 7)', url: '' }, olderClients: [{ domain: 'old.com' }], score: 10 };
     expect(pickWaveA([real, testimonial, tagOnly, older].sort((a, b) => b.score - a.score), 2).map((c) => c.domain)).toEqual(['agency4.example', 'agency1.example']);
   });
 
@@ -295,6 +296,8 @@ describe('the US import files', () => {
     expect(onOwnDomain('info@acme.example', 'acme.example')).toBe(true);
     expect(onOwnDomain('jo@mail.acme.example', 'acme.example')).toBe(true);
     expect(onOwnDomain('acme@otherhost.example', 'acme.example')).toBe(false);
+    // A site on a subdomain whose address is on the parent (brand.acme.example, info@acme.example) is not its own domain.
+    expect(onOwnDomain('info@acme.example', 'brand.acme.example')).toBe(false);
   });
 
   it('builds two test groups with the same size and region mix', () => {
@@ -326,5 +329,56 @@ describe('the US import files', () => {
     const { evidenced, general } = usExports([evidencedRow, twin, make(402)]);
     expect(evidenced.map((c) => c.domain)).toEqual(['agency400.example']);
     expect(general.map((c) => c.domain)).toEqual(['agency402.example']);
+  });
+});
+
+describe('the review of wave A', () => {
+  it('does not count a bare PHP, ASP.NET or Magento, or a modern PHP framework, as legacy work', () => {
+    const named = (text) => Object.keys(siteMentions([page('https://a.example/', text)]));
+    expect(named('PHP Web Development . WordPress')).toEqual([]);
+    expect(named('Laravel is the most popular PHP framework for robust apps')).toEqual([]);
+    expect(named('Magento development and ASP.NET Core APIs')).toEqual([]);
+    expect(named('Legacy PHP modernization for older apps')).toEqual(['PHP (custom)']);
+    expect(named('We maintain ASP.NET Web Forms sites')).toEqual(['ASP.NET']);
+    expect(named('Magento 1 to Shopify migrations')).toEqual(['Magento']);
+    expect(named('Drupal development')).toEqual(['Drupal']);
+  });
+
+  it('marks agencies that name two or more enterprise platforms as too large', () => {
+    expect(enterpriseScale([page('https://a.example/', 'Sitecore . Optimizely . Drupal')])).toMatchObject({ why: 'enterprise platforms named: sitecore, optimizely' });
+    expect(enterpriseScale([page('https://a.example/', 'We build on Umbraco and Sitecore')])).toBeNull();
+    expect(exclusionFor(readyRow(), { sells: { enterprise: { url: 'u', quote: 'q' } } })).toBe('enterprise-scale agency, too large for this offer');
+  });
+
+  it('replaces a finance, support or RFP inbox with another address on the agency\'s own pages, or says why not', () => {
+    const pages = [page('https://acme.example/contact', 'Write to rfps@acme.example or hello@acme.example. Jane: jane@acme.example. Billing: billing@acme.example')];
+    expect(firstContactEmail('rfps@acme.example', pages, 'acme.example', readyRow())).toEqual({ email: 'jane@acme.example', url: 'https://acme.example/contact', problem: '' });
+    expect(firstContactEmail('rfps@acme.example', [page('https://acme.example/', 'hello@acme.example')], 'acme.example', readyRow({ 'Decision maker': '' })).email).toBe('hello@acme.example');
+    expect(firstContactEmail('finance@acme.example', [], 'acme.example', readyRow())).toMatchObject({ email: 'finance@acme.example', problem: 'the only address is finance@, not one for a first email' });
+    expect(firstContactEmail('info@acme.example', pages, 'acme.example', readyRow()).email).toBe('info@acme.example');
+  });
+
+  it('gives every US row a two-letter state and spots addresses abroad', () => {
+    expect(usState('Atlanta, Georgia USA')).toBe('GA');
+    expect(usState('Chicago, USA')).toBe('IL');
+    expect(usState('Philadelphia, United States')).toBe('PA');
+    expect(usState('Colorado Springs, CO, United States')).toBe('CO');
+    expect(usState('', '6045 River Bend Dr, Lisle, IL 60532, USA')).toBe('IL');
+    expect(usState('United States')).toBe('');
+    expect(addressOutsideUs(readyRow({ Address: '7th Floor, Prestige Tech Park, Bengaluru, Karnataka 560103, India' }))).toBe(true);
+    expect(addressOutsideUs(readyRow({ Address: '1 Peach St, Atlanta, GA 30301, USA' }))).toBe(false);
+  });
+
+  it('leads wave A only with agencies that plainly sell older-platform work or have a US client on one', () => {
+    const withMentions = (text, extra = {}) => ({ evidence: { level: 'named-on-site', platforms: ['Drupal'], detail: '' }, mentions: siteMentions([page('https://a.example/', text)]), marketingServices: 2, contactProblem: '', ...extra });
+    expect(plainlySells(withMentions('Services . Drupal development in Atlanta'))).toMatchObject({ platform: 'Drupal' });
+    expect(waveAProblem(withMentions('Sitecore, Drupal, WordPress, Umbraco: the website platform scene is rich'))).toBe('names a platform without plainly selling work on it');
+    expect(waveAProblem(withMentions('Development . Drupal . E . Ecommerce'))).toBe('names a platform without plainly selling work on it');
+    expect(waveAProblem(withMentions('Job openings . Drupal Integration Developer'))).toBe('named in a testimonial, an error list or a hosting line');
+    expect(waveAProblem(withMentions('Drupal development', { marketingServices: 0 }))).toBe('no marketing services named on its site');
+    expect(waveAProblem(withMentions('Drupal development', { contactProblem: 'the only address is finance@, not one for a first email' }))).toMatch(/finance@/);
+    const abroad = { evidence: { level: 'client-older' }, olderClients: [{ domain: 'voicebase.de' }], marketingServices: 1, contactProblem: '' };
+    expect(waveAProblem(abroad)).toBe('its only older client sites are abroad');
+    expect(waveAProblem({ ...abroad, olderClients: [{ domain: 'oldclinic.com' }] })).toBe('');
   });
 });
