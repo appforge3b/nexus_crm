@@ -24,7 +24,7 @@ function campaignCard({ campaign, stats }) {
     </button>
     <span class="campaign-numbers">
       <button type="button" class="campaign-number" data-action="campaign-leads" data-id="${id}" title="See the leads in this campaign"><strong>${number(stats.enrolled)}</strong>enrolled</button>
-      <button type="button" class="campaign-number" data-action="campaign-leads" data-id="${id}" data-scope="due" title="See the leads still moving through it, soonest due first"><strong>${number(stats.dueToday)}</strong>due today</button>
+      <button type="button" class="campaign-number" data-action="campaign-leads" data-id="${id}" data-scope="due" title="See the leads still moving through it, with when each is due"><strong>${number(stats.dueToday)}</strong>due today</button>
       <span><strong>${number(stats.positive)}</strong>positive replies</span>
       <span><strong>${stats.responseRate}%</strong>response</span>
     </span>
