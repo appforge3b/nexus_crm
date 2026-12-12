@@ -1,7 +1,7 @@
 import { esc, icon } from './markup.js';
 import { avatar, emptyState, plural } from './view-helpers.js';
 import { formatRelativeTime } from './format.js';
-import { CAMPAIGN_STATUS_LABELS, CHANNELS, CHANNEL_LABELS, DISPOSITION_LABELS, daysToFinish, displayDay, dispositionsFor } from './campaigns.js';
+import { APPROVAL_LABELS, CAMPAIGN_STATUS_LABELS, approvalModeOf, CHANNELS, CHANNEL_LABELS, DISPOSITION_LABELS, daysToFinish, displayDay, dispositionsFor } from './campaigns.js';
 import { LEAD_STATUS_LABELS } from './lead-filter.js';
 import { gmailComposeLink, mailtoLink } from './messaging.js';
 
@@ -85,6 +85,17 @@ function results(campaign, stats, team) {
     </section>`;
 }
 
+/** "How emails are approved": a choice for admins and owners, a plain line for everyone else. Only where NEXUS sends. */
+function approvalField(campaign, approval) {
+  if (!approval) return '';
+  const mode = approvalModeOf(campaign);
+  const hint = '<em class="field-hint">In batches: the Queue lists up to 20 due emails to read and approve together. Each one is still shown before it is approved.</em>';
+  if (!approval.canChange) return `<p class="field" data-approval-mode="${mode}"><span>How emails are approved</span> <strong>${esc(APPROVAL_LABELS[mode])}</strong></p>`;
+  return `<label class="field"><span>How emails are approved</span><select data-campaign-id="${esc(campaign.id)}" data-campaign-field="approvalMode">
+    ${approval.modes.map((value) => `<option value="${value}" ${mode === value ? 'selected' : ''}>${esc(APPROVAL_LABELS[value])}</option>`).join('')}
+  </select>${hint}</label>`;
+}
+
 function campaignDetail(view, team, remote) {
   const { campaign, stats } = view.detail;
   const attr = `data-campaign-id="${esc(campaign.id)}"`;
@@ -121,6 +132,7 @@ function campaignDetail(view, team, remote) {
             ${view.lists.map((list) => option(`list:${list.id}`, `List: ${list.name}`)).join('')}
           </select><em class="field-hint">Save a view on the Leads tab to use it here.</em></label>
           <label class="field"><span>Touches per person per day</span><input type="number" min="1" max="1000" ${attr} data-campaign-field="dailyCap" value="${Number(campaign.dailyCap) || 50}"></label>
+          ${approvalField(campaign, view.approval)}
         </div>
       </section>
       <section class="panel glass">
@@ -301,6 +313,32 @@ function whyEmpty(why) {
   return lines.length ? `<ul class="queue-why" data-queue-why>${lines.map((line) => `<li>${line}</li>`).join('')}</ul>` : '';
 }
 
+/**
+ * "Review batch" for one batch campaign: each due email with its first two lines (the full text one click away), a
+ * tick box, and the reason when it cannot be approved. Clicking the lead opens the usual single view to edit it.
+ */
+function batchPanel(batch) {
+  const row = (item) => `<li class="batch-row${item.problems.length ? ' blocked' : ''}" data-batch-row="${esc(item.key)}">
+      <input type="checkbox" data-batch-tick="${esc(item.key)}" ${item.ticked ? 'checked' : ''} ${item.problems.length || batch.busy ? 'disabled' : ''} aria-label="Approve the email to ${esc(item.name)}">
+      <div class="batch-body">
+        <p class="batch-who"><button type="button" class="link-btn" data-action="queue-pick" data-key="${esc(item.key)}">${esc(item.name)}</button>${item.company ? ` <span class="muted">· ${esc(item.company)}</span>` : ''} <span class="muted small">${esc(item.to || 'no email address')}</span></p>
+        <details><summary><strong>${esc(item.subject || '(no subject)')}</strong> <span class="muted">${esc(item.preview.join(' / '))}</span></summary><pre class="batch-full">${esc(item.body)}</pre></details>
+        ${item.problems.length ? `<ul class="mail-problems" data-batch-problems>${item.problems.map((problem) => `<li>${esc(problem)}</li>`).join('')}</ul>` : ''}
+      </div>
+    </li>`;
+  const results = batch.results ? `<ul class="batch-results" role="status" data-batch-results>${batch.results.map((result) => `<li class="${result.approved ? 'ok' : 'refused'}"><strong>${esc(result.name)}</strong>: ${esc(result.approved ? result.text : `not approved. ${result.text}`)}</li>`).join('')}</ul>` : '';
+  return `<section class="panel glass batch-panel" data-region="batch-panel" data-campaign="${esc(batch.campaignId)}">
+    <h2>Review batch: ${esc(batch.name)}</h2>
+    ${results}
+    ${batch.rows.length ? `<p class="secondary">Read each email, untick any you do not want to send, then approve the rest together. To change one, click the lead and edit it on its own.</p>
+    <ol class="batch-list">${batch.rows.map(row).join('')}</ol>
+    <div class="batch-actions">
+      <button type="button" class="btn primary" data-action="batch-approve" data-id="${esc(batch.campaignId)}" ${batch.ticked && !batch.busy ? '' : 'disabled'}>${icon('check', 16)}Approve ${plural(batch.ticked, 'email')}</button>
+      <span class="muted small">From ${esc(batch.mailbox)}, at its next free times, weekdays 8am to 1pm Eastern.</span>
+    </div>` : '<p class="muted">No more emails from this campaign are due for you today.</p>'}
+  </section>`;
+}
+
 export function renderQueue(view, { tags, now }) {
   const { queue, current, done, cap } = view;
   const win = view.lastWin ? `<div class="queue-win glass" role="status">
@@ -318,11 +356,11 @@ export function renderQueue(view, { tags, now }) {
       : !view.anyActive
         ? emptyState('pause', 'No campaign is running.', 'Start or resume a campaign to see its leads here.', '<button type="button" class="btn primary" data-action="lead-tab" data-id="campaigns">Go to Campaigns</button>')
         : emptyState('check', 'You are done for today.', 'Nothing else is due. Release another wave from Campaigns if you have time for more.', whyEmpty(view.why));
-    return `${win}${progress}${empty}${sendingPanel(view.mail)}`;
+    return `${win}${progress}${(view.batches || []).map(batchPanel).join('')}${empty}${sendingPanel(view.mail)}`;
   }
   const { contact, campaign, step, stepIndex } = current;
   const outcomes = dispositionsFor(step.channel);
-  return `${win}${progress}
+  return `${win}${progress}${(view.batches || []).map(batchPanel).join('')}
     <div class="queue-layout" data-queue-key="${esc(current.key)}">
       ${leadSide(current, tags, now)}
       <section class="queue-step glass">

@@ -23,10 +23,10 @@ describe('approving campaign emails in the Queue', () => {
   let server;
   let mailState;
 
-  async function boot({ mailbox = true, ready = true, seed = null, settings = {}, live = false, role = 'owner', environment = null, messages = [] } = {}) {
+  async function boot({ mailbox = true, ready = true, seed = null, settings = {}, live = false, role = 'owner', environment = null, messages = [], approvalMode = null } = {}) {
     const who = { ...me, tenant: { ...me.tenant, role }, memberships: [{ ...me.memberships[0], role }], ...(environment ? { environment } : {}) };
     server = fakeServer({ me: who });
-    server.seed('campaigns', { id: 'camp1', name: '504 wave 1', status: 'active', steps, dailyCap: 50, waveSize: 50, audience: { filter: {} } });
+    server.seed('campaigns', { id: 'camp1', name: '504 wave 1', status: 'active', steps, dailyCap: 50, waveSize: 50, audience: { filter: {} }, ...(approvalMode ? { approvalMode } : {}) });
     if (seed) seed(server);
     else {
       server.seed('contacts', lead('asha', 'Asha Rao'));
@@ -312,6 +312,111 @@ describe('approving campaign emails in the Queue', () => {
       await settle();
       expect(mailState.settings.scannerUrl).toBe('https://scan.example/?u={website}');
       expect(document.querySelector('[data-finding-scanner]').getAttribute('href')).toBe('https://scan.example/?u=acme-care.example');
+    });
+  });
+
+  describe('approving a batch', () => {
+    const seed = (fake) => {
+      fake.seed('contacts', lead('asha', 'Asha Rao'));
+      fake.seed('contacts', lead('kiran', 'Kiran Das'));
+      fake.seed('contacts', lead('ravi', 'Ravi Shah', { ownerId: null }));
+      fake.seed('contacts', lead('mira', 'Mira Iyer', { email: '' }));
+    };
+    const rows = () => [...document.querySelectorAll('[data-batch-row]')].map((row) => ({
+      name: row.querySelector('[data-action="queue-pick"]').textContent,
+      ticked: row.querySelector('[data-batch-tick]').checked,
+      disabled: row.querySelector('[data-batch-tick]').disabled,
+      problems: [...row.querySelectorAll('[data-batch-problems] li')].map((item) => item.textContent),
+    }));
+
+    it('leaves campaigns that approve one at a time exactly as they were', async () => {
+      await boot({ seed });
+      expect(document.querySelector('[data-region="batch-panel"]')).toBeNull();
+      expect(text('.queue-step h2')).toContain('Asha Rao');
+    });
+
+    it('lists each due email with a tick, and blocks the ones that cannot go, saying why', async () => {
+      await boot({ seed, approvalMode: 'batch' });
+      expect(text('[data-region="batch-panel"] h2')).toBe('Review batch: 504 wave 1');
+      expect(rows()).toEqual([
+        { name: 'Asha Rao', ticked: true, disabled: false, problems: [] },
+        { name: 'Kiran Das', ticked: true, disabled: false, problems: [] },
+        { name: 'Mira Iyer', ticked: false, disabled: true, problems: ['The lead has no valid email address.'] },
+        { name: 'Ravi Shah', ticked: false, disabled: true, problems: ['Only the person who owns a lead can approve its emails. Assign this lead to yourself first.'] },
+      ]);
+      const first = document.querySelector('[data-batch-row]');
+      expect(first.querySelector('summary').textContent).toContain('A question about Acme Care');
+      expect(first.querySelector('summary').textContent).toContain('Hi Asha, one idea for Acme Care.');
+      expect(first.querySelector('.batch-full').textContent).toBe('Hi Asha, one idea for Acme Care.');
+      expect(text('[data-action="batch-approve"]')).toBe('Approve 2 emails');
+
+      const tick = document.querySelector('[data-batch-tick="camp1|kiran"]');
+      tick.checked = false;
+      tick.dispatchEvent(new Event('change', { bubbles: true }));
+      expect(text('[data-action="batch-approve"]')).toBe('Approve 1 email');
+    });
+
+    it('asks once, approves the ticked emails together and shows what happened to each', async () => {
+      await boot({ seed, approvalMode: 'batch' });
+      let sent = null;
+      server.routes['POST /api/mail/messages/batch'] = (body) => {
+        sent = body;
+        const message = { id: 'eml1', contactId: 'asha', campaignId: 'camp1', stepIndex: 0, subject: 'A question about Acme Care', status: 'scheduled', approvedBy: 'usr_puja', scheduledFor: '2026-10-21T13:14:00.000Z', error: '' };
+        mailState = { ...mailState, messages: [message] };
+        return { approved: 1, results: [
+          { contactId: 'asha', campaignId: 'camp1', status: 'approved', message, mailbox: 'puja@out.example' },
+          { contactId: 'kiran', campaignId: 'camp1', status: 'refused', code: 'no_room', message: 'No room today: the mailbox has reached its daily limit. It stays in your Queue.' },
+        ] };
+      };
+      click('[data-action="batch-approve"]');
+      expect(sent).toBeNull();
+      const dialog = text('[role="alertdialog"]');
+      expect(dialog).toContain('Approve 2 emails in “504 wave 1” to go from puja@out.example');
+      expect(dialog).toContain('Test mode is on');
+      click(document.querySelector('[role="alertdialog"] [data-action="confirm-yes"]'));
+      await settle();
+      expect(sent.items.map((item) => [item.contactId, item.subject, item.body, item.findings])).toEqual([
+        ['asha', 'A question about Acme Care', 'Hi Asha, one idea for Acme Care.', []],
+        ['kiran', 'A question about Acme Care', 'Hi Kiran, one idea for Acme Care.', []],
+      ]);
+      expect([...document.querySelectorAll('[data-batch-results] li')].map((item) => item.textContent)).toEqual([
+        'Asha Rao: Goes Wed, Oct 21, 9:14 AM Eastern',
+        'Kiran Das: not approved. No room today: the mailbox has reached its daily limit. It stays in your Queue.',
+      ]);
+      // Asha is approved and waiting, so she leaves the list; Kiran stays for another day.
+      expect(rows().map((row) => row.name)).toEqual(['Kiran Das', 'Mira Iyer', 'Ravi Shah']);
+      expect(text('[data-region="mail-waiting"]')).toContain('Asha Rao');
+    });
+
+    it('opens a lead in the usual single view, where it can be edited and approved alone', async () => {
+      await boot({ seed, approvalMode: 'batch' });
+      click('[data-batch-row="camp1|kiran"] [data-action="queue-pick"]');
+      expect(text('.queue-step h2')).toContain('Kiran Das');
+      expect(document.querySelector('[data-action="mail-approve"]')).not.toBeNull();
+      setValue(document.querySelector('[data-queue-message]'), 'Hi Kiran, a shorter note.');
+      // Typing does not redraw the page; the next redraw shows the edited text in the batch list too.
+      click('[data-batch-row="camp1|kiran"] [data-action="queue-pick"]');
+      expect(document.querySelector('[data-batch-row="camp1|kiran"] .batch-full').textContent).toBe('Hi Kiran, a shorter note.');
+    });
+
+    it('shows no batch panel without a connected mailbox', async () => {
+      await boot({ seed, approvalMode: 'batch', mailbox: false });
+      expect(document.querySelector('[data-region="batch-panel"]')).toBeNull();
+    });
+
+    it('lets owners choose batches on the campaign, and shows members the choice without a control', async () => {
+      await boot({ seed, approvalMode: 'batch' });
+      window.location.hash = '#/outreach?tab=campaigns&c=camp1';
+      await settle();
+      const select = document.querySelector('[data-campaign-field="approvalMode"]');
+      expect(select.value).toBe('batch');
+      expect([...select.options].map((option) => option.textContent)).toEqual(['One at a time', 'In batches']);
+      booted?.sync?.stop();
+      await boot({ seed, approvalMode: 'batch', role: 'member' });
+      window.location.hash = '#/outreach?tab=campaigns&c=camp1';
+      await settle();
+      expect(document.querySelector('[data-campaign-field="approvalMode"]')).toBeNull();
+      expect(text('[data-approval-mode]')).toBe('How emails are approved In batches');
     });
   });
 });

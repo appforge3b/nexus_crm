@@ -48,6 +48,8 @@ export function validateCampaign(data) {
   if (!name) errors.push({ field: 'name', message: 'Campaign name is required' });
   else if (name.length > 80) errors.push({ field: 'name', message: 'Campaign name must be 80 characters or fewer' });
   if (data?.status != null && !CAMPAIGN_STATUSES.includes(data.status)) errors.push({ field: 'status', message: 'Unknown campaign status' });
+  // How its emails are approved: one at a time (the default, also when the field is missing) or in batches.
+  if (data?.approvalMode != null && !['single', 'batch'].includes(data.approvalMode)) errors.push({ field: 'approvalMode', message: 'Emails are approved one at a time or in batches' });
   const steps = data?.steps;
   if (!Array.isArray(steps) || steps.length > 12) errors.push({ field: 'steps', message: 'A campaign has between 1 and 12 steps' });
   else {

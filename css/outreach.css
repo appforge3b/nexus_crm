@@ -1418,6 +1418,20 @@ th[aria-sort="descending"] .sort-btn {
   font-size: 13px;
 }
 
+/* Review batch: a list of due emails to read and approve together. */
+.batch-panel { margin-bottom: 16px; }
+.batch-list { display: grid; gap: 8px; margin: 12px 0; padding: 0; list-style: none; }
+.batch-row { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--glass-border); border-radius: var(--radius-md, 10px); }
+.batch-row.blocked { opacity: 0.85; border-style: dashed; }
+.batch-row input[type="checkbox"] { margin-top: 3px; }
+.batch-who { margin: 0 0 4px; }
+.batch-row summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.batch-full { margin: 8px 0 0; white-space: pre-wrap; font: inherit; font-size: 13px; color: var(--text-secondary, var(--text-muted)); }
+.batch-row .mail-problems { margin: 6px 0 0; }
+.batch-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.batch-results { margin: 8px 0 12px; padding-left: 18px; font-size: 13px; }
+.batch-results .refused { color: var(--warning, #fcd34d); }
+
 .mail-problems {
   flex-basis: 100%;
   margin: 0 0 4px;

@@ -5,6 +5,7 @@ import { GOOGLE_AUTH_URL, verifyIdToken } from '../google.js';
 import { cookieNames, isSecure } from '../session.js';
 import { GMAIL_SCOPES, TOKEN_URL, mailClient, profile } from './gmail.js';
 import { cleanFindingKinds } from '../../js/findings.js';
+import { BATCH_LIMIT, approvalModeOf } from '../../js/campaigns.js';
 import { isSuppressed, lintEmail, scannerUrlProblem, withFooter } from './lint.js';
 import { DEFAULT_WINDOW, capFor, nextSlot, zoned } from './schedule.js';
 import {
@@ -165,52 +166,64 @@ export async function removeMailbox(ctx) {
   return json({ cancelled });
 }
 
+/** What every approval in one request shares: the workspace's rules, its never-contact list and this person's mailboxes. */
+async function approvalContext(ctx) {
+  const { db } = ctx;
+  const tenantId = ctx.auth.tenantId;
+  const [settings, suppression, mailboxes] = await Promise.all([mailSettings(db, tenantId), suppressionList(db, tenantId), listMailboxes(db, tenantId)]);
+  return { settings, suppression, mine: mailboxes.filter((mailbox) => mailbox.userId === ctx.auth.user.id && mailbox.status === 'active' && mailbox.hasToken) };
+}
+
 /**
- * A person approves one email to one lead. The server, not the browser, decides whether it may go:
- * the lead must be theirs, still due this step, contactable, and the text must pass every check.
- * It is then given the mailbox's next free time.
+ * Approves one email to one lead, or says why not. The server, not the browser, decides whether it may go: the lead
+ * must be the approver's, still due this step, contactable, and the text must pass every check. It is then given the
+ * mailbox's next free time. Both the single and the batch route use this, so the rules are the same for both.
+ * Returns { message, mailbox } or { refused: { status, code, message, problems? } }.
+ * `onlyDay` (batch): a free time on any other day than this one comes back as "no room".
  */
-export async function approveMessage(ctx) {
+async function approveOne(ctx, item, shared, { batch = false, onlyDay = null } = {}) {
   const { db, now } = ctx;
   const tenantId = ctx.auth.tenantId;
-  const body = await readJson(ctx.request, 100_000);
-  const refuse = (status, code, message) => { throw new HttpError(status, code, message); };
-  if (typeof body.contactId !== 'string' || typeof body.campaignId !== 'string') refuse(400, 'bad_request', 'Choose a lead and a campaign');
+  const refused = (status, code, message, extra = {}) => ({ refused: { status, code, message, ...extra } });
+  if (typeof item?.contactId !== 'string' || typeof item?.campaignId !== 'string') return refused(400, 'bad_request', 'Choose a lead and a campaign');
 
-  const { contact, campaign } = await leadAndCampaign(db, tenantId, body.contactId, body.campaignId);
-  if (!contact || !campaign) refuse(404, 'not_found', 'That lead or campaign no longer exists');
-  if (contact.ownerId !== ctx.auth.user.id) refuse(403, 'not_owner', 'Only the person who owns this lead can approve its emails. Assign the lead first.');
-  if (campaign.status !== 'active') refuse(409, 'campaign_inactive', 'This campaign is not running');
+  const { contact, campaign } = await leadAndCampaign(db, tenantId, item.contactId, item.campaignId);
+  if (!contact || !campaign) return refused(404, 'not_found', 'That lead or campaign no longer exists');
+  if (contact.ownerId !== ctx.auth.user.id) return refused(403, 'not_owner', 'Only the person who owns this lead can approve its emails. Assign the lead first.');
+  if (campaign.status !== 'active') return refused(409, 'campaign_inactive', 'This campaign is not running');
+  if (batch && approvalModeOf(campaign) !== 'batch') return refused(409, 'not_batch', 'This campaign approves its emails one at a time');
   const entry = contact.outreach?.[campaign.id];
   const step = entry && campaign.steps?.[entry.step];
-  if (!entry || entry.state !== 'active' || !step) refuse(409, 'not_due', 'This lead is no longer waiting at a step of this campaign');
-  if (step.channel !== 'email') refuse(409, 'not_email', 'This step is not an email');
-  if (contact.doNotContact) refuse(409, 'do_not_contact', 'This lead is marked do not contact');
+  if (!entry || entry.state !== 'active' || !step) return refused(409, 'not_due', 'This lead is no longer waiting at a step of this campaign');
+  if (step.channel !== 'email') return refused(409, 'not_email', 'This step is not an email');
+  if (contact.doNotContact) return refused(409, 'do_not_contact', 'This lead is marked do not contact');
   const to = String(contact.email || '').trim().toLowerCase();
-  if (isSuppressed(to, await suppressionList(db, tenantId))) refuse(409, 'suppressed', 'This address is on the never-contact list');
+  if (isSuppressed(to, shared.suppression)) return refused(409, 'suppressed', 'This address is on the never-contact list');
 
-  const settings = await mailSettings(db, tenantId);
-  if (settings.paused) refuse(409, 'paused', 'Sending is paused for the whole workspace');
-  const mine = (await listMailboxes(db, tenantId)).filter((mailbox) => mailbox.userId === ctx.auth.user.id && mailbox.status === 'active' && mailbox.hasToken);
-  const wanted = body.mailboxId ? mine.filter((mailbox) => mailbox.id === body.mailboxId) : mine;
-  if (!wanted.length) refuse(409, 'no_mailbox', 'Connect your outreach mailbox before approving emails');
+  const { settings } = shared;
+  if (settings.paused) return refused(409, 'paused', 'Sending is paused for the whole workspace');
+  const wanted = item.mailboxId ? shared.mine.filter((mailbox) => mailbox.id === item.mailboxId) : shared.mine;
+  if (!wanted.length) return refused(409, 'no_mailbox', 'Connect your outreach mailbox before approving emails');
 
   // A follow-up continues the conversation started by the earlier email, so it may leave the subject blank.
-  let subject = String(body.subject ?? '').trim();
-  const text = String(body.body ?? '');
+  let subject = String(item.subject ?? '').trim();
+  const text = String(item.body ?? '');
   const since = new Date(now.getTime() - 86_400_000);
   let best = null;
   for (const mailbox of wanted) {
     const slot = nextSlot({ now, mailbox, taken: await takenSlots(db, mailbox.id, since) });
     if (slot && (!best || slot < best.slot)) best = { mailbox, slot };
   }
-  if (!best) refuse(409, 'no_slot', 'Your mailbox has no free sending time in the coming weeks');
+  if (!best) return refused(409, 'no_slot', 'Your mailbox has no free sending time in the coming weeks');
+  if (onlyDay && zoned(best.slot, DEFAULT_WINDOW.timeZone).day !== onlyDay) {
+    return refused(409, 'no_room', 'No room today: the mailbox has reached its daily limit. It stays in your Queue.');
+  }
   if (!subject) {
     const earlier = await lastSent(db, { tenantId, contactId: contact.id, campaignId: campaign.id, mailboxId: best.mailbox.id });
     if (earlier) subject = /^re:/i.test(earlier.subject) ? earlier.subject : `Re: ${earlier.subject}`;
   }
   const problems = lintEmail({ subject, body: text, to, settings });
-  if (problems.length) return json({ error: 'needs_changes', message: 'This email cannot be approved yet.', problems }, { status: 422 });
+  if (problems.length) return refused(422, 'needs_changes', 'This email cannot be approved yet.', { problems });
 
   let id;
   try {
@@ -218,13 +231,51 @@ export async function approveMessage(ctx) {
       tenantId, mailboxId: best.mailbox.id, contactId: contact.id, campaignId: campaign.id, stepIndex: entry.step, to, subject,
       body: withFooter(text, settings), approvedBy: ctx.auth.user.id, now, scheduledFor: best.slot,
       // Which site findings the rep kept in the email, for a later look at whether they get more replies. Unknown kinds are dropped.
-      findings: cleanFindingKinds(body.findings),
+      findings: cleanFindingKinds(item.findings),
     });
   } catch (error) {
-    if (/UNIQUE/i.test(String(error?.message))) refuse(409, 'already_approved', 'An email for this step is already scheduled or sent');
+    if (/UNIQUE/i.test(String(error?.message))) return refused(409, 'already_approved', 'An email for this step is already scheduled or sent');
     throw error;
   }
-  return json({ message: publicMessage(await getMessage(db, tenantId, id)), mailbox: best.mailbox.email }, { status: 201 });
+  return { message: publicMessage(await getMessage(db, tenantId, id)), mailbox: best.mailbox.email };
+}
+
+/** A person approves one email to one lead (see approveOne for every check). */
+export async function approveMessage(ctx) {
+  const body = await readJson(ctx.request, 100_000);
+  const result = await approveOne(ctx, body, await approvalContext(ctx));
+  if (result.refused) {
+    const { status, code, message, problems } = result.refused;
+    if (problems) return json({ error: code, message, problems }, { status });
+    throw new HttpError(status, code, message);
+  }
+  return json(result, { status: 201 });
+}
+
+/**
+ * A person approves up to BATCH_LIMIT emails of a batch campaign at once, each one already shown to them in the Queue.
+ * Every item goes through exactly the checks of a single approval, on its own: one refused item does not stop the rest.
+ * They fill the next free times of one sending day (the day the first one lands on); once that day's limit is used up,
+ * the rest come back as "no room today" and stay in the Queue. Returns one result per item, in order.
+ */
+export async function approveBatch(ctx) {
+  const body = await readJson(ctx.request, 1_000_000);
+  if (!Array.isArray(body.items) || !body.items.length) throw new HttpError(400, 'bad_request', 'Choose the emails to approve');
+  if (body.items.length > BATCH_LIMIT) throw new HttpError(400, 'too_many', `Approve at most ${BATCH_LIMIT} emails at once`);
+  const shared = await approvalContext(ctx);
+  const results = [];
+  let day = null;
+  for (const item of body.items) {
+    const result = await approveOne(ctx, item, shared, { batch: true, onlyDay: day });
+    if (result.refused) {
+      const { code, message, problems } = result.refused;
+      results.push({ contactId: item?.contactId ?? null, campaignId: item?.campaignId ?? null, status: 'refused', code, message, ...(problems ? { problems } : {}) });
+      continue;
+    }
+    day ??= zoned(new Date(result.message.scheduledFor), DEFAULT_WINDOW.timeZone).day;
+    results.push({ contactId: item.contactId, campaignId: item.campaignId, status: 'approved', message: result.message, mailbox: result.mailbox });
+  }
+  return json({ results, approved: results.filter((result) => result.status === 'approved').length });
 }
 
 /**
