@@ -66,7 +66,7 @@ These limits are built in. They are not settings, and they are not a target to w
 | From the fourth week | 40 (the ceiling) |
 | Sending hours | Weekdays, 8am to 1pm US Eastern |
 | Spacing | Emails are spread evenly across the window, not sent in a burst |
-| Per run of the sending job | At most 5 emails every 5 minutes, across the workspace |
+| Per run of the sending job | At most 5 emails every 5 minutes in total, shared by every workspace on the server |
 
 An admin can set a lower daily limit on a mailbox, never a higher one.
 
@@ -95,7 +95,7 @@ Who you send to matters more than what you write.
 - **Prefer a named person over a shared inbox** (`info@`, `office@`) when the site gives one. Never write to `finance@`, `billing@`, `support@`, `careers@` or similar; they are the wrong desk and often report unknown senders as spam.
 - **Start each campaign with a small first wave** of the best-matched leads. Watch bounces and replies for a few days before releasing more.
 - **Bounces:** NEXUS marks a lead do not contact when its email bounces. If more than about 2 in 100 bounce, stop releasing waves and have the list checked.
-- **The never-contact list is permanent.** An address or a whole domain on it is refused at approval and again at sending. Add to it freely; ask an admin before removing anything.
+- **The never-contact list is permanent.** An address or a whole domain on it is refused at approval and again at sending. Add to it freely. Any member can edit the list in Settings, so our rule is: ask an admin before removing anything.
 
 ---
 
@@ -105,12 +105,14 @@ Who you send to matters more than what you write.
 An email cannot be approved until all of these pass:
 
 - Plain text only, no HTML.
-- One link at most. No attachments.
+- One link at most. (NEXUS has no way to attach a file, so there are never attachments.)
 - A subject line of one line, 120 characters or fewer.
 - No unfilled fields such as `{firstName}` left in the text.
 - None of the words **compliant**, **certified**, **guaranteed**, **lawsuit-proof**. We never promise those.
 - The lead has a valid email address, is not marked do not contact, and is not on the never-contact list.
-- An admin has saved the business postal address and the opt-out line. NEXUS adds both under every email.
+- The message is under 6,000 characters.
+- An admin has saved the business postal address. The opt-out line has a default wording, which an admin can change but not leave empty. NEXUS adds both under every email.
+- The campaign is running, sending is not paused for the workspace, and you have your own connected, active mailbox.
 
 ### What is left to you
 - **Keep it short.** Under about 120 words. A busy person should be able to read it without scrolling.
@@ -123,7 +125,7 @@ An email cannot be approved until all of these pass:
 - **Vary the wording.** Hundreds of identical emails from one mailbox are a spam signal. Use the fields, and edit the opening line when you have something specific.
 
 ### Follow-ups
-- A follow-up with a blank subject continues the same conversation as the first email, which is what you want.
+- A follow-up goes into the same conversation as the earlier email when that email was really sent from the same mailbox. You can leave its subject blank: NEXUS then uses "Re:" and the first subject. If no earlier email was sent from that mailbox, a blank subject is refused and you need to write one.
 - Two or three follow-ups, several working days apart, is enough. Stop after that.
 - Make each follow-up shorter than the one before, and add something new rather than "just checking in".
 
@@ -144,7 +146,7 @@ An email cannot be approved until all of these pass:
 - **Answer the same working day.** A reply is the best signal a mailbox can earn, and a fast answer is how leads turn into meetings.
 - **A reply stops that lead's campaign** automatically, so they do not get the next step while you are talking.
 - **"No", "remove me", "stop", or anything like it:** press **Never contact again**. Do not argue, do not send a last email. This is a legal requirement as well as good practice.
-- **Out-of-office and automatic replies** are not answers. Leave the lead in its campaign unless the message says the person has left.
+- **Out-of-office and automatic replies** are not answers. NEXUS recognises most of them and ignores them, so the campaign carries on. One it does not recognise is treated as a reply and stops the campaign; if you see one in Replies, the lead has already been stopped, so add it back to the campaign if the person is simply away.
 - **An angry reply** is handled the same as an opt-out. Tell an admin if it mentions a complaint or a regulator.
 - Opt-outs are honoured across every campaign and every mailbox in the workspace.
 
@@ -163,10 +165,10 @@ Check these weekly, per mailbox:
 
 If a mailbox starts landing in spam:
 
-1. **Pause it** in NEXUS. You can pause your own mailbox; an admin can pause any mailbox or all sending. NEXUS also pauses a mailbox on its own when too many of its emails bounce in a week, and it stays paused until a person looks.
+1. **Pause it** in NEXUS. You can pause your own mailbox; an admin can pause any mailbox or all sending. NEXUS also pauses a mailbox on its own when at least 3 of its emails, and at least 5 in every 100, bounced in the last 7 days. It stays paused until its owner or an admin resumes it.
 2. Check SPF, DKIM and DMARC still pass.
 3. Rest it for one to two weeks, using it only for ordinary person-to-person email.
-4. Restart at 10 a day and ramp again.
+4. Restart low and build up again. NEXUS does not restart the weekly ramp by itself: an admin sets the mailbox's daily limit to 10 by hand and raises it week by week.
 
 Google's own figures for the domain are in Google Postmaster Tools (free; an admin adds the domain once). Keep the reported spam rate under 0.1%, and never let it reach 0.3%.
 
@@ -186,7 +188,7 @@ This is a working summary, not legal advice. Ask before doing anything it does n
 
 ## 11. Testing without emailing real people
 
-Use the staging site. It sends real email only to our own test addresses and records everything else without sending. The Operator Guide has the end-to-end checklist. Never test a campaign by sending it to real leads in production.
+Use the staging site. Emails approved in NEXUS there are really sent only to the addresses and domains on the staging allow-list (our own test inboxes), and everything else is recorded without sending. An answer in Replies is really sent only when the person who replied is on that list. **Open in Gmail** and **Open in my mail app** are the exception: they send a real email from your own mail program to whatever address the lead has, on staging too. The Operator Guide has the end-to-end checklist. Never test a campaign by sending it to real leads in production.
 
 ---
 
