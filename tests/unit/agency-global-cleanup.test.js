@@ -4,7 +4,7 @@ import {
   NOT_CLIENT, checkClient, chooseLinks, crawlAgency, fingerprint, pageText, platformMentions, robotsAllows, robotsRules,
 } from '../../scripts/prospecting/agency_evidence.mjs';
 import {
-  IMPORT_HEADERS, cleanRow, eligible, emailKindStrict, evidenceLevel, exclusionFor, focusEvidence, honestTags, importTable, legacyPlatformsIn,
+  IMPORT_HEADERS, cleanRow, eligible, isClientOf, emailKindStrict, evidenceLevel, exclusionFor, focusEvidence, honestTags, importTable, legacyPlatformsIn,
   levelBefore, plausibleName, scoreGlobal, siteMentions, slug, verifiedPeople,
 } from '../../scripts/prospecting/clean_global_agencies.mjs';
 import { toCsv } from '../../scripts/prospecting/export_for_import.mjs';
@@ -126,11 +126,18 @@ describe('evidence levels', () => {
     expect(evidenceLevel({ own: { ...own, older: false } }).level).toBe('search-term-only');
   });
 
-  it('finds platform names and a healthcare focus across pages, needing two different healthcare terms', () => {
-    const pages = [page('https://a.example/', 'Websites for dentists'), page('https://a.example/industries', 'We also serve hospitals and Joomla users', 'industries')];
+  it('finds platform names and a healthcare focus across pages, needing three different healthcare terms', () => {
+    const pages = [page('https://a.example/', 'Websites for dentists and clinics'), page('https://a.example/industries', 'We also serve hospitals and Joomla users', 'industries')];
+    const health = /\b(dentists?|hospitals?|clinics?)\b/gi;
     expect(siteMentions(pages).Joomla.url).toBe('https://a.example/industries');
-    expect(focusEvidence(pages, /\b(dentists?|hospitals?)\b/gi).terms).toEqual(['dentist', 'hospital']);
-    expect(focusEvidence([pages[0]], /\b(dentists?|hospitals?)\b/gi)).toBeNull();
+    expect(focusEvidence(pages, health).terms).toEqual(['dentist', 'clinic', 'hospital']);
+    expect(focusEvidence([pages[0]], health)).toBeNull();
+  });
+
+  it('does not take the agency\'s own subdomains, portals, chambers or badge sites for clients', () => {
+    expect(isClientOf('smithdental.com', 'acmeweb.com')).toBe(true);
+    expect(['apps.acmeweb.com', 'acmeweb.itclientportal.com', 'web.siouxfallschamber.com', '10bestseo.com', 'creativecommons.org']
+      .some((client) => isClientOf(client, 'acmeweb.com'))).toBe(false);
   });
 
   it('maps stated platform labels to the legacy names', () => {
@@ -149,7 +156,7 @@ describe('evidence levels', () => {
 describe('cleaning contacts', () => {
   it('keeps plausible First Last names and rejects the junk the list carried', () => {
     expect(['Nat Rosasco', "Mary O'Brien", 'Anne-Marie Lee', 'John P. Smith', 'Sean McDonald'].every(plausibleName)).toBe(true);
-    expect(['To You', 'Job Title', 'Friendly Direct', 'Chief Creative', 'Executive Vice', 'Duda Fulfillment', 'Patricia RosascoNat', 'Nat', 'Smith Smith', 'Jane Smith (per About page)']
+    expect(['Reliable Engineering', 'It Works', 'To You', 'Job Title', 'Friendly Direct', 'Chief Creative', 'Executive Vice', 'Duda Fulfillment', 'Patricia RosascoNat', 'Nat', 'Smith Smith', 'Jane Smith (per About page)']
       .some(plausibleName)).toBe(false);
   });
 
@@ -175,7 +182,8 @@ describe('exclusions and labels', () => {
     expect(exclusionFor(readyRow({ Company: 'Westshire County Council' }))).toBe('not an agency');
     expect(exclusionFor(readyRow({ 'Size band': 'large' }))).toBe('size band large');
     expect(exclusionFor(readyRow(), { emailKindNew: 'webmail' })).toBe('webmail-only email');
-    expect(exclusionFor(readyRow(), { crawl: { status: 'http-404' } })).toBe('site did not load in the re-crawl');
+    expect(exclusionFor(readyRow(), { crawl: { status: 'http-404' } })).toBe('site gone in the re-crawl (404 or no DNS)');
+    expect(exclusionFor(readyRow(), { crawl: { status: 'http-520' } })).toBe('');
     expect(exclusionFor(readyRow(), { crawl: { status: 'http-403' } })).toBe('');
     expect(exclusionFor(readyRow(), { earlier: { wave: 'wave-1' } })).toBe('already shortlisted (wave-1)');
   });
@@ -202,6 +210,9 @@ describe('scoring and the import file', () => {
     const named = scoreGlobal({ ...base, evidence: { level: 'named-on-site', platforms: ['Drupal', 'Joomla'] }, healthcare: true });
     expect(named.lines.demand).toBe(24);
     expect(named.score).toBeGreaterThan(search.score);
+    // PHP or Magento alone is weak evidence, and an old PHP header is the weakest kind of older client site.
+    expect(scoreGlobal({ ...base, evidence: { level: 'named-on-site', platforms: ['PHP (custom)', 'Magento'] } }).lines.demand).toBe(10);
+    expect(scoreGlobal({ ...base, evidence: { level: 'client-older', platforms: ['PHP (custom)'] } }).lines.demand).toBe(16);
     expect(client.score).toBeLessThanOrEqual(100);
   });
 

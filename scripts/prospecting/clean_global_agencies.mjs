@@ -34,6 +34,8 @@ export const LEVEL_LABELS = {
   'search-term-only': 'Only the search term or an asset path suggested a legacy platform',
 };
 export const LEGACY = Object.keys(PLATFORM_TERMS);
+// PHP is a general programming language and Magento 2 is current, so naming them alone says little about older work.
+export const WEAK_PLATFORMS = new Set(['PHP (custom)', 'Magento']);
 
 /** "PHP (custom)", "Drupal 7", "asp.net" from any list → the platform names used in PLATFORM_TERMS. */
 export function legacyPlatformsIn(values) {
@@ -81,12 +83,15 @@ export function siteMentions(pages) {
   return found;
 }
 
-// A healthcare or public-sector focus needs two different terms on the agency's own pages, not one word in passing.
+// A healthcare or public-sector focus needs three different terms on the agency's own pages, not a word or two in an
+// industries list.
 const HEALTH_TERMS = /\b(healthcare|health care|medical practices?|medical offices?|medical groups?|medical websites?|dental practices?|dental offices?|dentists?|hospitals?|health systems?|clinics|physicians?|chiropract\w+|orthodont\w+|behavioral health|mental health|home health|hospice|senior living|pharmac(y|ies|eutical)|veterinar\w+|therapists?)\b/gi;
 const PUBLIC_TERMS = /\b(government|governments|municipal\w*|public sector|local government|county governments?|state agenc\w+|federal agenc\w+|school districts?|councils|cities and counties|public agenc\w+|government agenc\w+)\b/gi;
 
 // A client homepage whose title says it is a practice, clinic or care provider.
 export const HEALTH_CLIENT = /\b(dental|dentist\w*|medical|medicine|health|clinic|hospital|chiropract\w+|orthodont\w+|pediatric\w*|physicians?|therapy|hospice|senior care|home care|urgent care|dermatolog\w+|optometr\w+|podiatr\w+|surgery|surgical)\b/i;
+
+export const FOCUS_TERMS_NEEDED = 3;
 
 export function focusEvidence(pages, pattern) {
   const terms = new Map();
@@ -96,9 +101,20 @@ export function focusEvidence(pages, pattern) {
       if (!terms.has(term)) terms.set(term, { url: page.url, quote: page.text.slice(Math.max(0, match.index - 50), match.index + match[0].length + 50).trim() });
     }
   }
-  if (terms.size < 2) return null;
+  if (terms.size < FOCUS_TERMS_NEEDED) return null;
   const [first] = terms.values();
   return { url: first.url, terms: [...terms.keys()].slice(0, 6), quote: first.quote };
+}
+
+// Badge, directory and membership sites agencies link to from their footers, and client portals: not client sites.
+const NOT_CLIENT_SITE = /(^|\.)(10bestseo|dmca|aaf|astratoy|trustedsite|sitelock|norton|mcafee|topseos|expertise|upcity|sortlist|themanifest|agencyspotter|bark|thumbtack|houzz|angi|homeadvisor|alignable|nextdoor|manta|yellowpages|mapquest|crunchbase|glassdoor|indeed|bizjournals|inc|forbes|semrush|ahrefs|moz|yoast|elementor|wpbeaverbuilder|gravityforms|godaddy|namecheap|hostgator|dreamhost|ionos|cpanel|whmcs|itclientportal|clientportal|chamberorganizer|growthzoneapp|chambermaster|weblinkconnect)\.[a-z.]+$|chamber|clientportal|portal\./i;
+const rootLabel = (host) => String(host).split('.').slice(-2)[0] || '';
+
+/** True when `client` can be one of `agency`'s client sites: not the agency's own subdomain, a tool or a directory. */
+export function isClientOf(client, agency) {
+  if (!client || client === agency || NOT_CLIENT.test(client) || NOT_CLIENT_SITE.test(client)) return false;
+  const own = rootLabel(agency);
+  return !(own && (client.endsWith(`.${agency}`) || client.split('.').includes(own)));
 }
 
 /* ───────────── Contacts ───────────── */
@@ -114,6 +130,9 @@ const NOT_NAME_WORDS = new Set(`
   road suite floor review reviews testimonial testimonials case study work portfolio success story stories partner program award awards
   certified expert experts specialist specialists engineer engineers consultant consultants strategist strategists copywriter
   photographer coordinator assistant associate intern advisor board member members our-team happy customer customers family
+  it works reliable engineering quality custom smart great best solution pro pros tech systems network networks cloud data
+  software apps app mobile labs lab partners hosting host managed security secure growth local national global
+  community acquia pantheon drupal joomla shopify partner
 `.trim().split(/\s+/));
 
 const NAME_PART = /^(?:[A-Z][a-z]+(?:[-'][A-Z]?[a-z]+)*|(?:Mc|Mac|O'|D'|De|Van|Le|La)[A-Z][a-z]+)$/;
@@ -126,8 +145,7 @@ export function plausibleName(name) {
   if (parts.length < 2 || parts.length > 3) return false;
   const middleOk = (part, index) => index > 0 && index < parts.length - 1 && /^[A-Z]\.?$/.test(part);
   if (!parts.every((part, index) => middleOk(part, index) || NAME_PART.test(part))) return false;
-  const words = parts.filter((part) => part.length > 2);
-  if (words.some((part) => NOT_NAME_WORDS.has(part.toLowerCase()))) return false;
+  if (parts.some((part) => NOT_NAME_WORDS.has(part.replace(/\.$/, '').toLowerCase()))) return false;
   if (parts[0].length < 2 || parts[0].toLowerCase() === parts.at(-1).toLowerCase()) return false;
   return true;
 }
@@ -186,7 +204,11 @@ export function emailKindStrict(email, people, company = '') {
 export const NON_AGENCY_DOMAIN = /\.(gov|mil|edu)(\.[a-z]{2})?$|\.(gov|nhs|police|sch|ac|parliament|mod)\.uk$|\.gc\.ca$|\.(gov|edu|vic\.gov|nsw\.gov|qld\.gov)\.au$|\.k12\.[a-z]{2}\.us$|\.(state|ci|co|lib|cc)\.[a-z]{2}\.us$/i;
 export const NON_AGENCY_NAME = /\b(council|library|libraries|university|college|school district|public schools?|county of|city of|town of|village of|borough of|ministry|department of|department city|government|foundation|museum|church|parish|hospital|chamber of commerce|association|society|federation|institute|trust|charity|nhs|regional (library|network)|public works|development (corporation|district)|community development|housing|theat(re|er)|magazine|small business development|bureau of)\b/i;
 // Found by eye in both lists (December 2026): not agencies, though neither rule above catches them.
+// Web hosts rather than agencies, found among the top-scored rows.
+export const WEB_HOSTS = new Set(['scalahosting.com', 'cfdynamics.com', 'glowhost.com']);
 export const NOT_AGENCY_DOMAINS = new Set([
+  // Found when the top 40 were read live: a real-estate company and a retail marketing software product.
+  'dtplv.com', 'snapretail.com',
   'hacm.org', 'npconnect.org', 'opensourcematters.org', 'bureauveritas.com.au', 'mmac.org', 'communitydc.org', 'nationaltheatre.org.uk', 'idahosbdc.org',
 ]);
 // Names the rules catch that are agencies after all (reviewed by eye, December 2026). Keyed by domain.
@@ -197,10 +219,14 @@ export function exclusionFor(row, { earlier = null, crawl = null, emailKindNew =
   const domain = normalDomain(row.Website);
   if (earlier?.exclusion) return `earlier exclusion: ${earlier.exclusion}`;
   if (scrubbed?.white_label_competitor === 'yes') return 'white-label competitor (flagged by the global crawl)';
+  if (WEB_HOSTS.has(domain)) return 'web host, not an agency';
   if (NOT_AGENCY_DOMAINS.has(domain) || (!REVIEWED_AGENCIES.has(domain) && (NON_AGENCY_DOMAIN.test(domain) || NON_AGENCY_NAME.test(row.Company)))) return 'not an agency';
+  if (/hosting/i.test(row.Company) && !/design|develop|marketing|agency|studio|creative|digital|web\s?site/i.test(row.Company)) return 'web host, not an agency';
   if (String(row['Size band']).toLowerCase() === 'large') return 'size band large';
   if (emailKindNew === 'webmail') return 'webmail-only email';
-  if (crawl && /^(http-(404|410|5\d\d)|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|CERT|no-response|timeout)/i.test(crawl.status || '')) return 'site did not load in the re-crawl';
+  // Only a page that is gone or a domain that no longer resolves. 5xx and dropped connections are usually a firewall
+  // turning the crawler away from a live site, so those rows stay in, just without fresh evidence.
+  if (crawl && /^(http-(404|410)|ENOTFOUND)$/.test(crawl.status || '')) return 'site gone in the re-crawl (404 or no DNS)';
   if (earlier?.wave && /^wave-\d$/.test(earlier.wave)) return `already shortlisted (${earlier.wave})`;
   return '';
 }
@@ -232,6 +258,9 @@ export function honestTags(row, { evidence, healthcare, publicSector, emailKindN
 export const GLOBAL_SCORING = {
   demand: {
     level: { 'client-older': 26, 'named-on-site': 18, directory: 12, 'own-site-older': 6, 'search-term-only': 0 },
+    // The same level backed only by weak signals: client sites whose only sign of age is a PHP version below 8.1 in the
+    // server header, or a site that names only PHP or Magento.
+    weakClientOlder: 16, weakNamedOnSite: 10,
     perExtraOlderClient: 4, extraOlderClientCap: 8, // more older client sites, up to +8
     secondPlatformNamed: 2, // two or more legacy platforms named on the site
     healthcare: 4, publicSector: 4, // a focus found on the agency's own pages (not for search-term-only rows)
@@ -246,9 +275,12 @@ const clamp = (value, max) => Math.max(0, Math.min(max, value));
 export function scoreGlobal({ evidence, olderClientCount = 0, healthcare, publicSector, size, marketing, carePrice, carePlans, years, clients, people, emailKindNew, mxOk, phoneOnSite, drupal10 }) {
   const G = GLOBAL_SCORING;
   const S = SCORING;
+  const weak = evidence.platforms.length > 0 && evidence.platforms.every((platform) => WEAK_PLATFORMS.has(platform));
   let demand = G.demand.level[evidence.level] ?? 0;
+  if (weak && evidence.level === 'client-older') demand = G.demand.weakClientOlder;
+  if (weak && evidence.level === 'named-on-site') demand = G.demand.weakNamedOnSite;
   if (evidence.level === 'client-older') demand += Math.min(G.demand.extraOlderClientCap, G.demand.perExtraOlderClient * Math.max(0, olderClientCount - 1));
-  if (evidence.level === 'named-on-site' && evidence.platforms.length >= 2) demand += G.demand.secondPlatformNamed;
+  if (evidence.level === 'named-on-site' && evidence.platforms.filter((platform) => !WEAK_PLATFORMS.has(platform)).length >= 2) demand += G.demand.secondPlatformNamed;
   if (evidence.level !== 'search-term-only') demand += (healthcare ? G.demand.healthcare : 0) + (publicSector ? G.demand.publicSector : 0);
   demand = clamp(demand, S.demand.max);
 
@@ -265,7 +297,7 @@ export function scoreGlobal({ evidence, olderClientCount = 0, healthcare, public
   const timing = clamp((drupal10 ? G.timing.drupal10Client : 0) + (healthcare ? G.timing.healthcare : 0) + (publicSector ? G.timing.publicSector : 0), S.timing.max);
   const lines = { demand: round1(demand), handover: round1(handover), sell: round1(sell), reach: round1(reach), timing: round1(timing) };
   const score = Math.round(Object.values(lines).reduce((sum, value) => sum + value, 0));
-  const breakdown = `demand ${lines.demand}/40 (${evidence.level}${healthcare ? ', healthcare' : ''}${publicSector ? ', public sector' : ''}); handover ${lines.handover}/25 (size ${size}${marketing ? `, marketing-${marketing}` : ''}${carePrice != null ? `, care from ${carePrice}/mo` : ''}); sell ${lines.sell}/15 (${clients} client sites${carePlans ? ', care plans' : ''}${years != null ? `, ${years} years` : ''}); reach ${lines.reach}/15 (${owner ? `owner ${owner.name}` : people.length ? 'named person' : 'no named person'}, email ${emailKindNew || 'none'}); timing ${lines.timing}/5`;
+  const breakdown = `demand ${lines.demand}/40 (${evidence.level}${weak ? ', weak: PHP or Magento only' : ''}${healthcare ? ', healthcare' : ''}${publicSector ? ', public sector' : ''}); handover ${lines.handover}/25 (size ${size}${marketing ? `, marketing-${marketing}` : ''}${carePrice != null ? `, care from ${carePrice}/mo` : ''}); sell ${lines.sell}/15 (${clients} client sites${carePlans ? ', care plans' : ''}${years != null ? `, ${years} years` : ''}); reach ${lines.reach}/15 (${owner ? `owner ${owner.name}` : people.length ? 'named person' : 'no named person'}, email ${emailKindNew || 'none'}); timing ${lines.timing}/5`;
   return { score, lines, breakdown };
 }
 
@@ -302,7 +334,7 @@ const digits = (value) => String(value ?? '').replace(/\D/g, '').slice(-10);
 export function cleanRow(row, { scrubbed = null, seed = null, earlier = null, crawl = null, pages = [], clients = {} }) {
   const domain = normalDomain(row.Website);
   const clientDomains = [...new Set([...(scrubbed?.client_domains || []), normalDomain(row['Sample legacy client'])].filter(Boolean))]
-    .filter((client) => client !== domain && !NOT_CLIENT.test(client));
+    .filter((client) => isClientOf(client, domain));
   const checkedClients = clientDomains.map((client) => ({ domain: client, ...(clients[client] || {}) }));
   const olderClients = checkedClients.filter((client) => client.status === 'ok' && client.older);
   const drupal10 = checkedClients.some((client) => client.drupal10);
@@ -475,7 +507,7 @@ export function summary({ cleaned, shortlist, reserves, phone, orchestratorBefor
   lines.push(`- Email kind before: ${kinds((c) => c.row['Email kind'])}. After: ${kinds((c) => c.emailKindNew)}.`);
   lines.push(`- Decision maker filled before: ${cleaned.filter((c) => c.row['Decision maker']).length}. Kept after (a plausible First Last found on the agency's own pages): ${cleaned.filter((c) => c.people.length).length}.`);
   lines.push(`- Name and Salutation filled before: ${cleaned.filter((c) => c.row.Name).length}. After (address fits a named person): ${cleaned.filter((c) => c.emailPerson).length}.`);
-  lines.push(`- Healthcare tag before: ${cleaned.filter((c) => /healthcare|us-504-ada/.test(c.row.Tags)).length} rows had the 504 hook or a healthcare label. After (two or more healthcare terms on the agency's own pages, or a client homepage that is a practice or clinic): ${cleaned.filter((c) => c.healthcare).length}.`);
+  lines.push(`- Healthcare tag before: ${cleaned.filter((c) => /healthcare|us-504-ada/.test(c.row.Tags)).length} rows had the 504 hook or a healthcare label. After (three or more different healthcare terms on the agency's own pages, or a client homepage that is a practice or clinic): ${cleaned.filter((c) => c.healthcare).length}.`);
   lines.push('- email-verified is now mx-ok (it only ever meant the domain has a mail server); phone-verified is now phone-on-site; verified-legacy-clients is replaced by older-client-site, set only when a client homepage was read live as older; tag slugs are rebuilt (php-custom, asp-net).');
   lines.push('', '## Phone-first list (not shortlisted)', '');
   const phoneLevels = tally(phone, (c) => c.evidence.level);
@@ -486,7 +518,7 @@ export function summary({ cleaned, shortlist, reserves, phone, orchestratorBefor
     const why = [LEVEL_LABELS[c.evidence.level], c.evidence.detail ? c.evidence.detail.slice(0, 160) : '', c.healthcare ? 'healthcare focus on site' : '', c.people[0] ? `decision maker ${c.people[0].name}` : '', c.emailKindNew === 'named' ? 'named email' : ''].filter(Boolean).join('; ');
     lines.push(`| ${index + 1} | ${c.row.Company} (${c.domain}, ${c.row.Region}) | ${c.score} (${c.oldScore}) | ${why.replace(/\|/g, '/')} |`);
   });
-  lines.push('', '## Weights', '', 'Same five lines and maxima as score_agencies.mjs. Demand by evidence level: client-older 26 (+4 per further older client site, up to +8), named-on-site 18 (+2 if two or more platforms are named), directory 12, own-site-older 6, search-term-only 0; plus 4 for a healthcare focus and 4 for a public-sector focus found on the site (not for search-term-only). Handover and sell use the SCORING weights in score_agencies.mjs. Reach: owner found on the site 7 (another person 3), named email 5, MX found and phone on the site 3. Timing: a Drupal 10 client site 2, healthcare 2, public sector 1.');
+  lines.push('', '## Weights', '', 'Same five lines and maxima as score_agencies.mjs. Demand by evidence level: client-older 26 (+4 per further older client site, up to +8; 16 when the only sign of age is a PHP version below 8.1 in a server header), named-on-site 18 (+2 if two or more platforms other than PHP and Magento are named; 10 when only PHP or Magento is named), directory 12, own-site-older 6, search-term-only 0; plus 4 for a healthcare focus and 4 for a public-sector focus found on the site (not for search-term-only). Handover and sell use the SCORING weights in score_agencies.mjs. Reach: owner found on the site 7 (another person 3), named email 5, MX found and phone on the site 3. Timing: a Drupal 10 client site 2, healthcare 2, public sector 1.');
   return `${lines.join('\n')}\n`;
 }
 
@@ -501,14 +533,23 @@ async function main() {
   const phoneRows = readTable(await readFile(join(GLOBAL_DIR, 'phone_first_research.csv'), 'utf8'));
   const scrubbed = new Map(JSON.parse(await readFile(join(GLOBAL_DIR, 'agencies_scrubbed.json'), 'utf8')).flatMap((record) => [[record.canonical_domain || record.domain, record], [record.domain, record]]));
   const seeds = new Map(JSON.parse(await readFile(join(GLOBAL_DIR, 'raw_seeds.json'), 'utf8')).map((record) => [record.domain, record]));
-  const earlier = new Map(readTable(await readFile(EARLIER_SCORED, 'utf8')).map((row) => [normalDomain(row.domain), row]));
+  const earlierRows = readTable(await readFile(EARLIER_SCORED, 'utf8'));
+  const earlier = new Map(earlierRows.map((row) => [normalDomain(row.domain), row]));
+  // A wave lead under another domain can still be the same agency: match its email and phone too.
+  const waveContacts = new Map();
+  for (const row of earlierRows.filter((item) => /^wave-\d$/.test(item.wave))) {
+    if (row.email) waveContacts.set(String(row.email).trim().toLowerCase(), row);
+    if (digits(row.phone).length >= 7) waveContacts.set(digits(row.phone), row);
+  }
+  const earlierFor = (row, domain) => earlier.get(domain)
+    || waveContacts.get(String(row.Email || '').trim().toLowerCase()) || waveContacts.get(digits(row.Phone)) || null;
   const sites = await readJson(join(CACHE_DIR, 'sites.json'), {});
   const clients = await readJson(join(CACHE_DIR, 'clients.json'), {});
 
   const clean = async (row) => {
     const domain = normalDomain(row.Website);
     const record = scrubbed.get(domain);
-    return cleanRow(row, { scrubbed: record, seed: seeds.get(record?.domain || domain), earlier: earlier.get(domain), crawl: sites[domain], pages: await readPages(domain), clients });
+    return cleanRow(row, { scrubbed: record, seed: seeds.get(record?.domain || domain), earlier: earlierFor(row, domain), crawl: sites[domain], pages: await readPages(domain), clients });
   };
   const cleaned = [];
   for (const row of ready) cleaned.push(await clean(row));
