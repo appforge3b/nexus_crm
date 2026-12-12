@@ -107,7 +107,7 @@ export function focusEvidence(pages, pattern) {
 }
 
 // Badge, directory and membership sites agencies link to from their footers, and client portals: not client sites.
-const NOT_CLIENT_SITE = /(^|\.)(10bestseo|dmca|aaf|astratoy|trustedsite|sitelock|norton|mcafee|topseos|expertise|upcity|sortlist|themanifest|agencyspotter|bark|thumbtack|houzz|angi|homeadvisor|alignable|nextdoor|manta|yellowpages|mapquest|crunchbase|glassdoor|indeed|bizjournals|inc|forbes|semrush|ahrefs|moz|yoast|elementor|wpbeaverbuilder|gravityforms|godaddy|namecheap|hostgator|dreamhost|ionos|cpanel|whmcs|itclientportal|clientportal|chamberorganizer|growthzoneapp|chambermaster|weblinkconnect)\.[a-z.]+$|chamber|clientportal|portal\./i;
+const NOT_CLIENT_SITE = /(^|\.)(10bestseo|topdevelopers|asociaciondrupal|localdatacdn|dmca|aaf|astratoy|trustedsite|sitelock|norton|mcafee|topseos|expertise|upcity|sortlist|themanifest|agencyspotter|bark|thumbtack|houzz|angi|homeadvisor|alignable|nextdoor|manta|yellowpages|mapquest|crunchbase|glassdoor|indeed|bizjournals|inc|forbes|semrush|ahrefs|moz|yoast|elementor|wpbeaverbuilder|gravityforms|godaddy|namecheap|hostgator|dreamhost|ionos|cpanel|whmcs|itclientportal|clientportal|chamberorganizer|growthzoneapp|chambermaster|weblinkconnect)\.[a-z.]+$|chamber|clientportal|portal\.|(^|\.)cdn\d*\./i;
 const rootLabel = (host) => String(host).split('.').slice(-2)[0] || '';
 
 /** True when `client` can be one of `agency`'s client sites: not the agency's own subdomain, a tool or a directory. */
@@ -208,20 +208,23 @@ export const NON_AGENCY_NAME = /\b(council|library|libraries|university|college|
 export const WEB_HOSTS = new Set(['scalahosting.com', 'cfdynamics.com', 'glowhost.com']);
 export const NOT_AGENCY_DOMAINS = new Set([
   // Found when the top 40 were read live: a real-estate company and a retail marketing software product.
-  'dtplv.com', 'snapretail.com',
+  'dtplv.com', 'snapretail.com', 'salesloft.com',
   'hacm.org', 'npconnect.org', 'opensourcematters.org', 'bureauveritas.com.au', 'mmac.org', 'communitydc.org', 'nationaltheatre.org.uk', 'idahosbdc.org',
 ]);
 // Names the rules catch that are agencies after all (reviewed by eye, December 2026). Keyed by domain.
 export const REVIEWED_AGENCIES = new Set(['cityoftreestech.com', 'codeandtrust.com', 'dev.ngo', 'cakedc.com']);
 
 /** The first reason this row is left out, or '' when it may be shortlisted. Earlier waves are marked, not dropped. */
-export function exclusionFor(row, { earlier = null, crawl = null, emailKindNew = '', scrubbed = null } = {}) {
+export function exclusionFor(row, { earlier = null, crawl = null, emailKindNew = '', scrubbed = null, sells = {} } = {}) {
   const domain = normalDomain(row.Website);
   if (earlier?.exclusion) return `earlier exclusion: ${earlier.exclusion}`;
   if (scrubbed?.white_label_competitor === 'yes') return 'white-label competitor (flagged by the global crawl)';
   if (WEB_HOSTS.has(domain)) return 'web host, not an agency';
   if (NOT_AGENCY_DOMAINS.has(domain) || (!REVIEWED_AGENCIES.has(domain) && (NON_AGENCY_DOMAIN.test(domain) || NON_AGENCY_NAME.test(row.Company)))) return 'not an agency';
   if (/hosting/i.test(row.Company) && !/design|develop|marketing|agency|studio|creative|digital|web\s?site/i.test(row.Company)) return 'web host, not an agency';
+  if (sells.whiteLabel) return 'sells white-label or outsourced development itself';
+  if (sells.outsourcer) return 'development outsourcer, not a marketing-led agency';
+  if (sells.paidLinks) return 'sells paid links or placements';
   if (String(row['Size band']).toLowerCase() === 'large') return 'size band large';
   if (emailKindNew === 'webmail') return 'webmail-only email';
   // Only a page that is gone or a domain that no longer resolves. 5xx and dropped connections are usually a firewall
@@ -230,6 +233,80 @@ export function exclusionFor(row, { earlier = null, crawl = null, emailKindNew =
   if (earlier?.wave && /^wave-\d$/.test(earlier.wave)) return `already shortlisted (${earlier.wave})`;
   return '';
 }
+
+/* ───────────── What the agency sells ───────────── */
+
+// Selling white-label or outsourced work to other agencies: a competitor for the partner offer, not a partner.
+const WHITE_LABEL_SELLS = /\bwhite[- ]?label(?:ed)?\s+(?:web\s?site|web|seo|services?|design|development|developers?|support|partners?|partnership|programs?|programmes?|solutions?|marketing|wordpress|ppc|agency|fulfil+ment|maintenance|hosting)\b|\bour\s+(?:[a-z]+\s+){0,3}(?:reseller|agency partner) program(?:me)?\b(?!\s+(?:with|from|of)\b)|\boutsourc\w*\s+(?:web\s+)?development\s+(?:for|to)\s+agencies\b|\bwhite[- ]?label\s+for\s+agencies\b|\bwe\s+(?:work|build|partner)\s+(?:\w+\s+)?behind\s+your\s+brand/i;
+const WHITE_LABEL_URL = /white-?label|reseller|agency-partner/i;
+
+/** The page and quote where an agency offers white-label or outsourced work to other agencies, or null. */
+export function sellsWhiteLabel(pages) {
+  for (const page of pages) {
+    const match = WHITE_LABEL_SELLS.exec(page.text);
+    if (match) return { url: page.url, quote: page.text.slice(Math.max(0, match.index - 60), match.index + match[0].length + 60).trim() };
+  }
+  const page = pages.find((item) => WHITE_LABEL_URL.test(new URL(item.url).pathname) && /white[- ]?label|reseller/i.test(item.text));
+  return page ? { url: page.url, quote: (/[^.]{0,80}(white[- ]?label|reseller)[^.]{0,80}/i.exec(page.text) || [''])[0].trim() } : null;
+}
+
+// Selling developers by the head (staff augmentation, dedicated or offshore teams) rather than marketing-led websites.
+// Phrases that only a developer-for-hire business uses. "Dedicated team" alone is left out: agencies say it of their
+// account team, and hosts of "dedicated resources".
+const STAFFING = /\b(staff(?:ing)? augmentation|team augmentation|dedicated (?:developers?|development teams?|programmers?)|hire (?:dedicated |remote |offshore |expert |skilled |vetted )?(?:[a-z.#+]+ )?(?:developers?|programmers?|engineers?)|offshore (?:development|developers?|software development)|nearshore (?:development|developers?|teams?)|outsourc\w* (?:software|it|development) (?:services|company|partner)|it outsourcing|team extension)\b/gi;
+const NEGATED = /\b(never|not|no|without|rather than|instead of)\b[^.]{0,40}$/i;
+const MARKETING_SERVICES = /\b(seo|search engine optimi[sz]ation|ppc|pay[- ]per[- ]click|google ads|social media|branding|brand strategy|content marketing|email marketing|digital marketing|marketing agency|local seo|reputation management|graphic design|logo design)\b/gi;
+const TECH_STACK = /\b(java|python|node\.?js|react(?: native)?|angular|vue(?:\.js)?|golang|kotlin|swift|flutter|\.net|laravel|django|ruby on rails|spring boot|php|typescript|c#|c\+\+|ruby|scala|rust|elixir|xamarin|ionic)(?![\w.])/gi;
+
+const distinct = (pages, pattern) => {
+  const found = new Map();
+  for (const page of pages) for (const match of page.text.matchAll(pattern)) {
+    if (NEGATED.test(page.text.slice(Math.max(0, match.index - 60), match.index))) continue;
+    const term = match[0].toLowerCase();
+    if (!found.has(term)) found.set(term, { url: page.url, quote: page.text.slice(Math.max(0, match.index - 60), match.index + match[0].length + 60).trim() });
+  }
+  return found;
+};
+
+/**
+ * A development outsourcer rather than a marketing-led agency: it sells developers by the head (two or more staffing
+ * phrases, or one with no marketing services), or lists ten or more technologies and no marketing services at all.
+ * Returns the evidence or null. An agency that builds sites and also sells SEO or branding is not caught by the second test.
+ */
+export function developmentOutsourcer(pages) {
+  const staffing = distinct(pages, STAFFING);
+  const marketing = distinct(pages, MARKETING_SERVICES);
+  const tech = distinct(pages, TECH_STACK);
+  const first = (map) => map.values().next().value;
+  if (staffing.size >= 2 || (staffing.size === 1 && marketing.size === 0)) {
+    return { ...first(staffing), why: `sells developers: ${[...staffing.keys()].slice(0, 4).join(', ')}` };
+  }
+  if (tech.size >= 10 && marketing.size === 0) return { ...first(tech), why: `${tech.size} technologies listed, no marketing services` };
+  return null;
+}
+
+// Selling links or paid placements on other sites: not a web agency the partner offer is for.
+const PAID_LINKS = /\b(buy (?:high[- ]quality )?backlinks?|backlinks? for sale|paid guest posts?|sponsored posts? for sale|trusted editorial placements?|editorial placements? for)\b/i;
+export function sellsPaidLinks(pages) {
+  for (const page of pages) {
+    const match = PAID_LINKS.exec(page.text);
+    if (match) return { url: page.url, quote: page.text.slice(Math.max(0, match.index - 60), match.index + match[0].length + 60).trim() };
+  }
+  return null;
+}
+
+// Services a general (search-term-only) note may mention, as written on the agency's own pages.
+const SERVICE_NAMES = [
+  ['web design', /\bweb\s?(?:site\s)?design\b/i], ['SEO', /\bseo\b|search engine optimi[sz]ation/i], ['PPC', /\bppc\b|pay[- ]per[- ]click|google ads/i],
+  ['social media', /\bsocial media\b/i], ['branding', /\bbranding\b|\blogo design\b/i], ['hosting', /\b(?:web\s?site\s|web\s)?hosting\b/i],
+  ['website maintenance', /\b(?:web\s?site\s)?maintenance\b|\bcare plans?\b/i], ['e-commerce', /\be-?commerce\b|online stores?/i],
+  ['content writing', /\bcontent (?:writing|marketing)\b|\bcopywriting\b/i], ['email marketing', /\bemail marketing\b/i],
+  ['app development', /\b(?:mobile|web) app(?:lication)? development\b/i], ['video', /\bvideo (?:production|marketing)\b/i],
+];
+export const servicesNamed = (pages) => {
+  const text = pages.map((page) => page.text).join(' . ');
+  return SERVICE_NAMES.filter(([, pattern]) => pattern.test(text)).map(([name]) => name);
+};
 
 /* ───────────── Labels ───────────── */
 
@@ -365,10 +442,12 @@ export function cleanRow(row, { scrubbed = null, seed = null, earlier = null, cr
   const emailPerson = emailKindNew === 'named' ? rowPeople.find((person) => emailFitsPerson(row.Email, person)) : null;
   const mxOk = scrubbed ? scrubbed.email_mx_ok === 'yes' : /ok$/.test(row['Email status'] || '');
   const phoneOnSite = row['Phone on site'] === 'yes';
-  const exclusion = exclusionFor(row, { earlier, crawl, emailKindNew, scrubbed });
+  const sells = { whiteLabel: sellsWhiteLabel(pages), outsourcer: developmentOutsourcer(pages), paidLinks: sellsPaidLinks(pages) };
+  const exclusion = exclusionFor(row, { earlier, crawl, emailKindNew, scrubbed, sells });
+  const exclusionEvidence = /white-label/.test(exclusion) ? sells.whiteLabel : /outsourcer/.test(exclusion) ? sells.outsourcer : /paid links/.test(exclusion) ? sells.paidLinks : null;
   const wave = String(row.Country) === 'US' ? 'global-us' : 'global-reserve';
   const tags = honestTags(row, { evidence, healthcare, publicSector, emailKindNew, mxOk, phoneOnSite, drupal10, wave });
-  const { score, breakdown } = scoreGlobal({
+  const { score, breakdown, lines } = scoreGlobal({
     evidence, olderClientCount: olderClients.length, healthcare, publicSector,
     size: String(row['Size band'] || 'unknown').toLowerCase(), marketing: scrubbed?.marketing_led || '', carePrice: scrubbed?.care_price ?? null,
     carePlans: hasCarePlans({ care_plans: row['Care plans'] }), years: scrubbed?.years_trading ?? null,
@@ -376,7 +455,7 @@ export function cleanRow(row, { scrubbed = null, seed = null, earlier = null, cr
   });
   return {
     domain, row, evidence, olderClients, checkedClients, mentions, healthcare, healthcareFocus, healthcareClient, publicSector, publicFocus, people, emailKindNew, emailPerson,
-    mxOk, phoneOnSite, exclusion, tags, score, breakdown, drupal10, crawl, earlier, before: levelBefore({ row, scrubbed, seed }), oldScore: Number(row.Score) || 0,
+    mxOk, phoneOnSite, exclusion, exclusionEvidence, services: servicesNamed(pages), tags, score, breakdown, lines, drupal10, crawl, earlier, before: levelBefore({ row, scrubbed, seed }), oldScore: Number(row.Score) || 0,
   };
 }
 
@@ -384,7 +463,7 @@ export function cleanRow(row, { scrubbed = null, seed = null, earlier = null, cr
 
 export const ALL_HEADERS = [
   'domain', 'company', 'country', 'region', 'evidence_level', 'evidence_level_before', 'evidence_platforms', 'evidence_url', 'evidence_detail',
-  'older_client_sites', 'client_sites_checked', 'own_site', 'crawl_status', 'pages_read', 'exclusion', 'earlier_wave', 'old_score', 'new_score',
+  'older_client_sites', 'client_sites_checked', 'own_site', 'crawl_status', 'pages_read', 'exclusion', 'exclusion_evidence', 'earlier_wave', 'old_score', 'new_score',
   'score_change', 'score_breakdown', 'email', 'email_kind_old', 'email_kind_new', 'name_new', 'decision_maker_old', 'decision_maker_new',
   'other_people_new', 'healthcare_evidence', 'public_sector_evidence', 'size_band', 'tags_old', 'tags_new',
 ];
@@ -397,7 +476,7 @@ export function allRow(c) {
     evidence_platforms: c.evidence.platforms.join(', '), evidence_url: c.evidence.url, evidence_detail: c.evidence.detail,
     older_client_sites: c.olderClients.map((client) => client.domain).join('; '), client_sites_checked: c.checkedClients.filter((client) => client.status).length,
     own_site: c.crawl?.own ? `${c.crawl.own.platform} ${c.crawl.own.version}`.trim() : '', crawl_status: c.crawl?.status || 'not crawled',
-    pages_read: (c.crawl?.pages || []).filter((page) => page.status >= 200 && page.status < 400).length, exclusion: c.exclusion, earlier_wave: c.earlier?.wave || '',
+    pages_read: (c.crawl?.pages || []).filter((page) => page.status >= 200 && page.status < 400).length, exclusion: c.exclusion, exclusion_evidence: c.exclusionEvidence ? `${c.exclusionEvidence.why ? `${c.exclusionEvidence.why}: ` : ''}"${c.exclusionEvidence.quote.slice(0, 160)}" (${c.exclusionEvidence.url})` : '', earlier_wave: c.earlier?.wave || '',
     old_score: c.oldScore, new_score: c.score, score_change: c.score - c.oldScore, score_breakdown: c.breakdown, email: r.Email,
     email_kind_old: r['Email kind'], email_kind_new: c.emailKindNew, name_new: c.emailPerson?.name || '', decision_maker_old: r['Decision maker'],
     decision_maker_new: c.people[0] ? personLabel(c.people[0]) : '', other_people_new: c.people.slice(1).map(personLabel).join('; '),
@@ -469,6 +548,202 @@ export function importTable(cleaned, seen = { names: new Set(), phones: new Set(
 
 export const eligible = (c) => !c.exclusion && c.evidence.level !== 'search-term-only';
 export const byScore = (a, b) => b.score - a.score || a.domain.localeCompare(b.domain);
+
+/* ───────────── US import files: evidenced, general, wave A and the test ───────────── */
+
+const emailDomainOf = (email) => String(email ?? '').trim().toLowerCase().split('@')[1] || '';
+/** True when the address is on the agency's own domain, or a subdomain of it (mail.acme.com for acme.com). */
+export const onOwnDomain = (email, domain) => {
+  const host = emailDomainOf(email).replace(/^www\./, '');
+  return Boolean(host) && (host === domain || host.endsWith(`.${domain}`) || domain.endsWith(`.${host}`));
+};
+const usableEmail = (c) => Boolean(c.row.Email) && c.emailKindNew !== 'webmail';
+
+// A platform named only where it says nothing about the agency's own work: a testimonial, a "PHP errors" line in a
+// maintenance list, a hosting line, or a tag in a portfolio filter. Judged on the quote kept as evidence.
+const SERVICE_CONTEXT = /develop|design|build|support|migrat|upgrad|rebuild|theme|module|custom|expert|special|certif|platform|cms|integrat|consult|websites?\b|sites\b|store/i;
+const INCIDENTAL_CONTEXT = /\b(?:drupal|joomla|magento|typo3|concrete\s?cms)\s+seo\b|\berrors?\b|testimonial|stressful|thank you|they (?:were|did|made)|we migrated to\b|\bhosting for\b|outdated, error/i;
+
+/** Why a row's evidence is incidental and should not lead the first wave, or '' when it describes real work. */
+export function incidentalEvidence(c) {
+  if (c.evidence.level === 'client-older') return '';
+  const strong = c.evidence.platforms.filter((platform) => !WEAK_PLATFORMS.has(platform));
+  if (!strong.length) return 'only PHP or Magento named';
+  if (c.evidence.level !== 'named-on-site') return '';
+  // Each strong platform is judged on its own quote; one that reads as real work is enough.
+  const reasons = strong.map((platform) => {
+    const quote = c.mentions?.[platform]?.quote || '';
+    const at = quote.search(PLATFORM_TERMS[platform]);
+    const near = at >= 0 ? quote.slice(Math.max(0, at - 45), at + 55) : '';
+    if (!near) return 'named without any service beside it (a portfolio tag or a list)';
+    if (INCIDENTAL_CONTEXT.test(near)) return 'named in a testimonial, an error list or a hosting line';
+    if (!SERVICE_CONTEXT.test(near)) return 'named without any service beside it (a portfolio tag or a list)';
+    return '';
+  });
+  return reasons.includes('') ? '' : reasons[0];
+}
+
+/** The first wave: every row with a live-checked older client site, then the best of the rest by score, none incidental. */
+export function pickWaveA(evidenced, size = 40) {
+  const clientOlder = evidenced.filter((c) => c.evidence.level === 'client-older');
+  const rest = evidenced.filter((c) => c.evidence.level !== 'client-older' && !incidentalEvidence(c));
+  return [...clientOlder, ...rest].slice(0, Math.max(size, clientOlder.length));
+}
+
+const REGION_OF = Object.fromEntries([
+  ['northeast', 'CT ME MA NH RI VT NJ NY PA'], ['midwest', 'IL IN MI OH WI IA KS MN MO NE ND SD'],
+  ['south', 'DE FL GA MD NC SC VA DC WV AL KY MS TN AR LA OK TX'], ['west', 'AZ CO ID MT NV NM UT WY AK CA HI OR WA'],
+].flatMap(([region, states]) => states.split(' ').map((state) => [state, region])));
+export const usRegion = (state) => REGION_OF[String(state ?? '').trim().toUpperCase()] || 'unknown';
+const sizeOf = (c) => String(c.row['Size band'] || 'unknown').toLowerCase().replace('smallish', 'small');
+const stratumOf = (c) => `${sizeOf(c)}|${usRegion(c.row.Region)}`;
+
+// A fixed, repeatable order that does not follow the score, so neither group is "the best of" its pool.
+const shuffleKey = (text) => {
+  let hash = 2166136261;
+  for (const char of String(text)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0;
+  return hash;
+};
+const shuffled = (items) => [...items].sort((a, b) => shuffleKey(a.domain) - shuffleKey(b.domain) || a.domain.localeCompare(b.domain));
+
+/**
+ * Two test groups of `size` that look alike in size band and US census region. The evidenced pool sets the mix:
+ * each size-and-region cell gets its share of `size` (largest remainders), both groups draw that many from the same
+ * cell in a fixed shuffled order, and a cell the general pool cannot fill borrows from the same size band elsewhere.
+ */
+export function matchedTestGroups(evidencedPool, generalPool, size = 100) {
+  const cells = new Map();
+  for (const c of evidencedPool) cells.set(stratumOf(c), (cells.get(stratumOf(c)) || 0) + 1);
+  const total = Math.max(1, evidencedPool.length);
+  const target = Math.min(size, evidencedPool.length);
+  const shares = [...cells].map(([cell, count]) => ({ cell, exact: (count / total) * target, take: Math.floor((count / total) * target) }));
+  let left = target - shares.reduce((sum, share) => sum + share.take, 0);
+  for (const share of [...shares].sort((a, b) => (b.exact - b.take) - (a.exact - a.take) || a.cell.localeCompare(b.cell))) {
+    if (left <= 0) break;
+    share.take += 1;
+    left -= 1;
+  }
+  const evidenced = [];
+  const general = [];
+  const usedGeneral = new Set();
+  const takeGeneral = (filter, count) => {
+    const picked = shuffled(generalPool.filter((c) => !usedGeneral.has(c.domain) && filter(c))).slice(0, count);
+    picked.forEach((c) => usedGeneral.add(c.domain));
+    general.push(...picked);
+    return picked.length;
+  };
+  for (const { cell, take } of shares) {
+    evidenced.push(...shuffled(evidencedPool.filter((c) => stratumOf(c) === cell)).slice(0, take));
+    const got = takeGeneral((c) => stratumOf(c) === cell, take);
+    if (got < take) takeGeneral((c) => sizeOf(c) === cell.split('|')[0], take - got);
+  }
+  if (general.length < target) takeGeneral(() => true, target - general.length);
+  return { evidenced, general };
+}
+
+/** Columns for the general file: no evidence, platform, client or regulation columns, since none was checked. */
+export const GENERAL_HEADERS = [
+  'Name', 'Title', 'Email', 'Phone', 'Company', 'Website', 'Industry', 'Source', 'Tags', 'Score', 'Notes',
+  'How to reach', 'Country', 'State', 'Wave', 'Services named on site', 'Decision maker', 'Other people', 'Email kind', 'Email found at',
+  'Score breakdown', 'Care plans', 'Timezone', 'Address',
+];
+
+const publishedPrice = (text) => /\$\s?\d/.test(String(text ?? ''));
+
+/** A general (search-term-only) agency: scored on handover, sell and reach only, and noted with only what was read. */
+export function generalRow(c, { companyName = readableName(c.row.Company), phone = c.row.Phone, email = c.row.Email, extraTags = [] } = {}) {
+  const r = c.row;
+  const personLabel = (person) => (person.title ? `${person.name} (${person.title})` : person.name);
+  const lead = c.emailPerson ? (c.people.find((person) => person.name === c.emailPerson.name) || c.emailPerson) : null;
+  const decision = c.people.find((person) => !lead || person.name !== lead.name);
+  const others = c.people.filter((person) => person !== decision && (!lead || person.name !== lead.name));
+  const first = (decision || lead)?.name.split(' ')[0];
+  const tags = ['agency', 'agency-global', 'agency-general', 'country-us', c.mxOk ? 'mx-ok' : '', c.phoneOnSite ? 'phone-on-site' : '',
+    c.emailKindNew === 'named' ? 'named-email' : 'find-email', ...extraTags].filter(Boolean);
+  const notes = [
+    `Web agency in ${[r.Region, 'US'].filter(Boolean).join(', ')}.`,
+    c.services.length ? `Services named on its site: ${c.services.join(', ')}.` : '',
+    publishedPrice(r['Care plans']) ? `Care plans published: ${String(r['Care plans']).replace(/[.\s]+$/, '')}.` : '',
+    'Nothing is known about the platforms it works on. Read its site before writing; nothing has been sent to it.',
+  ].filter(Boolean).join('\n');
+  const cells = {
+    Name: lead ? lead.name : '', Title: lead ? cleanPersonTitle(lead.title) : '', Email: email || '', Phone: phone || '', Company: companyName, Website: r.Website,
+    Industry: 'Web agency', Source: SOURCE, Tags: tags.join('; '), Score: Math.round(c.lines.handover + c.lines.sell + c.lines.reach), Notes: notes,
+    'How to reach': c.emailKindNew === 'named' && email ? 'personal email' : email ? `shared inbox${first ? `: ask for ${first}` : ''}` : 'no email',
+    Country: 'US', State: r.Region, Wave: 'general', 'Services named on site': c.services.join(', '),
+    'Decision maker': decision ? personLabel(decision) : '', 'Other people': others.map(personLabel).join('; '), 'Email kind': c.emailKindNew,
+    'Email found at': r['Email found at'],
+    'Score breakdown': `handover ${c.lines.handover}/25; sell ${c.lines.sell}/15; reach ${c.lines.reach}/15 (out of 55: demand and timing are not scored without evidence)`,
+    'Care plans': publishedPrice(r['Care plans']) ? r['Care plans'] : '', Timezone: r.Timezone, Address: r.Address,
+  };
+  return GENERAL_HEADERS.map((header) => cells[header] ?? '');
+}
+
+const handSellReach = (c) => c.lines.handover + c.lines.sell + c.lines.reach;
+
+/**
+ * The two US files. Evidenced: eligible, stronger than a search term, a usable business email. General: eligible,
+ * search term only, an email on the agency's own domain. A general row sharing an email or phone with an evidenced row
+ * is dropped, so the two files never hold the same agency.
+ */
+export function usExports(cleaned, { waveSize = 40, testSize = 100 } = {}) {
+  const us = cleaned.filter((c) => c.row.Country === 'US' && !c.exclusion);
+  const evidenced = us.filter((c) => c.evidence.level !== 'search-term-only' && usableEmail(c)).sort(byScore);
+  const seenEmail = new Set(evidenced.map((c) => String(c.row.Email).toLowerCase()));
+  const seenPhone = new Set(evidenced.map((c) => digits(c.row.Phone)).filter((value) => value.length >= 7));
+  const general = us.filter((c) => c.evidence.level === 'search-term-only' && usableEmail(c) && onOwnDomain(c.row.Email, c.domain)
+    && !seenEmail.has(String(c.row.Email).toLowerCase()) && !seenPhone.has(digits(c.row.Phone)))
+    .sort((a, b) => handSellReach(b) - handSellReach(a) || a.domain.localeCompare(b.domain));
+  const waveA = pickWaveA(evidenced, waveSize);
+  const inWave = new Set(waveA.map((c) => c.domain));
+  const test = matchedTestGroups(evidenced.filter((c) => !inWave.has(c.domain)), general, testSize);
+  return { evidenced, general, waveA, test };
+}
+
+/** Both files in the NEXUS import format, company names and phones kept unique across the two. */
+export function usImportTables({ evidenced, general, waveA, test }, { takenNames = [] } = {}) {
+  const extra = (c) => ['agency-evidenced', waveA.includes(c) ? 'agency-wave-a' : '', test.evidenced.includes(c) ? 'agency-test-evidenced' : ''].filter(Boolean);
+  // Company names already used by the earlier waves count as taken, so no new row matches a wave lead by name.
+  const seen = { names: new Set(takenNames.map((name) => String(name).toLowerCase())), phones: new Set(), emails: new Set() };
+  const evidencedTable = importTable(evidenced.map((c) => ({ ...c, tags: [...c.tags, ...extra(c)] })), seen);
+  const rows = general.map((c) => {
+    const base = readableName(c.row.Company);
+    let companyName = base;
+    for (let n = 1; seen.names.has(companyName.toLowerCase()); n += 1) companyName = `${base} (${c.row.Region || 'US'})${n > 1 ? ` ${n}` : ''}`;
+    seen.names.add(companyName.toLowerCase());
+    const key = digits(c.row.Phone);
+    const phone = key.length >= 7 && seen.phones.has(key) ? '' : c.row.Phone;
+    if (key.length >= 7) seen.phones.add(key);
+    return generalRow(c, { companyName, phone, extraTags: test.general.includes(c) ? ['agency-test-general'] : [] });
+  });
+  return { evidenced: evidencedTable, general: { headers: GENERAL_HEADERS, rows } };
+}
+
+export const NEW_RULES = ['sells white-label or outsourced development itself', 'development outsourcer, not a marketing-led agency', 'sells paid links or placements'];
+
+/** What the US files hold, for SUMMARY.md: what the new rules removed, wave A a line each, and the test method and mix. */
+export function usSummary({ evidenced, general, waveA, test }, cleaned) {
+  const lines = ['', '## US import files', ''];
+  for (const reason of NEW_RULES) {
+    const rows = cleaned.filter((c) => c.row.Country === 'US' && c.exclusion === reason);
+    lines.push(`- ${reason}: ${rows.length} US rows (${rows.filter((c) => c.evidence.level !== 'search-term-only').length} evidenced). ${rows.map((c) => c.row.Company).join('; ')}.`);
+  }
+  lines.push(`- agencies_us_evidenced.csv: ${evidenced.length} rows (tag agency-evidenced and the evidence tag). Wave A (agency-wave-a): ${waveA.length}.`);
+  lines.push(`- agencies_us_general.csv: ${general.length} rows (tag agency-general), scored on handover, sell and reach only (out of 55), email on the agency's own domain only.`);
+  lines.push('', '### Wave A', '', 'Every row with a live-checked older client site comes first, then the best of the rest by score, leaving out rows whose only evidence is incidental: only PHP or Magento named; a platform named in a testimonial, an error list or a hosting line; or named with no service beside it (a portfolio filter tag or a bare list).', '');
+  waveA.forEach((c, index) => lines.push(`${index + 1}. ${c.row.Company} (${c.domain}, ${c.row.Region}), score ${c.score}: ${c.evidence.level}; ${c.evidence.detail.slice(0, 150).replace(/\|/g, '/')}`));
+  const mix = (group, key) => [...tally(group, key)].sort((a, b) => b[1] - a[1]).map(([name, count]) => `${name} ${count}`).join(', ');
+  const mean = (group, value) => Math.round(group.reduce((sum, c) => sum + value(c), 0) / Math.max(1, group.length) * 10) / 10;
+  lines.push('', '### The test: 100 evidenced against 100 general', '');
+  lines.push('Both groups come from agencies outside wave A. Each agency is placed in a cell by size band and US census region (Northeast, Midwest, South, West). The evidenced pool sets the mix: each cell gets its share of 100 by largest remainders, and both groups take that many from the same cell in a fixed shuffled order (a hash of the domain), so neither group is the top of its list by score. Where the general pool has too few in a cell, the rest come from the same size band in another region. Tags: agency-test-evidenced and agency-test-general.', '');
+  lines.push('| | Evidenced | General |', '| --- | --- | --- |');
+  lines.push(`| Rows | ${test.evidenced.length} | ${test.general.length} |`);
+  lines.push(`| Size band | ${mix(test.evidenced, sizeOf)} | ${mix(test.general, sizeOf)} |`);
+  lines.push(`| Region | ${mix(test.evidenced, (c) => usRegion(c.row.Region))} | ${mix(test.general, (c) => usRegion(c.row.Region))} |`);
+  lines.push(`| Average handover + sell + reach | ${mean(test.evidenced, handSellReach)} | ${mean(test.general, handSellReach)} |`);
+  lines.push(`| Named email | ${test.evidenced.filter((c) => c.emailKindNew === 'named').length} | ${test.general.filter((c) => c.emailKindNew === 'named').length} |`);
+  return `${lines.join('\n')}\n`;
+}
 
 /* ───────────── Summary ───────────── */
 
@@ -563,7 +838,12 @@ async function main() {
   await writeFile(join(CLEAN_DIR, 'phone_first_evidence.csv'), toCsv({ headers: ALL_HEADERS, rows: [...phone].sort(byScore).map(allRow) }));
   await writeFile(join(CLEAN_DIR, 'shortlist_us.csv'), toCsv(importTable(shortlist)));
   for (const [country, rows] of Object.entries(reserves)) await writeFile(join(CLEAN_DIR, `reserve_${country.toLowerCase()}.csv`), toCsv(importTable(rows)));
-  await writeFile(join(CLEAN_DIR, 'SUMMARY.md'), summary({ cleaned, shortlist, reserves, phone }));
+  const us = usExports(cleaned);
+  const tables = usImportTables(us, { takenNames: earlierRows.filter((row) => /^wave-\d$/.test(row.wave)).map((row) => readableName(row.name)) });
+  await writeFile(join(CLEAN_DIR, 'agencies_us_evidenced.csv'), toCsv(tables.evidenced));
+  await writeFile(join(CLEAN_DIR, 'agencies_us_general.csv'), toCsv(tables.general));
+  await writeFile(join(CLEAN_DIR, 'SUMMARY.md'), summary({ cleaned, shortlist, reserves, phone }) + usSummary(us, cleaned));
+  console.log(`US evidenced ${us.evidenced.length} (wave A ${us.waveA.length}), general ${us.general.length}, test ${us.test.evidenced.length} + ${us.test.general.length}.`);
   console.log(`Cleaned ${cleaned.length} ready rows and ${phone.length} phone-first rows; shortlist ${shortlist.length}; reserves ${Object.entries(reserves).map(([country, rows]) => `${country} ${rows.length}`).join(', ')}. Written to ${CLEAN_DIR}`);
 }
 

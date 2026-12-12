@@ -4,7 +4,7 @@ import {
   NOT_CLIENT, checkClient, chooseLinks, crawlAgency, fingerprint, pageText, platformMentions, robotsAllows, robotsRules,
 } from '../../scripts/prospecting/agency_evidence.mjs';
 import {
-  IMPORT_HEADERS, cleanRow, eligible, isClientOf, emailKindStrict, evidenceLevel, exclusionFor, focusEvidence, honestTags, importTable, legacyPlatformsIn,
+  GENERAL_HEADERS, IMPORT_HEADERS, cleanRow, developmentOutsourcer, generalRow, incidentalEvidence, matchedTestGroups, onOwnDomain, pickWaveA, sellsPaidLinks, sellsWhiteLabel, usExports, usRegion, eligible, isClientOf, emailKindStrict, evidenceLevel, exclusionFor, focusEvidence, honestTags, importTable, legacyPlatformsIn,
   levelBefore, plausibleName, scoreGlobal, siteMentions, slug, verifiedPeople,
 } from '../../scripts/prospecting/clean_global_agencies.mjs';
 import { toCsv } from '../../scripts/prospecting/export_for_import.mjs';
@@ -241,5 +241,90 @@ describe('scoring and the import file', () => {
     const plan = planLeadImport({ ...parsed, mapping }, { contacts: [], companies: [], tags: [] }, { now: new Date('2026-12-12T10:00:00.000Z'), newId: (() => { let n = 0; return () => `g-${++n}`; })(), batchId: 'global' });
     expect(plan.problems).toEqual([]);
     expect(plan.counts).toMatchObject({ rows: 2, created: 2, skipped: 0, duplicates: 0, badEmails: 0 });
+  });
+});
+
+describe('what an agency sells, read from its own pages', () => {
+  it('catches agencies that sell white-label work to other agencies, not ones in someone else\'s programme', () => {
+    expect(sellsWhiteLabel([page('https://a.example/', 'Services . White Label Web Development . SEO')])).toMatchObject({ url: 'https://a.example/' });
+    expect(sellsWhiteLabel([page('https://a.example/', 'Building for a client? Our web development reseller program gives agencies a partner.')])).not.toBeNull();
+    expect(sellsWhiteLabel([page('https://a.example/', 'Elite is the top tier of the BigCommerce agency partner program.')])).toBeNull();
+    expect(sellsWhiteLabel([page('https://a.example/', 'We design and build WordPress sites for dentists.')])).toBeNull();
+  });
+
+  it('catches developer-for-hire shops, but not agencies that mention a dedicated account team', () => {
+    expect(developmentOutsourcer([page('https://a.example/', 'Staff Augmentation . Hire PHP developers . Offshore development')])).toMatchObject({ why: expect.stringMatching(/^sells developers/) });
+    expect(developmentOutsourcer([page('https://a.example/', 'Java . Python . Node.js . React . Angular . Vue . Kotlin . Swift . Flutter . Laravel . PHP')])).toMatchObject({ why: '11 technologies listed, no marketing services' });
+    expect(developmentOutsourcer([page('https://a.example/', 'Your dedicated team: the real people behind your account. SEO and branding.')])).toBeNull();
+    expect(developmentOutsourcer([page('https://a.example/', 'The work never moves to subcontractors or offshore development shops. SEO, PPC.')])).toBeNull();
+    // An agency that builds in many languages but also sells marketing is not an outsourcer.
+    expect(developmentOutsourcer([page('https://a.example/', 'Java . Python . Node.js . React . Angular . Vue . Kotlin . Swift . Flutter . Laravel . PHP . SEO . Social media')])).toBeNull();
+  });
+
+  it('catches link sellers', () => {
+    expect(sellsPaidLinks([page('https://a.example/', 'Pricing . Website Development . SEO Services . Buy Backlinks')])).not.toBeNull();
+    expect(sellsPaidLinks([page('https://a.example/', 'Link building that earns mentions.')])).toBeNull();
+  });
+
+  it('gives each new rule its own reason', () => {
+    expect(exclusionFor(readyRow(), { sells: { whiteLabel: { url: 'u', quote: 'q' } } })).toBe('sells white-label or outsourced development itself');
+    expect(exclusionFor(readyRow(), { sells: { outsourcer: { url: 'u', quote: 'q' } } })).toBe('development outsourcer, not a marketing-led agency');
+    expect(exclusionFor(readyRow(), { sells: { paidLinks: { url: 'u', quote: 'q' } } })).toBe('sells paid links or placements');
+  });
+});
+
+describe('the US import files', () => {
+  const crawl = { status: 'ok', finalUrl: 'https://x.example/', pages: [{ status: 200 }], own: { platform: '', older: false } };
+  const make = (n, { text = 'We design websites.', state = 'GA', size = 'small', email } = {}) => cleanRow(
+    readyRow({ Company: `Agency ${n}`, Website: `https://agency${n}.example/`, Email: email || `info@agency${n}.example`, Phone: `+1 404-555-${String(1000 + n)}`, Region: state, 'Size band': size, 'Decision maker': '', 'Other people': '' }),
+    { crawl, pages: [page(`https://agency${n}.example/`, text)], scrubbed: { email_mx_ok: 'yes', seed_sources: ['google_places:Drupal'] } },
+  );
+
+  it('keeps incidental mentions out of wave A and puts older client sites first', () => {
+    const real = make(1, { text: 'Custom Drupal module development for universities.' });
+    const testimonial = make(2, { text: 'We migrated to Shopify from an outdated, error-prone Drupal site, a stressful time.' });
+    const tagOnly = make(3, { text: 'Portfolio . construction . Drupal . education . logo' });
+    expect(incidentalEvidence(real)).toBe('');
+    expect(incidentalEvidence(testimonial)).toBe('named in a testimonial, an error list or a hosting line');
+    expect(incidentalEvidence(tagOnly)).toBe('named without any service beside it (a portfolio tag or a list)');
+    const older = { ...make(4), evidence: { level: 'client-older', platforms: ['Drupal'], detail: 'old.example (Drupal 7)', url: '' }, score: 10 };
+    expect(pickWaveA([real, testimonial, tagOnly, older].sort((a, b) => b.score - a.score), 2).map((c) => c.domain)).toEqual(['agency4.example', 'agency1.example']);
+  });
+
+  it('only takes an email on the agency\'s own domain for the general file', () => {
+    expect(onOwnDomain('info@acme.example', 'acme.example')).toBe(true);
+    expect(onOwnDomain('jo@mail.acme.example', 'acme.example')).toBe(true);
+    expect(onOwnDomain('acme@otherhost.example', 'acme.example')).toBe(false);
+  });
+
+  it('builds two test groups with the same size and region mix', () => {
+    const states = ['GA', 'TX', 'NY', 'CA', 'OH'];
+    const evidencedPool = Array.from({ length: 30 }, (_, i) => make(100 + i, { text: 'Drupal development', state: states[i % 5], size: i % 3 ? 'small' : 'solo' }));
+    const generalPool = Array.from({ length: 60 }, (_, i) => make(200 + i, { state: states[i % 5], size: i % 3 ? 'small' : 'solo' }));
+    const { evidenced, general } = matchedTestGroups(evidencedPool, generalPool, 10);
+    const mix = (group) => group.map((c) => `${c.row['Size band']}|${usRegion(c.row.Region)}`).sort();
+    expect(evidenced).toHaveLength(10);
+    expect(general).toHaveLength(10);
+    expect(new Set(general.map((c) => c.domain)).size).toBe(10);
+    expect(mix(general)).toEqual(mix(evidenced));
+  });
+
+  it('writes general rows with no platform, client or regulation claims, scored out of 55', () => {
+    const general = make(300, { text: 'Web design . SEO . Social media . Website care plans' });
+    expect(general.evidence.level).toBe('search-term-only');
+    const row = Object.fromEntries(GENERAL_HEADERS.map((header, index) => [header, generalRow(general)[index]]));
+    expect(row.Tags.split('; ')).toEqual(['agency', 'agency-global', 'agency-general', 'country-us', 'mx-ok', 'phone-on-site', 'find-email']);
+    expect(row.Notes).not.toMatch(/drupal|joomla|php|legacy|504|healthcare|client/i);
+    expect(row.Notes).toContain('Services named on its site: web design, SEO, social media, website maintenance.');
+    expect(Number(row.Score)).toBeLessThanOrEqual(55);
+    expect(row['Score breakdown']).toMatch(/out of 55/);
+  });
+
+  it('never puts the same agency in both files', () => {
+    const evidencedRow = make(400, { text: 'Drupal development' });
+    const twin = make(401, { email: evidencedRow.row.Email });
+    const { evidenced, general } = usExports([evidencedRow, twin, make(402)]);
+    expect(evidenced.map((c) => c.domain)).toEqual(['agency400.example']);
+    expect(general.map((c) => c.domain)).toEqual(['agency402.example']);
   });
 });
