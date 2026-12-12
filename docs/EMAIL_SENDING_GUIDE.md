@@ -125,7 +125,7 @@ An email cannot be approved until all of these pass:
 - **Vary the wording.** Hundreds of identical emails from one mailbox are a spam signal. Use the fields, and edit the opening line when you have something specific.
 
 ### Follow-ups
-- A follow-up goes into the same conversation as the earlier email when that email was really sent from the same mailbox. You can leave its subject blank: NEXUS then uses "Re:" and the subject of the last email really sent to that lead in that campaign from that mailbox. If no earlier email was sent from that mailbox, a blank subject is refused and you need to write one.
+- A follow-up goes into the same conversation as the earlier email when that email was really sent from the same mailbox. You can leave its subject blank: NEXUS then uses "Re:" and the subject of the last email really sent to that lead in that campaign from that mailbox (it does not add a second "Re:" if that subject already starts with one). If no earlier email was sent from that mailbox, a blank subject is refused and you need to write one.
 - Two or three follow-ups, several working days apart, is enough. Stop after that.
 - Make each follow-up shorter than the one before, and add something new rather than "just checking in".
 
@@ -146,7 +146,7 @@ An email cannot be approved until all of these pass:
 - **Answer the same working day.** A reply is the best signal a mailbox can earn, and a fast answer is how leads turn into meetings.
 - **A reply stops that lead's campaign** automatically, so they do not get the next step while you are talking.
 - **"No", "remove me", "stop", or anything like it:** press **Never contact again**. Do not argue, do not send a last email. This is a legal requirement as well as good practice.
-- **Out-of-office and automatic replies** are not answers. NEXUS ignores the ones that mark themselves as automatic (most mail systems do this), so the campaign carries on. It does not read the text, so one that is not marked is treated as a reply and stops the campaign. NEXUS cannot put a stopped lead back into the same campaign. If you see one in Replies and the person is simply away, set a reminder date on the reply and follow up by hand when they are back.
+- **Out-of-office and automatic replies** are not answers. NEXUS ignores the ones that mark themselves as automatic (most mail systems do this), so the campaign carries on. It does not read the text, so one that is not marked is treated as a reply and stops the campaign. NEXUS cannot put a stopped lead back into the same campaign. If you see one in Replies and the person is simply away, change the reply's category to **Not now**, pick a date after today under **Remind me on**, and press **Remind me**. The reply moves to **Coming back later** and returns to your list on that day, when you follow up by hand. The reminder control only shows for the **Not now** category.
 - **An angry reply** is handled the same as an opt-out. Tell an admin if it mentions a complaint or a regulator.
 - Opt-outs are honoured across every campaign and every mailbox in the workspace.
 
