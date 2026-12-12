@@ -9,6 +9,7 @@ NEXUS is an ultra-fast, zero-runtime-dependency sales command center built with 
 ## 🌟 Table of Contents
 - [Executive Overview](#executive-overview)
 - [📖 User Guide](docs/USER_GUIDE.md) *(for team members: settings, daily workflow, shortcuts, backups and Excel)*
+- [✉️ Email Sending Guide](docs/EMAIL_SENDING_GUIDE.md) *(for everyone who sends campaign email: mailboxes, daily limits, writing, replies and staying out of spam)*
 - [🛠️ Operator Guide](docs/OPERATOR_GUIDE.md) *(for super admins and workspace owners: the two sites, creating workspaces, data from before sign-in)*
 - [Key Business Scenarios](#key-business-scenarios)
 - [Feature Walkthrough](#feature-walkthrough)
