@@ -7,6 +7,7 @@ import { ME_KEY, createCloud } from './cloud.js';
 import { mountAdmin } from './admin.js';
 import { renderBootScreen } from './cloud-views.js';
 import { plural } from './view-helpers.js';
+import { describeSendTo } from './send-to.js';
 
 function readCachedMe(storage) {
   try {
@@ -36,15 +37,12 @@ export function showEnvironment(root, me) {
   return true;
 }
 
-/** "a.example and b@c.example" from the staging allow-list. */
-export const listOfAddresses = (list = []) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0] || '');
-
 /**
  * What staging does with email, in one line: really sent only to the allow-list (STAGING_SEND_TO), or nothing at all
  * when the list is empty.
  */
 export function stagingMailLine(sendTo = []) {
-  return sendTo.length ? `Staging: test data. Email is only really sent to ${listOfAddresses(sendTo)} addresses.` : 'Staging: test data, nothing is sent';
+  return sendTo.length ? `Staging: test data. Email is only really sent to ${describeSendTo(sendTo)}.` : 'Staging: test data, nothing is sent';
 }
 
 /**

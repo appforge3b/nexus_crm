@@ -189,6 +189,13 @@ describe('approving campaign emails in the Queue', () => {
       expect(document.querySelector('[data-same-inbox]')).toBeNull();
     });
 
+    it('treats a lead at a plus-address of the Gmail test inbox as really sent, with no same-account warning', async () => {
+      await boot({ ...base, sendTo: ['getnext.website', 'test.nexus2027@gmail.com'], seed(fake) { fake.seed('contacts', lead('g1', 'Gmail Test', { email: 'test.nexus2027+0001@gmail.com' })); } });
+      expect(text('.mail-how')).toContain('On staging this one is really sent: the address is on the test list.');
+      expect(document.querySelector('[data-same-inbox]')).toBeNull();
+      expect(document.getElementById('env-banner').textContent).toBe('Staging: test data. Email is only really sent to getnext.website addresses and test.nexus2027@gmail.com (with its plus-addresses).');
+    });
+
     it('says how many of a batch will really be sent', async () => {
       await boot({ ...base, approvalMode: 'batch' });
       click('[data-action="batch-approve"]');

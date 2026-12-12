@@ -6,7 +6,8 @@
  *
  * It fails while the database_id placeholder is still there, when an id is not a D1 id, when staging and production
  * share an id, when the site and the job disagree, or when APP_ENV = "staging" is missing. It also fails when
- * STAGING_SEND_TO is set outside the staging blocks, or lists a wildcard, a bare top-level domain or a free mail service.
+ * STAGING_SEND_TO is set outside the staging blocks, or lists a wildcard, a bare top-level domain or a whole free mail
+ * domain (a single full address at one, such as test.nexus2027@gmail.com, is allowed).
  * Reads files only.
  */
 import { readFileSync } from 'node:fs';
@@ -110,7 +111,7 @@ export function checkSendTo({ pages, jobs, targets }) {
       const domain = entry.includes('@') ? entry.slice(entry.lastIndexOf('@') + 1) : entry;
       if (entry.includes('*')) problems.push(`${where}: STAGING_SEND_TO entry "${entry}" is a wildcard. List real domains or addresses only.`);
       else if (!domain.includes('.')) problems.push(`${where}: STAGING_SEND_TO entry "${entry}" is a bare top-level domain. It would match every address there.`);
-      else if (PUBLIC_MAIL_DOMAINS.has(domain)) problems.push(`${where}: STAGING_SEND_TO entry "${entry}" is a public mail service. Staging could then write to real people.`);
+      else if (!entry.includes('@') && PUBLIC_MAIL_DOMAINS.has(domain)) problems.push(`${where}: STAGING_SEND_TO entry "${entry}" is a whole public mail service. Staging could then write to real people. List a single full address there instead.`);
       else if (parseSendTo(entry).rejected.length) problems.push(`${where}: STAGING_SEND_TO entry "${entry}" is not a domain or an email address.`);
     }
   }

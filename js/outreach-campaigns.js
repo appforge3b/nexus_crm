@@ -7,7 +7,7 @@ import { leadRows } from './leads-local.js';
 import { validateCampaign } from './validation.js';
 import { plural } from './view-helpers.js';
 import { isSuppressed, lintEmail } from './mail-lint.js';
-import { onSendToList } from './send-to.js';
+import { describeSendTo, onSendToList } from './send-to.js';
 
 const OPEN_STATUSES = ['new', 'working', 'replied', 'interested', 'meeting'];
 const queueKey = (item) => `${item.campaign.id}|${item.contact.id}`;
@@ -297,7 +297,7 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     const list = mail.data?.sendTo || [];
     if (!list.length) return 'Test mode is on: they will be recorded, not sent.';
     const real = addresses.filter((address) => onSendToList(list, address)).length;
-    return `On staging only emails to ${list.join(', ')} addresses are really sent: ${real} of these will be, the rest are recorded, not sent.`;
+    return `On staging only emails to ${describeSendTo(list)} are really sent: ${real} of these will be, the rest are recorded, not sent.`;
   }
 
   /** True when `to` is `mailbox` or a plus-address of it: the same Google account. */

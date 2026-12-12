@@ -2,7 +2,7 @@ import { esc, icon } from './markup.js';
 import { emptyState, plural } from './view-helpers.js';
 import { formatRelativeTime } from './format.js';
 import { ANSWERS, HANDLED_LABELS, REPLY_CATEGORIES, REPLY_CATEGORY_LABELS } from './outreach-replies.js';
-import { onSendToList } from './send-to.js';
+import { describeSendTo, onSendToList } from './send-to.js';
 
 /** What happens to an answer when sending is not live: really sent to staging's allow-list, otherwise recorded. */
 const answerNote = (view, reply) => (view.sendTo?.length && onSendToList(view.sendTo, reply.fromEmail)
@@ -107,7 +107,7 @@ export function renderReplies(view, { now }) {
   }
   const intro = `<p class="secondary reply-intro">${view.open.length
     ? `${plural(view.open.length, 'reply', 'replies')} waiting, oldest first. Answer within the hour where you can.`
-    : ''}${view.live ? '' : `${view.open.length ? ' ' : ''}<span class="mail-banner">${esc(view.sendTo?.length ? `Staging: answers to ${view.sendTo.join(', ')} addresses are really sent. All others are recorded, not sent.` : 'Test mode: answers are recorded, not sent.')}</span>`}</p>`;
+    : ''}${view.live ? '' : `${view.open.length ? ' ' : ''}<span class="mail-banner">${esc(view.sendTo?.length ? `Staging: answers to ${describeSendTo(view.sendTo)} are really sent. All others are recorded, not sent.` : 'Test mode: answers are recorded, not sent.')}</span>`}</p>`;
   const body = view.open.length
     ? `<div class="reply-list">${view.open.map((reply) => card(reply, view)).join('')}</div>`
     : emptyState('check', 'No replies waiting.', 'When a lead answers a campaign email it appears here within a few minutes.');

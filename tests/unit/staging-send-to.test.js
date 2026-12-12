@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { onSendToList, parseSendTo } from '../../js/send-to.js';
+import { describeSendTo, onSendToList, parseSendTo } from '../../js/send-to.js';
 import { mailIsLive, mailMayGo, sendToLabel, stagingSends } from '../../server/app-env.js';
-import { listOfAddresses, stagingMailLine } from '../../js/boot.js';
+import { stagingMailLine } from '../../js/boot.js';
+import { classifyIncoming } from '../../server/mail/gmail.js';
 
 const staging = (list, extra = {}) => ({ APP_ENV: 'staging', STAGING_SEND_TO: list, ...extra });
 
@@ -56,6 +57,40 @@ describe('the staging allow-list', () => {
   it('says what staging does with email in the banner', () => {
     expect(stagingMailLine(['getnext.website'])).toBe('Staging: test data. Email is only really sent to getnext.website addresses.');
     expect(stagingMailLine([])).toBe('Staging: test data, nothing is sent');
-    expect(listOfAddresses(['a.example', 'b.example', 'c@d.example'])).toBe('a.example, b.example and c@d.example');
+    expect(stagingMailLine(['getnext.website', 'test.nexus2027@gmail.com']))
+      .toBe('Staging: test data. Email is only really sent to getnext.website addresses and test.nexus2027@gmail.com (with its plus-addresses).');
+    expect(describeSendTo(['a.example', 'b.example', 'c@d.example'])).toBe('a.example addresses, b.example addresses and c@d.example (with its plus-addresses)');
+  });
+});
+
+describe('a single test address at a free mail service', () => {
+  const LIST = 'getnext.website,test.nexus2027@gmail.com';
+
+  it('matches that address and its plus-addresses only, compared exactly', () => {
+    expect(onSendToList(LIST, 'test.nexus2027+0007@gmail.com')).toBe(true);
+    expect(onSendToList(LIST, 'test.nexus2027@gmail.com')).toBe(true);
+    expect(onSendToList(LIST, 'Test.Nexus2027+0001@Gmail.com')).toBe(true);
+    for (const other of ['other.person@gmail.com', 'test.nexus2027x@gmail.com', 'test.nexus20270@gmail.com', 'test.nexus2027@googlemail.com', 'testnexus2027@gmail.com', 'x+test.nexus2027@gmail.com']) {
+      expect(onSendToList(LIST, other)).toBe(false);
+    }
+    expect(parseSendTo(LIST)).toEqual({ domains: new Set(['getnext.website']), addresses: new Set(['test.nexus2027@gmail.com']), rejected: [] });
+  });
+
+  it('still refuses a whole free mail domain', () => {
+    expect(parseSendTo('gmail.com, Outlook.com')).toEqual({ domains: new Set(), addresses: new Set(), rejected: ['gmail.com', 'outlook.com'] });
+    expect(onSendToList('gmail.com', 'test.nexus2027@gmail.com')).toBe(false);
+  });
+
+  it('sends on staging only, and production still ignores the list', () => {
+    expect(mailMayGo(staging(LIST), 'test.nexus2027+0042@gmail.com')).toBe(true);
+    expect(mailMayGo(staging(LIST), 'someone.else@gmail.com')).toBe(false);
+    expect(mailMayGo({ MAIL_MODE: 'dry-run', STAGING_SEND_TO: LIST }, 'test.nexus2027+0042@gmail.com')).toBe(false);
+    expect(sendToLabel({ STAGING_SEND_TO: LIST })).toEqual([]);
+  });
+
+  it('still reads a reply from the test inbox as a reply when a different account sends', () => {
+    expect(classifyIncoming({ headers: { from: 'Test <test.nexus2027@gmail.com>' }, labels: ['INBOX'] }, 'puja@out.example')).toBe('reply');
+    // Only if the sending account were the test inbox itself would its own email come back as "ours".
+    expect(classifyIncoming({ headers: { from: 'test.nexus2027@gmail.com' }, labels: ['SENT', 'INBOX'] }, 'test.nexus2027@gmail.com')).toBe('ours');
   });
 });
