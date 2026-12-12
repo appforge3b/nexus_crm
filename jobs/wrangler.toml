@@ -34,7 +34,7 @@ crons = ["*/5 * * * *"]
 APP_ENV = "staging"
 MAIL_MODE = "dry-run"
 # The staging allow-list: the same value as wrangler.toml [env.preview.vars]. Only these get real email.
-STAGING_SEND_TO = "getnext.website"
+STAGING_SEND_TO = "getnext.website,test.nexus2027@gmail.com"
 
 [[env.staging.d1_databases]]
 binding = "DB"

@@ -34,7 +34,7 @@ A staging copy of the business app also exists for trying changes before product
 
 **Email on staging.** Staging really sends an approved email only when its address is on the staging allow-list, `STAGING_SEND_TO` (today `getnext.website`, where the staging test leads live as `name+leadNNNN@getnext.website`). Every other email is recorded as a test send and nothing goes out. Everything else about sending is the same as production: the opt-out footer, the daily cap, do not contact and the never-contact list, pausing, Run now and Cancel. Replies to emails that were really sent show up on the Replies tab, and answers to allowed addresses are really sent too.
 
-To change the list, edit `STAGING_SEND_TO` in both `wrangler.toml` (`[env.preview.vars]`) and `jobs/wrangler.toml` (`[env.staging.vars]`), run `npm run check:staging`, and redeploy both the site and the job (`npm run deploy:staging`, then `npm run deploy:jobs:staging`). Only list domains or addresses we own: the check refuses wildcards, bare top-level domains and free mail services such as gmail.com, and it refuses the setting anywhere in production.
+To change the list, edit `STAGING_SEND_TO` in both `wrangler.toml` (`[env.preview.vars]`) and `jobs/wrangler.toml` (`[env.staging.vars]`), run `npm run check:staging`, and redeploy both the site and the job (`npm run deploy:staging`, then `npm run deploy:jobs:staging`). Only list domains or addresses we own: the check refuses wildcards, bare top-level domains and a whole free mail domain such as gmail.com, and it refuses the setting anywhere in production. A single full address at a free mail service is allowed (today `test.nexus2027@gmail.com`): it gets real email, and so do its plus-addresses (`test.nexus2027+0001@gmail.com`), but nothing else at gmail.com.
 
 **Use two different mailboxes.** The mailbox that sends (connected in the Queue) must not be the inbox that receives the test leads. If you connect `name@getnext.website` and the leads are `name+lead0001@getnext.website`, the email still arrives, but in the same Google account: NEXUS cannot tell a reply there from its own email, so replies never show up. The Queue warns when a lead's address reaches the sending account. Send from another account (any mailbox you can connect), and read the test leads' inbox at `name@getnext.website`.
 
@@ -50,6 +50,27 @@ To change the list, edit `STAGING_SEND_TO` in both `wrangler.toml` (`[env.previe
 8. **Opt out.** On a second test lead, repeat steps 2 to 5 and reply "Please remove me from your list." It shows on Replies as **Asked to stop**. Press **Never contact again** and confirm: the lead is marked do not contact, and both `name@getnext.website` and the lead's own address go on the never-contact list (Settings). A new email to that lead can no longer be approved.
 
 Emails to anyone not on the list are only recorded at each step ("test only, not sent"; "recorded as a test, not sent"), and NEXUS reads no inbox for them.
+
+### Pointing every staging lead at the test inbox
+
+When staging holds real-looking leads (an import of a real list, for example), rewrite their emails so every one is a numbered plus-address of the test inbox: `test.nexus2027+0001@gmail.com`, `+0002` and so on. Staging can then really send to all of them, and everything arrives in one inbox you can read. Leads with no email stay blank. The numbers follow the order the leads were created and are unique across the whole staging database.
+
+Run it from your own computer, signed in to Wrangler (`npx wrangler login`):
+
+1. **See what would change** (changes nothing):
+   ```
+   npm run staging:rewrite-emails -- --to test.nexus2027@gmail.com
+   ```
+   It prints how many leads would change, five examples (old addresses masked), and how many emails are approved and waiting to send.
+2. **Cancel the waiting emails first** if there are any (Queue ➔ Waiting to go ➔ Cancel). They keep the old address; if left, each is cancelled at sending time with "The lead's email address changed after approval" and the lead returns to the Queue.
+3. **Make the change:**
+   ```
+   npm run staging:rewrite-emails -- --to test.nexus2027@gmail.com --apply
+   ```
+4. **Check:** it ends with "Still to change: 0. Lead index out of step: 0." If not (someone edited a lead while it ran, or a step stopped), run the same command again: it only finishes what is left.
+5. **Tell testers to reload** the staging site, or sign out and in. Browsers already open also pick the change up on their next sync.
+
+It refuses to run unless the database is `nexus-scrm-staging` with the staging id from `wrangler.toml` (never production's), and unless the `--to` address is on `STAGING_SEND_TO`. It changes only the leads' records and the lead lists built from them (search, the Leads grid, duplicate checks). Mail history, replies, the never-contact list, users and mailboxes are not touched. Run it again after importing more leads: existing test addresses stay as they are and only the new leads are numbered.
 
 ---
 

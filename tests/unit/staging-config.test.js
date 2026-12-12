@@ -52,8 +52,8 @@ describe('staging deploy check', () => {
   });
 
   it('has the staging allow-list in both staging blocks only, and the same in both', () => {
-    expect(tomlBlocks(pages).get('env.preview.vars')[0].STAGING_SEND_TO).toBe('getnext.website');
-    expect(tomlBlocks(jobs).get('env.staging.vars')[0].STAGING_SEND_TO).toBe('getnext.website');
+    expect(tomlBlocks(pages).get('env.preview.vars')[0].STAGING_SEND_TO).toBe('getnext.website,test.nexus2027@gmail.com');
+    expect(tomlBlocks(jobs).get('env.staging.vars')[0].STAGING_SEND_TO).toBe('getnext.website,test.nexus2027@gmail.com');
     expect(tomlBlocks(jobs).get('vars')[0].STAGING_SEND_TO).toBeUndefined();
   });
 
@@ -66,18 +66,21 @@ describe('staging deploy check', () => {
 
   it('refuses wildcards, bare top-level domains, free mail services and malformed entries, and two different lists', () => {
     const list = (value) => ({
-      pages: pages.replace('STAGING_SEND_TO = "getnext.website"', `STAGING_SEND_TO = "${value}"`),
-      jobs: jobs.replace('STAGING_SEND_TO = "getnext.website"', `STAGING_SEND_TO = "${value}"`),
+      pages: pages.replace('STAGING_SEND_TO = "getnext.website,test.nexus2027@gmail.com"', `STAGING_SEND_TO = "${value}"`),
+      jobs: jobs.replace('STAGING_SEND_TO = "getnext.website,test.nexus2027@gmail.com"', `STAGING_SEND_TO = "${value}"`),
     });
     const where = 'wrangler.toml [env.preview]';
     expect(checkStagingConfig(list('*'))).toContain(`${where}: STAGING_SEND_TO entry "*" is a wildcard. List real domains or addresses only.`);
     expect(checkStagingConfig(list('*.getnext.website'))[0]).toMatch(/is a wildcard/);
     expect(checkStagingConfig(list('com'))[0]).toBe(`${where}: STAGING_SEND_TO entry "com" is a bare top-level domain. It would match every address there.`);
-    expect(checkStagingConfig(list('getnext.website, Gmail.com'))[0]).toBe(`${where}: STAGING_SEND_TO entry "gmail.com" is a public mail service. Staging could then write to real people.`);
-    expect(checkStagingConfig(list('someone@outlook.com'))[0]).toMatch(/public mail service/);
+    expect(checkStagingConfig(list('getnext.website, Gmail.com'))[0]).toBe(`${where}: STAGING_SEND_TO entry "gmail.com" is a whole public mail service. Staging could then write to real people. List a single full address there instead.`);
+    expect(checkStagingConfig(list('outlook.com'))[0]).toMatch(/whole public mail service/);
+    // A single full address at a free mail service is allowed.
+    expect(checkStagingConfig(list('test.nexus2027@gmail.com'))).toEqual([]);
+    expect(checkStagingConfig(list('getnext.website, test.nexus2027@gmail.com'))).toEqual([]);
     expect(checkStagingConfig(list('not a domain.website'))[0]).toMatch(/is not a domain or an email address/);
     expect(checkStagingConfig(list('getnext.website, puja@other.example'))).toEqual([]);
-    const different = { pages, jobs: jobs.replace('STAGING_SEND_TO = "getnext.website"', 'STAGING_SEND_TO = "other.example"') };
+    const different = { pages, jobs: jobs.replace('STAGING_SEND_TO = "getnext.website,test.nexus2027@gmail.com"', 'STAGING_SEND_TO = "other.example"') };
     expect(checkStagingConfig(different)).toEqual(['STAGING_SEND_TO differs between the staging site and the staging job. Use the same list in both files.']);
   });
 

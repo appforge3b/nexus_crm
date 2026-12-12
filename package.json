@@ -20,6 +20,7 @@
     "db:migrate:remote": "wrangler d1 migrations apply nexus-scrm --remote",
     "db:migrate:staging": "npm run check:staging && wrangler d1 migrations apply nexus-scrm-staging --remote --env preview",
     "check:staging": "node scripts/check-staging-config.mjs",
+    "staging:rewrite-emails": "node scripts/staging-rewrite-emails.mjs",
     "test": "vitest run && vitest run --config vitest.workers.config.js",
     "template": "node scripts/make-template.mjs && node scripts/make-template.mjs docs/templates/nexus-sample-data.xlsx --sample",
     "test:app": "vitest run",

@@ -4,6 +4,7 @@ import { formatRelativeTime } from './format.js';
 import { APPROVAL_LABELS, CAMPAIGN_STATUS_LABELS, approvalModeOf, CHANNELS, CHANNEL_LABELS, DISPOSITION_LABELS, daysToFinish, displayDay, dispositionsFor } from './campaigns.js';
 import { LEAD_STATUS_LABELS } from './lead-filter.js';
 import { gmailComposeLink, mailtoLink } from './messaging.js';
+import { describeSendTo } from './send-to.js';
 
 const number = (value) => Number(value || 0).toLocaleString();
 const CHANNEL_ICON = { email: 'email', call: 'call', linkedin: 'link' };
@@ -183,7 +184,7 @@ function thisEmailNote(mail) {
   if (!mail.sendTo?.length) return 'Test mode is on: it will be recorded, not sent.';
   return mail.thisGoes
     ? 'On staging this one is really sent: the address is on the test list.'
-    : `On staging only emails to ${mail.sendTo.join(', ')} addresses are really sent; this one will be recorded, not sent.`;
+    : `On staging only emails to ${describeSendTo(mail.sendTo)} are really sent; this one will be recorded, not sent.`;
 }
 
 function reachButton(current, mail) {
@@ -285,7 +286,7 @@ function sendingPanel(mail) {
   return `<section class="panel glass mail-panel" data-region="mail-panel">
     <h2>Sending from NEXUS</h2>
     ${mail.live ? '' : `<p class="mail-banner" role="status">${esc(mail.sendTo.length
-    ? `Staging: approved emails to ${mail.sendTo.join(', ')} addresses are really sent at their scheduled time. All others are recorded, not sent.`
+    ? `Staging: approved emails to ${describeSendTo(mail.sendTo)} are really sent at their scheduled time. All others are recorded, not sent.`
     : 'Test mode: approved emails are recorded at their scheduled time but not sent.')}</p>`}
     ${settings.paused ? '<p class="mail-banner warn" role="status">Sending is paused for the whole workspace. Approved emails wait until it is resumed.</p>' : ''}
     ${mail.mailboxes.length ? `<ul class="mail-list">${mail.mailboxes.map((mailbox) => mailboxLine(mailbox, mail)).join('')}</ul>` : '<p class="muted">Connect your outreach mailbox to approve emails here and have NEXUS send them for you.</p>'}
