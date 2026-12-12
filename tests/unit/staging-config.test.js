@@ -51,6 +51,36 @@ describe('staging deploy check', () => {
     expect(checkStagingConfig({ pages: noMarker, jobs: withId(jobs, STAGING_ID) })).toEqual([expect.stringContaining('APP_ENV = "staging" is missing')]);
   });
 
+  it('has the staging allow-list in both staging blocks only, and the same in both', () => {
+    expect(tomlBlocks(pages).get('env.preview.vars')[0].STAGING_SEND_TO).toBe('getnext.website');
+    expect(tomlBlocks(jobs).get('env.staging.vars')[0].STAGING_SEND_TO).toBe('getnext.website');
+    expect(tomlBlocks(jobs).get('vars')[0].STAGING_SEND_TO).toBeUndefined();
+  });
+
+  it('refuses STAGING_SEND_TO in a production block, quoted or not', () => {
+    const jobsProduction = jobs.replace('[vars]\n', '[vars]\nSTAGING_SEND_TO = "getnext.website"\n');
+    expect(checkStagingConfig({ pages, jobs: jobsProduction })).toEqual(['jobs/wrangler.toml [vars]: STAGING_SEND_TO belongs in the staging block only, never in production.']);
+    const sitePlain = `STAGING_SEND_TO = getnext.website\n${pages}`;
+    expect(checkStagingConfig({ pages: sitePlain, jobs })).toEqual(['wrangler.toml [(top level)]: STAGING_SEND_TO belongs in the staging block only, never in production.']);
+  });
+
+  it('refuses wildcards, bare top-level domains, free mail services and malformed entries, and two different lists', () => {
+    const list = (value) => ({
+      pages: pages.replace('STAGING_SEND_TO = "getnext.website"', `STAGING_SEND_TO = "${value}"`),
+      jobs: jobs.replace('STAGING_SEND_TO = "getnext.website"', `STAGING_SEND_TO = "${value}"`),
+    });
+    const where = 'wrangler.toml [env.preview]';
+    expect(checkStagingConfig(list('*'))).toContain(`${where}: STAGING_SEND_TO entry "*" is a wildcard. List real domains or addresses only.`);
+    expect(checkStagingConfig(list('*.getnext.website'))[0]).toMatch(/is a wildcard/);
+    expect(checkStagingConfig(list('com'))[0]).toBe(`${where}: STAGING_SEND_TO entry "com" is a bare top-level domain. It would match every address there.`);
+    expect(checkStagingConfig(list('getnext.website, Gmail.com'))[0]).toBe(`${where}: STAGING_SEND_TO entry "gmail.com" is a public mail service. Staging could then write to real people.`);
+    expect(checkStagingConfig(list('someone@outlook.com'))[0]).toMatch(/public mail service/);
+    expect(checkStagingConfig(list('not a domain.website'))[0]).toMatch(/is not a domain or an email address/);
+    expect(checkStagingConfig(list('getnext.website, puja@other.example'))).toEqual([]);
+    const different = { pages, jobs: jobs.replace('STAGING_SEND_TO = "getnext.website"', 'STAGING_SEND_TO = "other.example"') };
+    expect(checkStagingConfig(different)).toEqual(['STAGING_SEND_TO differs between the staging site and the staging job. Use the same list in both files.']);
+  });
+
   it('leaves production exactly as it was', () => {
     const site = tomlBlocks(pages);
     expect(site.get('')[0]).toMatchObject({ name: 'nexus-scrm' });

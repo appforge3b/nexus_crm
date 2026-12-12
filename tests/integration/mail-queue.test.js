@@ -23,8 +23,8 @@ describe('approving campaign emails in the Queue', () => {
   let server;
   let mailState;
 
-  async function boot({ mailbox = true, ready = true, seed = null, settings = {}, live = false, role = 'owner', environment = null, messages = [], approvalMode = null } = {}) {
-    const who = { ...me, tenant: { ...me.tenant, role }, memberships: [{ ...me.memberships[0], role }], ...(environment ? { environment } : {}) };
+  async function boot({ mailbox = true, ready = true, seed = null, settings = {}, live = false, role = 'owner', environment = null, messages = [], approvalMode = null, sendTo = null } = {}) {
+    const who = { ...me, tenant: { ...me.tenant, role }, memberships: [{ ...me.memberships[0], role }], ...(environment ? { environment } : {}), ...(sendTo ? { stagingSendTo: sendTo } : {}) };
     server = fakeServer({ me: who });
     server.seed('campaigns', { id: 'camp1', name: '504 wave 1', status: 'active', steps, dailyCap: 50, waveSize: 50, audience: { filter: {} }, ...(approvalMode ? { approvalMode } : {}) });
     if (seed) seed(server);
@@ -33,7 +33,7 @@ describe('approving campaign emails in the Queue', () => {
       server.seed('contacts', lead('ravi', 'Ravi Shah', { ownerId: null }));
     }
     mailState = {
-      ready, live, settings: { postalAddress: '1 Main St', optOutLine: 'Reply no thanks.', paused: false, scannerUrl: '', ...settings }, messages,
+      ...(sendTo ? { sendTo } : {}), ready, live, settings: { postalAddress: '1 Main St', optOutLine: 'Reply no thanks.', paused: false, scannerUrl: '', ...settings }, messages,
       mailboxes: mailbox ? [{ id: 'mbx1', userId: 'usr_puja', email: 'puja@out.example', status: 'active', pauseReason: '', dailyCap: 40, mine: true, capToday: 20, usedToday: 3 }] : [],
     };
     server.routes = {
@@ -142,6 +142,58 @@ describe('approving campaign emails in the Queue', () => {
     expect(links[1].getAttribute('target')).toBe('_blank');
     expect(links[1].getAttribute('rel')).toContain('noopener');
     expect(text('[data-own-email-warning]')).toBe('Opening your own email sends a real message. Staging does not stop that.');
+  });
+
+  describe('on staging with an allow-list', () => {
+    // Asha is on the allowed domain; Ravi is not.
+    const seed = (fake) => {
+      fake.seed('contacts', lead('asha', 'Asha Rao', { email: 'asha+lead0001@getnext.website' }));
+      fake.seed('contacts', lead('ravi', 'Ravi Shah', { email: 'ravi@real-dentist.example' }));
+    };
+    const base = { seed, environment: 'staging', sendTo: ['getnext.website'] };
+    const message = (id, contactId, to, status, goesOut, extra = {}) => ({
+      id, contactId, campaignId: 'camp1', stepIndex: 0, to, subject: 'Hello', status, approvedBy: 'usr_puja', scheduledFor: '2026-10-21T13:14:00.000Z', error: '', goesOut, ...extra,
+    });
+
+    it('says in the banner and the sending panel that only the listed addresses really get email', async () => {
+      await boot(base);
+      expect(document.getElementById('env-banner').textContent).toBe('Staging: test data. Email is only really sent to getnext.website addresses.');
+      expect(text('[data-region="mail-panel"] .mail-banner')).toBe('Staging: approved emails to getnext.website addresses are really sent at their scheduled time. All others are recorded, not sent.');
+      expect(text('.queue-step h2')).toContain('Asha Rao');
+      expect(text('.mail-how')).toContain('On staging this one is really sent: the address is on the test list.');
+      click('[data-action="queue-pick"]');
+      expect(text('.mail-how')).toContain('On staging only emails to getnext.website addresses are really sent; this one will be recorded, not sent.');
+    });
+
+    it('tells a real send from a recorded test, waiting and gone, and keeps Run now for the approver', async () => {
+      await boot({ ...base, role: 'member', messages: [
+        message('eml1', 'asha', 'asha+lead0001@getnext.website', 'scheduled', true),
+        message('eml2', 'ravi', 'ravi@real-dentist.example', 'scheduled', false),
+        message('eml3', 'asha', 'asha+lead0001@getnext.website', 'sent', true, { sentAt: '2026-10-20T13:00:00.000Z', stepIndex: 1 }),
+        message('eml4', 'ravi', 'ravi@real-dentist.example', 'dry_run', false, { sentAt: '2026-10-20T13:05:00.000Z', stepIndex: 1 }),
+      ] });
+      expect([...document.querySelectorAll('[data-region="mail-waiting"] [data-goes]')].map((item) => item.textContent)).toEqual(['will really be sent', 'test only, not sent']);
+      expect(text('[data-region="mail-waiting"] [data-action="mail-send-now"]')).toBe('Run now');
+      expect([...document.querySelectorAll('[data-region="mail-gone"] li')].map((item) => item.textContent.replace(/\s+/g, ' ').trim())).toEqual([
+        'Ravi ShahHello · Tue, Oct 20, 9:05 AM Eastern · recorded as a test, not sent',
+        'Asha RaoHello · Tue, Oct 20, 9:00 AM Eastern · sent',
+      ]);
+    });
+
+    it('warns when the lead\'s address reaches the same Google account that sends to it', async () => {
+      await boot({ ...base, seed(fake) { fake.seed('contacts', lead('self', 'Puja Test', { email: 'puja+lead0009@out.example' })); } });
+      expect(text('[data-same-inbox]')).toContain('This lead\'s address reaches the same Google account that sends to it (puja@out.example).');
+      expect(text('[data-same-inbox]')).toContain('send from a mailbox different from the inbox that receives the test leads');
+      booted?.sync?.stop();
+      await boot(base);
+      expect(document.querySelector('[data-same-inbox]')).toBeNull();
+    });
+
+    it('says how many of a batch will really be sent', async () => {
+      await boot({ ...base, approvalMode: 'batch' });
+      click('[data-action="batch-approve"]');
+      expect(text('[role="alertdialog"]')).toContain('On staging only emails to getnext.website addresses are really sent: 1 of these will be, the rest are recorded, not sent.');
+    });
   });
 
   it('shows no staging warning in production', async () => {

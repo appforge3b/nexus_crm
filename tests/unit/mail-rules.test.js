@@ -98,5 +98,9 @@ describe('talking to Gmail', () => {
     expect(classifyIncoming({ headers: { from: 'Mail Delivery Subsystem <mailer-daemon@googlemail.com>' }, labels: ['INBOX'] })).toBe('bounce');
     expect(classifyIncoming({ headers: { from: 'asha@example.org', 'auto-submitted': 'auto-replied' }, labels: ['INBOX'] })).toBe('auto');
     expect(classifyIncoming({ headers: { from: 'me@out.example' }, labels: ['SENT'] })).toBe('ours');
+    // An email the mailbox sent to its own plus-address comes back to its inbox: ours, not a reply.
+    expect(classifyIncoming({ headers: { from: 'Rep <me@out.example>' }, labels: ['SENT', 'INBOX'] }, 'me@out.example')).toBe('ours');
+    expect(classifyIncoming({ headers: { from: 'ME@out.example' }, labels: ['INBOX'] }, 'me@out.example')).toBe('ours');
+    expect(classifyIncoming({ headers: { from: 'Asha <asha@example.org>' }, labels: ['INBOX'] }, 'me@out.example')).toBe('reply');
   });
 });

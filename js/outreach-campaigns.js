@@ -7,6 +7,7 @@ import { leadRows } from './leads-local.js';
 import { validateCampaign } from './validation.js';
 import { plural } from './view-helpers.js';
 import { isSuppressed, lintEmail } from './mail-lint.js';
+import { onSendToList } from './send-to.js';
 
 const OPEN_STATUSES = ['new', 'working', 'replied', 'interested', 'meeting'];
 const queueKey = (item) => `${item.campaign.id}|${item.contact.id}`;
@@ -236,7 +237,7 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     if (!rows.length) return;
     confirm({
       title: `Approve ${plural(rows.length, 'email')}?`,
-      message: `Approve ${plural(rows.length, 'email')} in “${view.name}” to go from ${view.mailbox} at its next free times, weekdays 8am to 1pm Eastern. You have read each one in the list.${mail.data?.live ? '' : ' Test mode is on: they will be recorded, not sent.'}`,
+      message: `Approve ${plural(rows.length, 'email')} in “${view.name}” to go from ${view.mailbox} at its next free times, weekdays 8am to 1pm Eastern. You have read each one in the list.${mail.data?.live ? '' : ` ${testModeNote(rows.map((row) => row.to))}`}`,
       yes: `Approve ${rows.length}`,
       onYes: () => {
         mailCall(
@@ -288,6 +289,26 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     });
   }
 
+  /**
+   * What happens to these emails when sending is not live: on staging with an allow-list, how many really go;
+   * otherwise that they are only recorded.
+   */
+  function testModeNote(addresses) {
+    const list = mail.data?.sendTo || [];
+    if (!list.length) return 'Test mode is on: they will be recorded, not sent.';
+    const real = addresses.filter((address) => onSendToList(list, address)).length;
+    return `On staging only emails to ${list.join(', ')} addresses are really sent: ${real} of these will be, the rest are recorded, not sent.`;
+  }
+
+  /** True when `to` is `mailbox` or a plus-address of it: the same Google account. */
+  const sameAccount = (to, mailbox) => {
+    const [local, domain] = String(to).trim().toLowerCase().split('@');
+    return Boolean(domain) && `${local.split('+')[0]}@${domain}` === String(mailbox).trim().toLowerCase();
+  };
+
+  /** Whether an email to this address really goes: always when sending is live; on staging, only to the allow-list. */
+  const goesOut = (email) => Boolean(mail.data?.live) || onSendToList(mail.data?.sendTo || [], email);
+
   function mailView(item) {
     if (!api) return null;
     const data = mail.data;
@@ -307,12 +328,21 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
       // The Google account "Open in Gmail" should open in: the person's own connected mailbox, if any.
       gmailAccount: (data?.mailboxes || []).find((mailbox) => mailbox.mine && mailbox.status !== 'disconnected')?.email || '',
       staging: cloud.state.me?.environment === 'staging',
+      // On staging: the addresses and domains that really get email; whether this lead's email would be one of them.
+      sendTo: data?.sendTo || [],
+      thisGoes: Boolean(item?.contact.email) && goesOut(item.contact.email),
+      // This lead's address reaches the very account that sends to it (puja+lead1@x and mailbox puja@x).
+      sameInbox: Boolean(item?.contact.email && myMailbox() && sameAccount(item.contact.email, myMailbox().email)),
       // Bringing a waiting email forward: in test mode its approver (every email listed here) or an admin; when live, admins only.
       canSendNow: data?.live ? cloud.isAdmin() : true,
       ownsLead: item ? item.contact.ownerId === userId : false,
       problems: item ? state.problems[queueKey(item)] || [] : [],
       waiting: mine.filter((message) => PENDING.includes(message.status)).sort((a, b) => a.scheduledFor.localeCompare(b.scheduledFor))
         .map((message) => ({ ...message, name: contactName(message.contactId), when: slotLabel(message.scheduledFor) })),
+      // What went lately: a real send and a recorded test send are told apart.
+      gone: mine.filter((message) => message.status === 'sent' || message.status === 'dry_run')
+        .sort((a, b) => String(b.sentAt || b.scheduledFor).localeCompare(String(a.sentAt || a.scheduledFor))).slice(0, 8)
+        .map((message) => ({ ...message, name: contactName(message.contactId), when: slotLabel(message.sentAt || message.scheduledFor), real: message.status === 'sent' })),
       trouble: mine.filter((message) => message.status === 'failed' || (message.status === 'cancelled' && message.error !== 'Cancelled by a person')).slice(0, 10)
         .map((message) => ({ ...message, name: contactName(message.contactId) })),
     };
@@ -549,7 +579,9 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
           if (!message) return true;
           const go = () => mailCall(() => api.post(`/api/mail/messages/${encodeURIComponent(id)}/send-now`), () => toast('success', mail.data?.live
             ? 'It will go within about five minutes.'
-            : 'It will be recorded as a test send within about five minutes. Nothing is sent.'));
+            : goesOut(message.to)
+              ? 'It will really be sent within about five minutes: the address is on the staging test list.'
+              : 'It will be recorded as a test send within about five minutes. Nothing is sent.'));
           if (!mail.data?.live) go();
           else {
             const name = store.peek('contacts', message.contactId)?.name || 'this lead';

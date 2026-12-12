@@ -32,6 +32,25 @@ NEXUS runs as two separate sites so that demos and real work never mix:
 
 A staging copy of the business app also exists for trying changes before production; see the README.
 
+**Email on staging.** Staging really sends an approved email only when its address is on the staging allow-list, `STAGING_SEND_TO` (today `getnext.website`, where the staging test leads live as `name+leadNNNN@getnext.website`). Every other email is recorded as a test send and nothing goes out. Everything else about sending is the same as production: the opt-out footer, the daily cap, do not contact and the never-contact list, pausing, Run now and Cancel. Replies to emails that were really sent show up on the Replies tab, and answers to allowed addresses are really sent too.
+
+To change the list, edit `STAGING_SEND_TO` in both `wrangler.toml` (`[env.preview.vars]`) and `jobs/wrangler.toml` (`[env.staging.vars]`), run `npm run check:staging`, and redeploy both the site and the job (`npm run deploy:staging`, then `npm run deploy:jobs:staging`). Only list domains or addresses we own: the check refuses wildcards, bare top-level domains and free mail services such as gmail.com, and it refuses the setting anywhere in production.
+
+**Use two different mailboxes.** The mailbox that sends (connected in the Queue) must not be the inbox that receives the test leads. If you connect `name@getnext.website` and the leads are `name+lead0001@getnext.website`, the email still arrives, but in the same Google account: NEXUS cannot tell a reply there from its own email, so replies never show up. The Queue warns when a lead's address reaches the sending account. Send from another account (any mailbox you can connect), and read the test leads' inbox at `name@getnext.website`.
+
+### End-to-end test on staging
+
+1. **Connect a mailbox.** On staging, Outreach ➔ Queue ➔ Sending from NEXUS ➔ **Connect a mailbox**, with a sending account that is not the test leads' inbox. The panel says "Staging: approved emails to getnext.website addresses are really sent at their scheduled time."
+2. **Approve.** Open a test lead (`name+leadNNNN@getnext.website`). Under **Approve and schedule** it says "On staging this one is really sent". Approve it.
+3. **Run now.** In **Waiting to go** the email says "will really be sent". Press **Run now**.
+4. **See it arrive.** Within about five minutes it is in the `name@getnext.website` inbox, with the opt-out line and postal address underneath. In the Queue, **Recently gone** shows it as "sent", and the lead has moved to its next step.
+5. **Reply.** From that inbox, reply to the email (as `name@getnext.website`; that is fine, replies are matched by conversation, not by address).
+6. **See it in Replies.** Within about five minutes it is on Outreach ➔ **Replies**, sorted (for example "Interested"), and the lead's campaign has stopped.
+7. **Answer it.** Write an answer and press **Send answer**. It arrives in the same conversation in that inbox.
+8. **Opt out.** On a second test lead, repeat steps 2 to 5 and reply "Please remove me from your list." It shows on Replies as **Asked to stop**. Press **Never contact again** and confirm: the lead is marked do not contact, and both `name@getnext.website` and the lead's own address go on the never-contact list (Settings). A new email to that lead can no longer be approved.
+
+Emails to anyone not on the list are only recorded at each step ("test only, not sent"; "recorded as a test, not sent"), and NEXUS reads no inbox for them.
+
 ---
 
 ## 2. Workspaces and Tenant IDs

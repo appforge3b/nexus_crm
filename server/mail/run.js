@@ -1,4 +1,4 @@
-import { mailIsLive } from '../app-env.js';
+import { mailIsLive, mailMayGo, stagingSends } from '../app-env.js';
 import { decryptText } from '../crypto.js';
 import { logTouch } from '../../js/campaigns.js';
 import { GmailError, accessToken, buildMime, classifyIncoming, messageSummary, newInboxMessages, profile, sendMessage } from './gmail.js';
@@ -11,7 +11,8 @@ import { cancelScheduled, changeLead, lastSent, leadAndCampaign, mailboxRow, mes
  * The sending job, run every few minutes by the nexus-jobs Worker.
  * It reads replies and bounces first, so nothing is sent to someone who has just answered, then sends what is due.
  * Nothing goes out unless a person approved it, and each email is re-checked at the moment of sending.
- * Unless MAIL_MODE is "live" (and never on staging) it only records what it would have sent.
+ * Unless MAIL_MODE is "live" it only records what it would have sent. Staging ignores MAIL_MODE: there it sends only
+ * to the addresses and domains in STAGING_SEND_TO (see mailMayGo in server/app-env.js) and records the rest.
  */
 
 const SENDS_PER_RUN = 5;
@@ -103,7 +104,7 @@ async function readInbox(run, mailbox) {
     const ours = messageRow(await db.prepare(`SELECT * FROM mail_messages WHERE mailbox_id = ?1 AND gmail_thread_id = ?2 AND status = 'sent'
       ORDER BY sent_at DESC LIMIT 1`).bind(mailbox.id, incoming.threadId).first());
     if (!ours) continue;
-    const kind = classifyIncoming(incoming);
+    const kind = classifyIncoming(incoming, mailbox.email);
     if (kind === 'reply' || kind === 'bounce') await recordIncoming(run, mailbox, ours, kind, incoming.snippet);
     if (kind === 'reply') await storeReply(run, mailbox, ours, incoming, token);
     bounced = bounced || kind === 'bounce';
@@ -151,7 +152,8 @@ async function sendOne(run, message, mailbox) {
     summary.cancelled += 1;
     return;
   }
-  if (!run.live) {
+  // Production: every email when live, none otherwise. Staging: only to the allow-list (STAGING_SEND_TO).
+  if (!mailMayGo(run.env, message.to)) {
     await finish(run, message, 'dry_run', { sent_at: iso(now), error: 'Dry run: nothing was sent' });
     summary.dryRun += 1;
     return;
@@ -217,17 +219,23 @@ export async function runMailJobs(env, { fetch: fetchImpl = globalThis.fetch.bin
       AND EXISTS (SELECT 1 FROM memberships x WHERE x.tenant_id = b.tenant_id AND x.user_id = b.user_id)`).all();
   const mailboxes = new Map(boxes.map((row) => [row.id, mailboxRow(row)]));
 
-  if (run.live) {
-    for (const mailbox of mailboxes.values()) {
-      try {
-        await readInbox(run, mailbox);
-      } catch (error) {
-        if (error instanceof GmailError && error.revoked) {
-          await disconnect(run, mailbox, 'Google no longer lets NEXUS use this mailbox. Connect it again.');
-          mailboxes.delete(mailbox.id);
-        }
-        run.summary.errors.push(`${mailbox.email}: ${String(error?.message || error).slice(0, 200)}`);
+  // Replies and bounces are read only where something really went out: every mailbox when sending is live, and on
+  // staging only the mailboxes that have really sent at least one email (to the allow-list). Dry runs start nothing.
+  let readable = [];
+  if (run.live) readable = [...mailboxes.values()];
+  else if (stagingSends(env)) {
+    const { results: sent } = await db.prepare("SELECT DISTINCT mailbox_id FROM mail_messages WHERE status = 'sent'").all();
+    readable = sent.map((row) => mailboxes.get(row.mailbox_id)).filter(Boolean);
+  }
+  for (const mailbox of readable) {
+    try {
+      await readInbox(run, mailbox);
+    } catch (error) {
+      if (error instanceof GmailError && error.revoked) {
+        await disconnect(run, mailbox, 'Google no longer lets NEXUS use this mailbox. Connect it again.');
+        mailboxes.delete(mailbox.id);
       }
+      run.summary.errors.push(`${mailbox.email}: ${String(error?.message || error).slice(0, 200)}`);
     }
   }
 

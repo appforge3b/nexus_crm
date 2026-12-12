@@ -2,6 +2,12 @@ import { esc, icon } from './markup.js';
 import { emptyState, plural } from './view-helpers.js';
 import { formatRelativeTime } from './format.js';
 import { ANSWERS, HANDLED_LABELS, REPLY_CATEGORIES, REPLY_CATEGORY_LABELS } from './outreach-replies.js';
+import { onSendToList } from './send-to.js';
+
+/** What happens to an answer when sending is not live: really sent to staging's allow-list, otherwise recorded. */
+const answerNote = (view, reply) => (view.sendTo?.length && onSendToList(view.sendTo, reply.fromEmail)
+  ? 'On staging this answer is really sent: the address is on the test list.'
+  : 'Test mode is on: it will be recorded, not sent.');
 
 /* Every piece of reply text below was written by someone outside the company: it is always escaped, never trusted. */
 
@@ -27,7 +33,7 @@ function actions(reply, view) {
         ${problems}
         <div class="reply-send">
           <button type="button" class="btn primary" data-action="reply-send" data-id="${id}" ${busy}>${icon('email', 16)}Send answer</button>
-          <span class="muted small">Goes now from ${esc(reply.mailbox.email)}, in the same conversation.${view.live ? '' : ' Test mode is on: it will be recorded, not sent.'}</span>
+          <span class="muted small">Goes now from ${esc(reply.mailbox.email)}, in the same conversation.${view.live ? '' : ` ${answerNote(view, reply)}`}</span>
         </div>`);
     }
     parts.push(`<button type="button" class="btn ghost" data-action="reply-meeting" data-id="${id}" ${busy}>${icon('calendar', 16)}Meeting booked</button>`);
@@ -101,7 +107,7 @@ export function renderReplies(view, { now }) {
   }
   const intro = `<p class="secondary reply-intro">${view.open.length
     ? `${plural(view.open.length, 'reply', 'replies')} waiting, oldest first. Answer within the hour where you can.`
-    : ''}${view.live ? '' : `${view.open.length ? ' ' : ''}<span class="mail-banner">Test mode: answers are recorded, not sent.</span>`}</p>`;
+    : ''}${view.live ? '' : `${view.open.length ? ' ' : ''}<span class="mail-banner">${esc(view.sendTo?.length ? `Staging: answers to ${view.sendTo.join(', ')} addresses are really sent. All others are recorded, not sent.` : 'Test mode: answers are recorded, not sent.')}</span>`}</p>`;
   const body = view.open.length
     ? `<div class="reply-list">${view.open.map((reply) => card(reply, view)).join('')}</div>`
     : emptyState('check', 'No replies waiting.', 'When a lead answers a campaign email it appears here within a few minutes.');

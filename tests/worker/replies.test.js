@@ -230,6 +230,90 @@ describe('who sees which replies', () => {
   });
 });
 
+describe('the reply round trip on staging', () => {
+  // The staging leads are plus-addresses on the test domain; a tester answers from the base address of that inbox.
+  const STAGING = { APP_ENV: 'staging', MAIL_MODE: 'dry-run', STAGING_SEND_TO: 'getnext.website' };
+
+  /** A rep with a connected mailbox (puja@out.example unless given) and one staging lead, its first email really sent. */
+  async function stagingWorkspace({ leadEmail = 'asha+lead0001@getnext.website', mailboxEmail = 'puja@out.example' } = {}) {
+    const { owner, tenant } = await tenantWithOwner('Staging test', 'owner@gmail.com');
+    const rep = await addMember(owner, 'rep@gmail.com', 'member');
+    const repId = (await get(owner, '/api/members')).body.members.find((member) => member.email === 'rep@gmail.com').userId;
+    await post(owner, '/api/changes', { ops: [
+      upsert('campaigns', { id: 'camp1', name: 'Staging test', status: 'active', steps }),
+      upsert('contacts', contact('lead1', 'Asha Rao', { email: leadEmail, company: 'Acme Care', ownerId: repId, outreach: { camp1: entry } })),
+    ] });
+    await call('PATCH', '/api/mail/settings', { cookie: owner, body: { postalAddress: '1 Main St, Austin, TX 78701' } });
+    await env.DB.prepare(`INSERT INTO mailboxes (id, tenant_id, user_id, email, token_enc, ramp_start, history_id, created_at)
+      VALUES ('mbx1', ?1, ?2, ?3, ?4, '2026-01-01', '100', '2026-01-01T00:00:00.000Z')`).bind(tenant.id, repId, mailboxEmail, await encryptText(env.MAILBOX_KEY, 'refresh-1')).run();
+    const gmail = fakeGmail();
+    const sent = (await post(rep, '/api/mail/messages', draft('lead1'))).body.message.id;
+    const due = new Date(Date.parse((await env.DB.prepare('SELECT scheduled_for FROM mail_messages WHERE id = ?1').bind(sent).first()).scheduled_for) + 60_000).toISOString();
+    expect(await run(gmail, due, STAGING)).toMatchObject(leadEmail.endsWith('@getnext.website') ? { sent: 1 } : { sent: 0, dryRun: 1 });
+    const thread = (await env.DB.prepare('SELECT gmail_thread_id FROM mail_messages WHERE id = ?1').bind(sent).first()).gmail_thread_id;
+    return { owner, rep, gmail, thread, sent };
+  }
+
+  it('really sends to the plus-address, and matches a reply from the base address to the lead by its thread', async () => {
+    const { rep, gmail, thread } = await stagingWorkspace();
+    expect(gmail.sent[0].mime).toContain('To: asha+lead0001@getnext.website');
+    gmail.reply('in1', thread, 'Asha Rao <asha@getnext.website>', 'Yes, I am interested. Let us talk next week.');
+    expect(await run(gmail, undefined, STAGING)).toMatchObject({ replies: 1, repliesStored: 1 });
+    const replies = (await get(rep, '/api/mail/replies')).body.replies;
+    expect(replies).toEqual([expect.objectContaining({ fromEmail: 'asha@getnext.website', category: 'interested', contactId: 'lead1', lead: expect.objectContaining({ email: 'asha+lead0001@getnext.website' }) })]);
+    expect(await record('contacts', 'lead1')).toMatchObject({ leadStatus: 'replied', outreach: { camp1: expect.objectContaining({ state: 'stopped', stoppedReason: 'replied' }) } });
+
+    // Answering it from NEXUS really sends, because the base address is on the test domain too.
+    const answered = await answer(rep, replies[0].id, 'Hi Asha,\n\nTuesday at 10am Eastern works.\n\nRep', gmail, STAGING);
+    expect(answered.body).toMatchObject({ sent: true, reply: { status: 'handled' } });
+    expect(gmail.sent.at(-1).mime).toContain('To: asha@getnext.website');
+    expect(gmail.sent.at(-1).threadId).toBe(thread);
+  });
+
+  it('records an answer as a test when the person writing in is not on the list', async () => {
+    const { rep, gmail, thread } = await stagingWorkspace();
+    gmail.reply('in1', thread, 'Forwarded Friend <friend@elsewhere.example>', 'Asha passed this on. Call me?');
+    await run(gmail, undefined, STAGING);
+    const [reply] = (await get(rep, '/api/mail/replies')).body.replies;
+    const before = gmail.sent.length;
+    expect((await answer(rep, reply.id, 'Thanks, I will call.', gmail, STAGING)).body).toMatchObject({ sent: false, reply: { answerStatus: 'dry_run' } });
+    expect(gmail.sent).toHaveLength(before);
+  });
+
+  it('files an opt-out reply as "Asked to stop", and the button blocks the lead and both of its addresses', async () => {
+    const { owner, rep, gmail, thread } = await stagingWorkspace();
+    gmail.reply('in1', thread, 'asha@getnext.website', 'Please remove me from your list.');
+    await run(gmail, undefined, STAGING);
+    const [reply] = (await get(rep, '/api/mail/replies')).body.replies;
+    expect(reply.category).toBe('opt_out');
+    await post(rep, `/api/mail/replies/${reply.id}/opt-out`, {});
+    expect(await record('contacts', 'lead1')).toMatchObject({ doNotContact: true, leadStatus: 'not_interested' });
+    expect((await get(owner, '/api/data')).body.settings.suppression).toEqual(['asha@getnext.website', 'asha+lead0001@getnext.website']);
+  });
+
+  it('does not take an email a mailbox sent to its own plus-address for the lead replying', async () => {
+    // The tester connected asha@getnext.website and the lead is asha+lead0001@getnext.website: one Google account.
+    const { gmail, thread, sent } = await stagingWorkspace({ mailboxEmail: 'asha@getnext.website' });
+    // Gmail files a message sent to yourself in the inbox too, with both labels, from the mailbox's own address.
+    gmail.incoming.self = { id: 'self', threadId: thread, labelIds: ['SENT', 'INBOX'], snippet: 'Hi', payload: { headers: [{ name: 'From', value: 'Rep <asha@getnext.website>' }] } };
+    gmail.history.push({ messagesAdded: [{ message: { id: 'self' } }] });
+    expect(await run(gmail, undefined, STAGING)).toMatchObject({ replies: 0 });
+    expect(await record('contacts', 'lead1')).toMatchObject({ outreach: { camp1: expect.objectContaining({ state: 'active', step: 1 }) } });
+    expect((await env.DB.prepare('SELECT reply_at FROM mail_messages WHERE id = ?1').bind(sent).first()).reply_at).toBeNull();
+    // And a real answer typed in that same inbox comes from the same address, so it cannot be told apart either.
+    gmail.reply('in2', thread, 'asha@getnext.website', 'Yes please');
+    expect(await run(gmail, undefined, STAGING)).toMatchObject({ replies: 0 });
+  });
+
+  it('sends nothing and reads no inbox for a lead off the list', async () => {
+    const { gmail } = await stagingWorkspace({ leadEmail: 'owner@real-dentist.example' });
+    expect(gmail.sent).toHaveLength(0);
+    gmail.requests.length = 0;
+    await run(gmail, undefined, STAGING);
+    expect(gmail.requests.filter((url) => url.includes('/history') || url.endsWith('/profile'))).toEqual([]);
+  });
+});
+
 describe('working a reply', () => {
   async function withReply(text = "Yes, I'd be interested.", mode = 'live') {
     const setup = await workspace();
@@ -308,6 +392,25 @@ describe('working a reply', () => {
     expect(response.body).toMatchObject({ sent: false, reply: { answerStatus: 'dry_run', status: 'handled' } });
     expect(gmail.sent).toHaveLength(sentBefore);
     expect((await activities()).find((item) => item.mailReplyId === reply.id).title).toContain('test mode');
+  });
+
+  it('on staging, really sends an answer to an allowed address only, and says which list is in force', async () => {
+    const allowed = await withReply();
+    const sentBefore = allowed.gmail.sent.length;
+    const sent = await answer(allowed.rep, allowed.reply.id, 'Thanks Asha. Tuesday?', allowed.gmail, { APP_ENV: 'staging', STAGING_SEND_TO: 'acme.example' });
+    expect(sent.body).toMatchObject({ sent: true, reply: { status: 'handled' } });
+    expect(allowed.gmail.sent).toHaveLength(sentBefore + 1);
+    expect(allowed.gmail.sent.at(-1).mime).toContain('To: asha@acme.example');
+    const list = await handleRequest(new Request(`${ORIGIN}/api/mail/replies`, { headers: { cookie: allowed.rep } }), { ...env, APP_ENV: 'staging', STAGING_SEND_TO: 'acme.example' }).then((r) => r.json());
+    expect(list).toMatchObject({ live: false, sendTo: ['acme.example'] });
+  });
+
+  it('on staging, records an answer to an address not on the list', async () => {
+    const { rep, reply, gmail } = await withReply();
+    const sentBefore = gmail.sent.length;
+    const response = await answer(rep, reply.id, 'Thanks Asha. Tuesday?', gmail, { APP_ENV: 'staging', STAGING_SEND_TO: 'other.example' });
+    expect(response.body).toMatchObject({ sent: false, reply: { answerStatus: 'dry_run' } });
+    expect(gmail.sent).toHaveLength(sentBefore);
   });
 
   it('never sends an answer on staging, even when MAIL_MODE says live', async () => {

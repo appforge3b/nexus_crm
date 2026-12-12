@@ -1,4 +1,4 @@
-import { mailIsLive } from '../app-env.js';
+import { isStaging, mailIsLive, mailMayGo, sendToLabel } from '../app-env.js';
 import { HttpError, json, parseCookies, readJson, redirect, serializeCookie } from '../http.js';
 import { encryptText, randomToken, sha256, signValue, verifyValue } from '../crypto.js';
 import { GOOGLE_AUTH_URL, verifyIdToken } from '../google.js';
@@ -43,12 +43,16 @@ export async function mailState(ctx) {
   return json({
     ready: missingConfig(ctx.env).length === 0,
     live: mailIsLive(ctx.env),
+    // On staging: the addresses and domains that really get email (empty: nothing is sent).
+    ...(isStaging(ctx.env) ? { sendTo: sendToLabel(ctx.env) } : {}),
     window: DEFAULT_WINDOW,
     settings,
     mailboxes: mailboxes.map(({ historyId, lastPolledAt, hasToken, tenantId: _tenant, ...mailbox }) => ({
       ...mailbox, mine: mailbox.userId === ctx.auth.user.id, capToday: capFor(mailbox, today), usedToday: usedToday.get(mailbox.id) || 0,
     })),
-    messages: messages.map(publicMessage),
+    // goesOut: whether this email really goes when its time comes (always in production when live; on staging,
+    // only to the allow-list), so a recorded test send and a real one can be told apart on screen.
+    messages: messages.map((message) => ({ ...publicMessage(message), goesOut: mailMayGo(ctx.env, message.to) })),
   });
 }
 

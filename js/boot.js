@@ -26,15 +26,25 @@ export function showEnvironment(root, me) {
     existing?.remove();
     return false;
   }
-  if (existing) return true;
-  const banner = root.ownerDocument.createElement('div');
+  const banner = existing || root.ownerDocument.createElement('div');
   banner.id = 'env-banner';
   banner.className = 'env-banner';
   banner.setAttribute('role', 'status');
   banner.dataset.environment = 'staging';
-  banner.textContent = 'Staging: test data, nothing is sent';
-  root.before(banner);
+  banner.textContent = stagingMailLine(me.stagingSendTo);
+  if (!existing) root.before(banner);
   return true;
+}
+
+/** "a.example and b@c.example" from the staging allow-list. */
+export const listOfAddresses = (list = []) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0] || '');
+
+/**
+ * What staging does with email, in one line: really sent only to the allow-list (STAGING_SEND_TO), or nothing at all
+ * when the list is empty.
+ */
+export function stagingMailLine(sendTo = []) {
+  return sendTo.length ? `Staging: test data. Email is only really sent to ${listOfAddresses(sendTo)} addresses.` : 'Staging: test data, nothing is sent';
 }
 
 /**

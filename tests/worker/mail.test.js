@@ -272,6 +272,112 @@ describe('approving a batch of emails', () => {
   });
 });
 
+describe('staging sends only to its allow-list', () => {
+  // Lead c1 is asha@acme.example (on the list); c2 is ravi@bright.example (not on it).
+  const STAGING = { APP_ENV: 'staging', MAIL_MODE: 'dry-run', STAGING_SEND_TO: 'acme.example' };
+  const watched = (gmail) => {
+    const calls = [];
+    return { calls, fetch: (input, init) => { calls.push(String(input)); return gmail.fetch(input, init); } };
+  };
+  const inboxCalls = (calls) => calls.filter((url) => url.startsWith(`${GMAIL_API}/history`) || url === `${GMAIL_API}/profile`).length;
+
+  it('really sends to an allowed address and moves the lead on, and records the rest as a test', async () => {
+    const { rep, repId } = await workspace();
+    const allowed = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const other = (await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.message.id;
+    const gmail = fakeGmail();
+    expect(await run(gmail, await dueTime(other), STAGING)).toMatchObject({ sent: 1, dryRun: 1 });
+    expect(gmail.sent).toHaveLength(1);
+    expect(gmail.sent[0].mime).toContain('To: asha@acme.example');
+    expect((await message(allowed)).body).toMatch(/--\nIf you would rather not hear from me.*\n1 Main St, Austin, TX 78701$/s);
+    expect(await message(allowed)).toMatchObject({ status: 'sent', gmail_id: 'g1', gmail_thread_id: 't-g1' });
+    expect(await message(other)).toMatchObject({ status: 'dry_run', error: 'Dry run: nothing was sent' });
+    expect((await record('contacts', 'c1')).outreach.camp1).toMatchObject({ step: 1, state: 'active' });
+    expect((await record('contacts', 'c2')).outreach.camp1.step).toBe(0);
+    expect(await activities()).toEqual([expect.objectContaining({ contactId: 'c1', disposition: 'sent', byUserId: repId, mailMessageId: allowed })]);
+  });
+
+  it('still cancels an email to a do-not-contact lead on an allowed address', async () => {
+    const { owner, rep } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    await post(owner, '/api/leads/bulk', { ids: ['c1'], action: 'setDoNotContact', value: true });
+    const gmail = fakeGmail();
+    expect(await run(gmail, await dueTime(id), STAGING)).toMatchObject({ sent: 0, cancelled: 1 });
+    expect(gmail.sent).toHaveLength(0);
+  });
+
+  it('keeps the daily cap: one a day means the second allowed email waits for its own day', async () => {
+    const { owner, rep, repId } = await workspace();
+    await post(owner, '/api/changes', { ops: [upsert('contacts', contact('c4', 'Maya Patel', { email: 'maya@acme.example', ownerId: repId, outreach: { camp1: entry() } }))] });
+    await env.DB.prepare('UPDATE mailboxes SET daily_cap = 1').run();
+    const one = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const two = (await post(rep, '/api/mail/messages', { ...draft, contactId: 'c4' })).body.message.id;
+    const [first, second] = [(await message(one)).scheduled_for, (await message(two)).scheduled_for];
+    expect(first.slice(0, 10)).not.toBe(second.slice(0, 10));
+    const gmail = fakeGmail();
+    expect(await run(gmail, await dueTime(one), STAGING)).toMatchObject({ sent: 1 });
+    expect((await message(two)).status).toBe('scheduled');
+  });
+
+  it('reads the inbox only once something was really sent, and records replies to those threads', async () => {
+    const { rep } = await workspace();
+    const other = (await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.message.id;
+    const gmail = fakeGmail();
+    const quiet = watched(gmail);
+    await run(quiet, await dueTime(other), STAGING);
+    expect((await message(other)).status).toBe('dry_run');
+    expect(inboxCalls(quiet.calls)).toBe(0);
+
+    const allowed = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    await run(gmail, await dueTime(allowed), STAGING);
+    expect((await message(allowed)).status).toBe('sent');
+    gmail.history = [{ messagesAdded: [{ message: { id: 'in1', labelIds: ['INBOX'] } }] }];
+    gmail.incoming.in1 = {
+      id: 'in1', threadId: 't-g1', snippet: 'Yes, call me', labelIds: ['INBOX'],
+      payload: { headers: [{ name: 'From', value: 'Asha <asha@acme.example>' }, { name: 'Subject', value: 'Re: A question about Acme Care' }] },
+    };
+    const busy = watched(gmail);
+    expect(await run(busy, new Date(Date.now() + 2 * 86_400_000).toISOString(), STAGING)).toMatchObject({ replies: 1 });
+    expect(inboxCalls(busy.calls)).toBeGreaterThan(0);
+    expect((await record('contacts', 'c1')).leadStatus).toBe('replied');
+  });
+
+  it('tells the screen which waiting emails really go, and shows the list in /api/me', async () => {
+    const { rep } = await workspace();
+    await post(rep, '/api/mail/messages', draft);
+    await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' });
+    const get = (path, bindings) => handleRequest(new Request(`${ORIGIN}${path}`, { headers: { cookie: rep } }), { ...env, ...bindings }).then((r) => r.json());
+    const state = await get('/api/mail', STAGING);
+    expect(state).toMatchObject({ live: false, sendTo: ['acme.example'] });
+    expect(Object.fromEntries(state.messages.map((item) => [item.to, item.goesOut]))).toEqual({ 'asha@acme.example': true, 'ravi@bright.example': false });
+    expect((await get('/api/me', STAGING)).stagingSendTo).toEqual(['acme.example']);
+    // Production: no list in the answer, and every email goes only when live.
+    const production = await get('/api/mail', { MAIL_MODE: 'dry-run', STAGING_SEND_TO: 'acme.example' });
+    expect(production.sendTo).toBeUndefined();
+    expect(production.messages.every((item) => item.goesOut === false)).toBe(true);
+    expect((await get('/api/mail', { MAIL_MODE: 'live' })).messages.every((item) => item.goesOut === true)).toBe(true);
+    expect((await get('/api/me', { STAGING_SEND_TO: 'acme.example' })).stagingSendTo).toBeUndefined();
+  });
+
+  it('keeps who may Run now as in test mode: the approver, not only admins', async () => {
+    const { rep } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const sendNow = await handleRequest(new Request(`${ORIGIN}/api/mail/messages/${id}/send-now`, { method: 'POST', headers: { cookie: rep, origin: ORIGIN, 'x-nexus': '1' } }), { ...env, ...STAGING });
+    expect(sendNow.status).toBe(200);
+    expect((await sendNow.json()).live).toBe(false);
+  });
+
+  it('leaves production as before: live sends to anyone, dry-run to no one, whatever STAGING_SEND_TO says', async () => {
+    const { rep } = await workspace();
+    const one = (await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.message.id;
+    const gmail = fakeGmail();
+    expect(await run(gmail, await dueTime(one), { MAIL_MODE: 'dry-run', STAGING_SEND_TO: 'bright.example' })).toMatchObject({ sent: 0, dryRun: 1 });
+    const two = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    expect(await run(gmail, await dueTime(two), { MAIL_MODE: 'live', STAGING_SEND_TO: 'nobody.example' })).toMatchObject({ sent: 1 });
+    expect(gmail.sent[0].mime).toContain('To: asha@acme.example');
+  });
+});
+
 describe('sending an approved email now', () => {
   it('in test mode: its approver or an admin may run it now, another member may not, and the job records it', async () => {
     const { owner, rep } = await workspace();

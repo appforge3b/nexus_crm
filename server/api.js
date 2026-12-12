@@ -1,4 +1,4 @@
-import { isStaging } from './app-env.js';
+import { isStaging, sendToLabel } from './app-env.js';
 import { cleanFields, mergeStale } from './merge.js';
 import { HttpError, json, rawJson, readJson } from './http.js';
 import { newId } from './crypto.js';
@@ -69,7 +69,7 @@ export async function me(ctx) {
     tenant: current ? tenantView(current, current.role) : null,
     memberships,
     // Only the staging copy says so, and the app then shows a banner on every page. Production answers as before.
-    ...(isStaging(ctx.env) ? { environment: 'staging' } : {}),
+    ...(isStaging(ctx.env) ? { environment: 'staging', stagingSendTo: sendToLabel(ctx.env) } : {}),
   });
 }
 
