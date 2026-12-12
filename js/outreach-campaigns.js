@@ -193,6 +193,10 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     if (item.contact.ownerId !== userId) problems.push('Only the person who owns a lead can approve its emails. Assign this lead to yourself first.');
     if (item.contact.doNotContact) problems.push('This lead is marked do not contact');
     if (to && isSuppressed(to, store.getSettings().suppression || [])) problems.push('This address is on the never-contact list');
+    // An extra field the lead does not have is filled in as nothing, leaving a gap a quick reader may miss.
+    const template = `${item.step.subject || ''}\n${item.step.body || ''}`;
+    const missing = [...new Set([...template.matchAll(/\{field:([^}]+)\}/g)].filter((match) => !String(item.contact.fields?.[match[1].trim()] ?? '').trim()).map((match) => match[0]))];
+    if (missing.length) problems.push(`Fill in or remove: ${missing.join(', ')}.`);
     return [...problems, ...lintEmail({ subject, body, to, settings: mail.data?.settings || {} })];
   }
 

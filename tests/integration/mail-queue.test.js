@@ -399,6 +399,22 @@ describe('approving campaign emails in the Queue', () => {
       expect(document.querySelector('[data-batch-row="camp1|kiran"] .batch-full').textContent).toBe('Hi Kiran, a shorter note.');
     });
 
+    it('blocks a row whose message uses an extra field the lead does not have', async () => {
+      await boot({
+        approvalMode: 'batch',
+        seed(fake) {
+          const withCity = [{ ...steps[0], body: 'Hi {firstName}, a note about {company} in {field:City}.' }, steps[1]];
+          fake.seed('campaigns', { id: 'camp1', name: '504 wave 1', status: 'active', steps: withCity, dailyCap: 50, waveSize: 50, audience: { filter: {} }, approvalMode: 'batch' });
+          fake.seed('contacts', lead('asha', 'Asha Rao', { fields: { City: 'Austin' } }));
+          fake.seed('contacts', lead('kiran', 'Kiran Das'));
+        },
+      });
+      expect(rows().map((row) => [row.name, row.ticked, row.problems])).toEqual([
+        ['Asha Rao', true, []],
+        ['Kiran Das', false, ['Fill in or remove: {field:City}.']],
+      ]);
+    });
+
     it('shows no batch panel without a connected mailbox', async () => {
       await boot({ seed, approvalMode: 'batch', mailbox: false });
       expect(document.querySelector('[data-region="batch-panel"]')).toBeNull();
