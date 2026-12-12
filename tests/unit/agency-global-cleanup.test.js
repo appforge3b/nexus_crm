@@ -1,0 +1,234 @@
+import { describe, expect, it } from 'vitest';
+import { guessMapping, parseCsv, planLeadImport, toTable } from '../../js/lead-import.js';
+import {
+  NOT_CLIENT, checkClient, chooseLinks, crawlAgency, fingerprint, pageText, platformMentions, robotsAllows, robotsRules,
+} from '../../scripts/prospecting/agency_evidence.mjs';
+import {
+  IMPORT_HEADERS, cleanRow, eligible, emailKindStrict, evidenceLevel, exclusionFor, focusEvidence, honestTags, importTable, legacyPlatformsIn,
+  levelBefore, plausibleName, scoreGlobal, siteMentions, slug, verifiedPeople,
+} from '../../scripts/prospecting/clean_global_agencies.mjs';
+import { toCsv } from '../../scripts/prospecting/export_for_import.mjs';
+
+const readyRow = (extra = {}) => ({
+  Name: '', Title: '', Email: 'info@acmeweb.example', Phone: '+1 404-555-0101', Company: 'Acme Web Studio', Website: 'https://www.acmeweb.example/',
+  Tags: 'agency-global; country-us; us-504-ada; drupal; email-verified; phone-verified; php-custom-', Score: '70', Country: 'US', Region: 'GA',
+  'Regulatory hook': 'US-504-ADA', 'Email status': 'us_can_spam_ok', 'Email kind': 'named', 'Email found at': 'https://acmeweb.example/contact',
+  'Phone on site': 'yes', 'Own platform': 'WordPress', 'Size band': 'small', 'Care plans': '$99 per month', 'Sample legacy client': '', 'Client platform': '',
+  'Decision maker': 'Jane Smith (Owner)', 'Other people': 'Chief Creative (Director); Tom Brown (Lead Developer)', Timezone: 'America/New_York', Address: '1 Peach St',
+  ...extra,
+});
+const page = (url, text, kind = 'home') => ({ url, kind, title: '', text });
+
+describe('reading a page', () => {
+  it('keeps the words and image alt text, not scripts or asset paths', () => {
+    const html = '<html><head><title>Acme</title><script>var drupal = 1;</script></head><body><h1>We build sites</h1><p>Drupal&nbsp;and Joomla work</p><img src="/logos/coldfusion.png" alt="ColdFusion logo"></body></html>';
+    const text = pageText(html);
+    expect(text).toContain('Drupal and Joomla work');
+    expect(text).toContain('ColdFusion logo');
+    expect(text).not.toContain('var drupal');
+    expect(Object.keys(platformMentions(text))).toEqual(['Drupal', 'Joomla', 'ColdFusion']);
+  });
+
+  it('counts PHP only when written as a word in capitals, not a file name', () => {
+    expect(platformMentions('Send the form at contact.php today')).toEqual({});
+    expect(Object.keys(platformMentions('Custom PHP and Laravel builds'))).toEqual(['PHP (custom)']);
+  });
+
+  it('picks one services, work, about and technologies page from the site\'s own links', () => {
+    const html = `<a href="/services/">Services</a><a href="/about-us">About</a><a href="/portfolio">Our work</a><a href="/blog/drupal-news">Blog</a>
+      <a href="https://other.example/technologies">Elsewhere</a><a href="/technologies">Platforms we use</a><a href="/privacy">Privacy</a><a href="/files/a.pdf">PDF</a>`;
+    const links = chooseLinks(html, 'https://acmeweb.example/');
+    expect(links.map((link) => link.url)).toEqual([
+      'https://acmeweb.example/technologies', 'https://acmeweb.example/services/', 'https://acmeweb.example/portfolio', 'https://acmeweb.example/about-us',
+    ]);
+  });
+
+  it('honours robots.txt rules for every crawler', () => {
+    const rules = robotsRules('User-agent: Googlebot\nDisallow: /\n\nUser-agent: *\nDisallow: /private\nDisallow: /team*');
+    expect(rules).toEqual(['/private', '/team*']);
+    expect(robotsAllows(rules, '/services')).toBe(true);
+    expect(robotsAllows(rules, '/team/jane')).toBe(false);
+    // Wildcards are patterns, not "everything": /*? shuts query strings only, /*.pdf$ only PDFs.
+    const wild = robotsRules('User-agent: *\nDisallow: /*?\nDisallow: /*.pdf$\nDisallow:');
+    expect(robotsAllows(wild, '/')).toBe(true);
+    expect(robotsAllows(wild, '/services')).toBe(true);
+    expect(robotsAllows(wild, '/search?q=x')).toBe(false);
+    expect(robotsAllows(wild, '/files/a.pdf')).toBe(false);
+  });
+});
+
+describe('telling an older platform from a current one', () => {
+  it('reads the WordPress version from the generator tag only', () => {
+    expect(fingerprint('<meta name="generator" content="WordPress 5.2.4">')).toMatchObject({ platform: 'WordPress', version: '5.2', older: true });
+    expect(fingerprint('<meta name="generator" content="WordPress 6.8.1">').older).toBe(false);
+    // jquery.min.js?ver=3.7.1 is a jQuery version, not WordPress 3.7.
+    expect(fingerprint('<link href="/wp-content/themes/x/style.css"><script src="/wp-includes/js/jquery/jquery.min.js?ver=3.7.1"></script>')).toMatchObject({ platform: 'WordPress', version: '', older: false });
+  });
+
+  it('counts Drupal 9 and lower, records Drupal 10 apart, and leaves Drupal 11 alone', () => {
+    expect(fingerprint('<script>jQuery.extend(Drupal.settings, {"basePath":"/"});</script>')).toMatchObject({ platform: 'Drupal', version: '7', older: true });
+    expect(fingerprint('<meta name="Generator" content="Drupal 9 (https://www.drupal.org)">').older).toBe(true);
+    expect(fingerprint('<meta name="Generator" content="Drupal 10 (https://www.drupal.org)">')).toMatchObject({ older: false, drupal10: true });
+    expect(fingerprint('<meta name="Generator" content="Drupal 11 (https://www.drupal.org)">').older).toBe(false);
+  });
+
+  it('knows Joomla 3, Web Forms, ColdFusion, old PHP and Magento 1', () => {
+    expect(fingerprint('<script src="/media/jui/js/jquery.min.js"></script>')).toMatchObject({ platform: 'Joomla', older: true });
+    expect(fingerprint('<input type="hidden" name="__VIEWSTATE" value="x">')).toMatchObject({ platform: 'ASP.NET', older: true });
+    expect(fingerprint('<a href="/events/index.cfm?id=2">Events</a>')).toMatchObject({ platform: 'ColdFusion', older: true });
+    expect(fingerprint('<a href="https://elsewhere.example/page.cfm">Partner</a>').platform).toBe('');
+    expect(fingerprint('<p>hi</p>', { 'x-powered-by': 'PHP/7.4.33' })).toMatchObject({ platform: 'PHP (custom)', older: true });
+    expect(fingerprint('<p>hi</p>', { 'x-powered-by': 'PHP/8.2.1' }).older).toBe(false);
+    expect(fingerprint('<link href="/skin/frontend/default/theme.css">')).toMatchObject({ platform: 'Magento', older: true });
+  });
+
+  it('skips tools and networks that the earlier crawl took for clients', () => {
+    expect(['creativecommons.org', 'acquia.com', 'cdn-cookieyes.com', 'upwork.com'].every((domain) => NOT_CLIENT.test(domain))).toBe(true);
+    expect(NOT_CLIENT.test('smithdental.com')).toBe(false);
+  });
+});
+
+describe('crawling one site', () => {
+  const fakeFetcher = (pages) => async (url) => (pages[url] ? { status: 200, finalUrl: url, headers: {}, body: pages[url] } : { status: 404, finalUrl: url, headers: {}, body: '' });
+
+  it('reads the homepage and its linked pages, and keeps their text', async () => {
+    const { summary, texts } = await crawlAgency('https://acmeweb.example/', fakeFetcher({
+      'https://acmeweb.example/robots.txt': 'User-agent: *\nDisallow: /team',
+      'https://acmeweb.example/': '<a href="/services">Services</a><a href="/team">Team</a><p>Hello</p>',
+      'https://acmeweb.example/services': '<p>We maintain Drupal 7 sites.</p>',
+    }));
+    expect(summary.status).toBe('ok');
+    expect(summary.pages.map((item) => item.url)).toEqual(['https://acmeweb.example/', 'https://acmeweb.example/services']);
+    expect(texts[1].text).toContain('Drupal 7');
+  });
+
+  it('stops when robots.txt shuts the whole site', async () => {
+    const { summary } = await crawlAgency('https://acmeweb.example/', fakeFetcher({ 'https://acmeweb.example/robots.txt': 'User-agent: *\nDisallow: /' }));
+    expect(summary.status).toBe('robots-disallowed');
+  });
+
+  it('reads a client homepage', async () => {
+    const result = await checkClient('smithdental.example', fakeFetcher({ 'https://smithdental.example/': '<title>Smith Dental</title><meta name="generator" content="WordPress 4.9.8">' }));
+    expect(result).toMatchObject({ status: 'ok', title: 'Smith Dental', platform: 'WordPress', older: true });
+  });
+});
+
+describe('evidence levels', () => {
+  it('takes the strongest evidence a row has', () => {
+    const mentions = { Drupal: { url: 'https://acmeweb.example/services', quote: 'We build Drupal sites' } };
+    const directory = { url: 'https://www.drupal.org/acme', platforms: ['Drupal'], note: 'Drupal.org organisation listing' };
+    const own = { platform: 'Drupal', version: '7', how: 'generator tag', older: true, url: 'https://acmeweb.example/' };
+    const client = { domain: 'client.example', url: 'https://client.example/', platform: 'Joomla', version: '3', how: '/media/jui/' };
+    expect(evidenceLevel({ olderClients: [client], mentions, directory, own }).level).toBe('client-older');
+    expect(evidenceLevel({ mentions, directory, own })).toMatchObject({ level: 'named-on-site', url: 'https://acmeweb.example/services' });
+    expect(evidenceLevel({ directory, own }).level).toBe('directory');
+    expect(evidenceLevel({ own }).level).toBe('own-site-older');
+    expect(evidenceLevel({ own: { ...own, older: false } }).level).toBe('search-term-only');
+  });
+
+  it('finds platform names and a healthcare focus across pages, needing two different healthcare terms', () => {
+    const pages = [page('https://a.example/', 'Websites for dentists'), page('https://a.example/industries', 'We also serve hospitals and Joomla users', 'industries')];
+    expect(siteMentions(pages).Joomla.url).toBe('https://a.example/industries');
+    expect(focusEvidence(pages, /\b(dentists?|hospitals?)\b/gi).terms).toEqual(['dentist', 'hospital']);
+    expect(focusEvidence([pages[0]], /\b(dentists?|hospitals?)\b/gi)).toBeNull();
+  });
+
+  it('maps stated platform labels to the legacy names', () => {
+    expect(legacyPlatformsIn(['PHP (custom)', 'Drupal 7', 'WordPress', 'asp.net'])).toEqual(['PHP (custom)', 'Drupal', 'ASP.NET']);
+  });
+
+  it('builds the "before" level from what the earlier pipeline stored', () => {
+    const seed = { stated_platforms: ['Drupal'], seed_sources: ['google_places:Drupal'] };
+    expect(levelBefore({ row: readyRow(), scrubbed: { stated_platforms: ['Drupal'] }, seed })).toBe('search-term-only');
+    expect(levelBefore({ row: readyRow(), scrubbed: { stated_platforms: ['Drupal', 'Joomla'] }, seed })).toBe('named-on-site');
+    expect(levelBefore({ row: readyRow({ 'Client platform': 'Drupal 11' }), scrubbed: {}, seed })).toBe('search-term-only');
+    expect(levelBefore({ row: readyRow({ 'Client platform': 'WordPress 4.9.1' }), scrubbed: {}, seed })).toBe('client-older');
+  });
+});
+
+describe('cleaning contacts', () => {
+  it('keeps plausible First Last names and rejects the junk the list carried', () => {
+    expect(['Nat Rosasco', "Mary O'Brien", 'Anne-Marie Lee', 'John P. Smith', 'Sean McDonald'].every(plausibleName)).toBe(true);
+    expect(['To You', 'Job Title', 'Friendly Direct', 'Chief Creative', 'Executive Vice', 'Duda Fulfillment', 'Patricia RosascoNat', 'Nat', 'Smith Smith', 'Jane Smith (per About page)']
+      .some(plausibleName)).toBe(false);
+  });
+
+  it('keeps a decision maker only when the name is on the agency\'s own pages', () => {
+    const people = verifiedPeople(readyRow(), [page('https://acmeweb.example/about', 'Meet Jane Smith, our founder. Chief Creative officer at heart.')]);
+    expect(people).toEqual([expect.objectContaining({ name: 'Jane Smith', title: 'Owner', foundAt: 'https://acmeweb.example/about' })]);
+  });
+
+  it('calls an email named only when it fits a person on the row', () => {
+    const people = [{ name: 'Jane Smith', title: 'Owner', rank: 1 }];
+    expect(emailKindStrict('jane@acmeweb.example', people, 'Acme Web Studio')).toBe('named');
+    expect(['online@acmeweb.example', 'questions@acmeweb.example', 'rfps@acmeweb.example', 'staff@acmeweb.example', 'opportunity@acmeweb.example']
+      .map((email) => emailKindStrict(email, people, 'Acme Web Studio'))).toEqual(['role', 'role', 'role', 'role', 'role']);
+    expect(emailKindStrict('bob@acmeweb.example', people, 'Acme Web Studio')).toBe('unmatched');
+    expect(emailKindStrict('jane.smith@gmail.com', people, 'Acme Web Studio')).toBe('webmail');
+  });
+});
+
+describe('exclusions and labels', () => {
+  it('gives the first reason that applies, and marks earlier waves instead of dropping them silently', () => {
+    expect(exclusionFor(readyRow(), { earlier: { exclusion: 'white-label competitor' } })).toBe('earlier exclusion: white-label competitor');
+    expect(exclusionFor(readyRow({ Website: 'https://library.example.gov/', Company: 'Metro Library Network' }))).toBe('not an agency');
+    expect(exclusionFor(readyRow({ Company: 'Westshire County Council' }))).toBe('not an agency');
+    expect(exclusionFor(readyRow({ 'Size band': 'large' }))).toBe('size band large');
+    expect(exclusionFor(readyRow(), { emailKindNew: 'webmail' })).toBe('webmail-only email');
+    expect(exclusionFor(readyRow(), { crawl: { status: 'http-404' } })).toBe('site did not load in the re-crawl');
+    expect(exclusionFor(readyRow(), { crawl: { status: 'http-403' } })).toBe('');
+    expect(exclusionFor(readyRow(), { earlier: { wave: 'wave-1' } })).toBe('already shortlisted (wave-1)');
+  });
+
+  it('only tags what was checked', () => {
+    const evidence = { level: 'named-on-site', platforms: ['PHP (custom)', 'ASP.NET'] };
+    const tags = honestTags(readyRow(), { evidence, healthcare: false, publicSector: false, emailKindNew: 'role', mxOk: true, phoneOnSite: true, wave: 'global-us' });
+    expect(tags).toEqual(['agency', 'agency-global', 'global-us', 'country-us', 'evidence-named-on-site', 'php-custom', 'asp-net', 'mx-ok', 'phone-on-site', 'find-email']);
+    expect(tags.some((tag) => /email-verified|verified-legacy|us-504-ada|healthcare/.test(tag))).toBe(false);
+    const health = honestTags(readyRow(), { evidence, healthcare: true, emailKindNew: 'named', mxOk: false, wave: 'global-us' });
+    expect(health).toEqual(expect.arrayContaining(['healthcare', 'us-504-ada', 'named-email']));
+    expect(slug('PHP (custom)')).toBe('php-custom');
+  });
+});
+
+describe('scoring and the import file', () => {
+  const base = { olderClientCount: 0, healthcare: false, publicSector: false, size: 'small', marketing: 'led', carePrice: 99, carePlans: true, years: 12, clients: 5, people: [], emailKindNew: 'role', mxOk: true, phoneOnSite: true, drupal10: false };
+
+  it('gives no demand to a search term, and the most to an older client site', () => {
+    const search = scoreGlobal({ ...base, evidence: { level: 'search-term-only', platforms: [] }, healthcare: true });
+    expect(search.lines.demand).toBe(0);
+    const client = scoreGlobal({ ...base, evidence: { level: 'client-older', platforms: ['Drupal'] }, olderClientCount: 3 });
+    expect(client.lines.demand).toBe(34);
+    const named = scoreGlobal({ ...base, evidence: { level: 'named-on-site', platforms: ['Drupal', 'Joomla'] }, healthcare: true });
+    expect(named.lines.demand).toBe(24);
+    expect(named.score).toBeGreaterThan(search.score);
+    expect(client.score).toBeLessThanOrEqual(100);
+  });
+
+  it('cleans a whole row from the crawl and writes an import file with no problems', () => {
+    const pages = [page('https://acmeweb.example/', 'Acme builds Drupal and Joomla sites for dentists and hospitals.'), page('https://acmeweb.example/about', 'Jane Smith founded Acme.', 'about')];
+    const crawl = { status: 'ok', finalUrl: 'https://acmeweb.example/', pages: [{ status: 200 }, { status: 200 }], own: { platform: 'WordPress', version: '', older: false } };
+    const clients = { 'oldclinic.example': { status: 'ok', title: 'Old Clinic', platform: 'Joomla', version: '3', how: '/media/jui/', older: true, url: 'https://oldclinic.example/' } };
+    const one = cleanRow(readyRow({ Email: 'jane@acmeweb.example' }), { scrubbed: { client_domains: ['oldclinic.example', 'creativecommons.org'], email_mx_ok: 'yes', seed_sources: ['google_places:Drupal'] }, crawl, pages, clients });
+    expect(one.evidence.level).toBe('client-older');
+    expect(one.checkedClients.map((client) => client.domain)).toEqual(['oldclinic.example']);
+    expect(one).toMatchObject({ healthcare: true, emailKindNew: 'named', exclusion: '' });
+    expect(one.people.map((person) => person.name)).toEqual(['Jane Smith']);
+    const two = cleanRow(readyRow({ Company: 'Beta Web', Website: 'https://beta.example/', Email: 'info@beta.example', Phone: '+1 404-555-0101' }), { crawl, pages: [page('https://beta.example/', 'We build PHP apps')] });
+    expect(two.evidence.level).toBe('named-on-site');
+    expect([one, two].every(eligible)).toBe(true);
+
+    const table = importTable([one, two]);
+    const at = (header) => IMPORT_HEADERS.indexOf(header);
+    expect(table.rows[0][at('Name')]).toBe('Jane Smith');
+    expect(table.rows[1][at('Name')]).toBe('');
+    expect(table.rows[1][at('Phone')]).toBe(''); // the same phone as the row above is left off
+    expect(table.rows[1][at('Regulatory hook')]).toBe('');
+    const parsed = toTable(parseCsv(toCsv(table)));
+    const mapping = guessMapping(parsed.headers);
+    expect(['name', 'title', 'email', 'phone', 'company', 'website', 'industry', 'source', 'tags', 'score', 'notes'].every((target) => mapping.includes(target))).toBe(true);
+    const plan = planLeadImport({ ...parsed, mapping }, { contacts: [], companies: [], tags: [] }, { now: new Date('2026-12-12T10:00:00.000Z'), newId: (() => { let n = 0; return () => `g-${++n}`; })(), batchId: 'global' });
+    expect(plan.problems).toEqual([]);
+    expect(plan.counts).toMatchObject({ rows: 2, created: 2, skipped: 0, duplicates: 0, badEmails: 0 });
+  });
+});
