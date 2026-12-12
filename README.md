@@ -230,7 +230,7 @@ NEXUS CRM is deployed on Cloudflare Pages across two projects. The business app 
 |---|---|---|---|---|---|
 | **Demo Instance** | Showcase (seeded, static only) | [https://crm.snilld.in](https://crm.snilld.in) | `nexus-crm` | none (browser only) | none |
 | **Business App** | Multi-tenant production (Google sign-in, D1) | [https://scrm.snilld.in](https://scrm.snilld.in) | `nexus-scrm` (branch `main`) | `nexus-scrm` | `nexus-jobs` |
-| **Staging** | Try changes and migrations before production. Test data, never sends email | [https://staging.nexus-scrm.pages.dev](https://staging.nexus-scrm.pages.dev) | `nexus-scrm` (branch `staging`) | `nexus-scrm-staging` | `nexus-jobs-staging` |
+| **Staging** | Try changes and migrations before production. Test data; email goes only to our own test addresses | [https://staging.nexus-scrm.pages.dev](https://staging.nexus-scrm.pages.dev) | `nexus-scrm` (branch `staging`) | `nexus-scrm-staging` | `nexus-jobs-staging` |
 
 `https://nexus-scrm.pages.dev` is the same production deployment as `scrm.snilld.in`, on the same database. It is not a staging copy.
 
@@ -264,8 +264,13 @@ Both instances are managed under the `snilld.in` zone on Cloudflare:
 
 Staging is a second copy of the business app: the same Pages project deployed to the branch `staging`, bound to its own database `nexus-scrm-staging`, with its own copy of the sending job, `nexus-jobs-staging`.
 
-- **It never sends email.** Both the site and the job set `APP_ENV = "staging"` in their Wrangler config. Whenever `APP_ENV` is `"staging"`, NEXUS treats mail as test mode, whatever `MAIL_MODE` says (`server/app-env.js`). Approved emails and answers are recorded as test sends.
-- **It says so on every page.** `/api/me` returns `environment: "staging"` there, and the app shows a "Staging: test data, nothing is sent" banner above everything and puts "Staging" in the tab title. Production does not return the field and shows no banner.
+- **It only emails our own test addresses.** Both the site and the job set `APP_ENV = "staging"` and `STAGING_SEND_TO = "getnext.website"` in their staging blocks. On staging, `MAIL_MODE` is not used: each email is really sent only when its address is on that list (`mailMayGo` in `server/app-env.js`, matching in `js/send-to.js`), and every other email is recorded as a test send, as before. Answers to replies follow the same rule.
+  - **What matches.** A listed domain matches every address on it, plus-addresses included (`name+lead0042@getnext.website`), but not its subdomains unless those are listed too. A listed full address matches itself and its plus-addresses. Case does not matter.
+  - **What never matches.** An empty or missing list sends nothing. A wildcard (`*`), an empty entry, a bare top-level domain (`com`) and free mail services (`gmail.com`, `outlook.com`, `yahoo.com` and the like) are ignored at send time, and `npm run check:staging` refuses them before a deploy. `STAGING_SEND_TO` in a production block is refused by the check, and ignored by production even if it got there.
+  - **Unchanged.** Every check at sending time still applies to a real staging send: do not contact, the never-contact list, a paused campaign, workspace or mailbox, the daily cap and the footer. A real send moves the lead on and keeps the Gmail ids, as in production. The job reads a mailbox's replies only once it has really sent something, so test sends never start inbox reads.
+  - **Who may do what** still treats staging as test mode: the person who approved an email (or an admin) can press **Run now**.
+- **It says so on every page.** `/api/me` returns `environment: "staging"` and `stagingSendTo` there. The app shows a banner above everything ("Staging: test data. Email is only really sent to getnext.website addresses."; "Staging: test data, nothing is sent" when the list is empty) and puts "Staging" in the tab title. The Queue marks each waiting email "will really be sent" or "test only, not sent", and the **Recently gone** list says "sent" or "recorded as a test, not sent". Production does not return the fields and shows no banner.
+- **Changing the list.** Edit `STAGING_SEND_TO` in **both** `wrangler.toml` (`[env.preview.vars]`) and `jobs/wrangler.toml` (`[env.staging.vars]`), comma-separated, the same in both. Run `npm run check:staging`, then redeploy **both** the site (`npm run deploy:staging`) and the job (`npm run deploy:jobs:staging`): the site decides what the screen says, the job decides what is sent.
 - **It cannot reach the production database by mistake.** `wrangler.toml` binds the database for every non-production branch deploy (Pages calls these "preview" deployments) in `[env.preview]`, and `jobs/wrangler.toml` does the same in `[env.staging]`. `npm run check:staging` (run first by every staging command) refuses to go on if either id is missing or not a D1 id, is the production id, differs between the two files, or if `APP_ENV` is missing.
 - **Every preview deploy uses staging.** Pages has no per-branch settings, so any deploy to a branch other than `main` gets the `[env.preview]` block, the staging database and the banner. Before this setup, such a deploy would have used the production database.
 
@@ -420,7 +425,7 @@ npm run deploy
 # Deploy the business app (scrm.snilld.in): applies D1 migrations, then deploys with Functions
 npm run deploy:scrm
 
-# Deploy to staging first (staging.nexus-scrm.pages.dev, its own database, never sends email)
+# Deploy to staging first (staging.nexus-scrm.pages.dev, its own database, emails only the STAGING_SEND_TO test addresses)
 npm run deploy:staging
 npm run deploy:jobs:staging
 

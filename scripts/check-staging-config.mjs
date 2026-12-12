@@ -5,10 +5,13 @@
  *   node scripts/check-staging-config.mjs          (run first by npm run deploy:staging and deploy:jobs:staging)
  *
  * It fails while the database_id placeholder is still there, when an id is not a D1 id, when staging and production
- * share an id, when the site and the job disagree, or when APP_ENV = "staging" is missing. Reads files only.
+ * share an id, when the site and the job disagree, or when APP_ENV = "staging" is missing. It also fails when
+ * STAGING_SEND_TO is set outside the staging blocks, or lists a wildcard, a bare top-level domain or a free mail service.
+ * Reads files only.
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { PUBLIC_MAIL_DOMAINS, parseSendTo } from '../server/app-env.js';
 
 export const STAGING_DATABASE = 'nexus-scrm-staging';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -68,6 +71,51 @@ export function checkStagingConfig({ pages, jobs }) {
   if (UUID.test(siteId || '') && UUID.test(jobId || '') && siteId.toLowerCase() !== jobId.toLowerCase()) {
     problems.push('The staging site and the staging job point at different databases. Paste the same id in both files.');
   }
+  problems.push(...checkSendTo({ pages, jobs, targets }));
+  return problems;
+}
+
+/** Every [header] under which STAGING_SEND_TO is set, in any form (quoted or not). */
+export function sendToHeaders(text) {
+  const found = [];
+  let header = '';
+  for (const raw of String(text).split('\n')) {
+    const line = raw.replace(/\s+#.*$/, '').trim();
+    const match = line.match(/^\[\[?\s*([^\]]+?)\s*\]\]?$/);
+    if (match) header = match[1];
+    else if (/^STAGING_SEND_TO\s*=/.test(line)) found.push(header || '(top level)');
+  }
+  return found;
+}
+
+/**
+ * The staging allow-list: set only in the staging blocks, the same in both files, and made only of real domains or
+ * addresses. A wildcard, a bare top-level domain, a free mail service or anything malformed fails the check, so a
+ * mistake is caught before a deploy instead of being quietly dropped at send time.
+ */
+export function checkSendTo({ pages, jobs, targets }) {
+  const problems = [];
+  const allowed = { 'wrangler.toml': /^env\.preview(\.|$)/, 'jobs/wrangler.toml': /^env\.staging(\.|$)/ };
+  for (const [file, text] of [['wrangler.toml', pages], ['jobs/wrangler.toml', jobs]]) {
+    for (const header of sendToHeaders(text)) {
+      if (!allowed[file].test(header)) problems.push(`${file} [${header}]: STAGING_SEND_TO belongs in the staging block only, never in production.`);
+    }
+  }
+  const values = targets.map(([where, , vars]) => [where, vars?.STAGING_SEND_TO]);
+  for (const [where, value] of values) {
+    if (value == null) continue;
+    for (const raw of String(value).split(',')) {
+      const entry = raw.trim().toLowerCase();
+      if (!entry) continue;
+      const domain = entry.includes('@') ? entry.slice(entry.lastIndexOf('@') + 1) : entry;
+      if (entry.includes('*')) problems.push(`${where}: STAGING_SEND_TO entry "${entry}" is a wildcard. List real domains or addresses only.`);
+      else if (!domain.includes('.')) problems.push(`${where}: STAGING_SEND_TO entry "${entry}" is a bare top-level domain. It would match every address there.`);
+      else if (PUBLIC_MAIL_DOMAINS.has(domain)) problems.push(`${where}: STAGING_SEND_TO entry "${entry}" is a public mail service. Staging could then write to real people.`);
+      else if (parseSendTo(entry).rejected.length) problems.push(`${where}: STAGING_SEND_TO entry "${entry}" is not a domain or an email address.`);
+    }
+  }
+  const [site, job] = values.map(([, value]) => [...parseSendTo(value).domains, ...parseSendTo(value).addresses].sort().join(','));
+  if (site !== job) problems.push('STAGING_SEND_TO differs between the staging site and the staging job. Use the same list in both files.');
   return problems;
 }
 

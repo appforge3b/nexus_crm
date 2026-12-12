@@ -17,9 +17,13 @@ migrations_dir = "migrations"
 [env.preview]
 
 [env.preview.vars]
-# Marks this copy as staging: the app shows a banner, and mail is always test mode, whatever MAIL_MODE says.
+# Marks this copy as staging: the app shows a banner, and MAIL_MODE is never used here.
 APP_ENV = "staging"
 MAIL_MODE = "dry-run"
+# Staging really sends only to these domains and/or full addresses (comma-separated); everything else is recorded,
+# not sent. Keep the same value in jobs/wrangler.toml [env.staging.vars] and redeploy both the site and the job.
+# Never add this to a production block. Free mail services, wildcards and bare top-level domains are refused.
+STAGING_SEND_TO = "getnext.website"
 
 [[env.preview.d1_databases]]
 binding = "DB"

@@ -32,6 +32,10 @@ NEXUS runs as two separate sites so that demos and real work never mix:
 
 A staging copy of the business app also exists for trying changes before production; see the README.
 
+**Email on staging.** Staging really sends an approved email only when its address is on the staging allow-list, `STAGING_SEND_TO` (today `getnext.website`, where the staging test leads live as `name+leadNNNN@getnext.website`). Every other email is recorded as a test send and nothing goes out. Everything else about sending is the same as production: the opt-out footer, the daily cap, do not contact and the never-contact list, pausing, Run now and Cancel. Replies to emails that were really sent show up on the Replies tab, and answers to allowed addresses are really sent too.
+
+To change the list, edit `STAGING_SEND_TO` in both `wrangler.toml` (`[env.preview.vars]`) and `jobs/wrangler.toml` (`[env.staging.vars]`), run `npm run check:staging`, and redeploy both the site and the job (`npm run deploy:staging`, then `npm run deploy:jobs:staging`). Only list domains or addresses we own: the check refuses wildcards, bare top-level domains and free mail services such as gmail.com, and it refuses the setting anywhere in production.
+
 ---
 
 ## 2. Workspaces and Tenant IDs

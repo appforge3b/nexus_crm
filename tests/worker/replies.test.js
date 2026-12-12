@@ -310,6 +310,25 @@ describe('working a reply', () => {
     expect((await activities()).find((item) => item.mailReplyId === reply.id).title).toContain('test mode');
   });
 
+  it('on staging, really sends an answer to an allowed address only, and says which list is in force', async () => {
+    const allowed = await withReply();
+    const sentBefore = allowed.gmail.sent.length;
+    const sent = await answer(allowed.rep, allowed.reply.id, 'Thanks Asha. Tuesday?', allowed.gmail, { APP_ENV: 'staging', STAGING_SEND_TO: 'acme.example' });
+    expect(sent.body).toMatchObject({ sent: true, reply: { status: 'handled' } });
+    expect(allowed.gmail.sent).toHaveLength(sentBefore + 1);
+    expect(allowed.gmail.sent.at(-1).mime).toContain('To: asha@acme.example');
+    const list = await handleRequest(new Request(`${ORIGIN}/api/mail/replies`, { headers: { cookie: allowed.rep } }), { ...env, APP_ENV: 'staging', STAGING_SEND_TO: 'acme.example' }).then((r) => r.json());
+    expect(list).toMatchObject({ live: false, sendTo: ['acme.example'] });
+  });
+
+  it('on staging, records an answer to an address not on the list', async () => {
+    const { rep, reply, gmail } = await withReply();
+    const sentBefore = gmail.sent.length;
+    const response = await answer(rep, reply.id, 'Thanks Asha. Tuesday?', gmail, { APP_ENV: 'staging', STAGING_SEND_TO: 'other.example' });
+    expect(response.body).toMatchObject({ sent: false, reply: { answerStatus: 'dry_run' } });
+    expect(gmail.sent).toHaveLength(sentBefore);
+  });
+
   it('never sends an answer on staging, even when MAIL_MODE says live', async () => {
     const { rep, reply, gmail } = await withReply();
     const sentBefore = gmail.sent.length;

@@ -48,7 +48,7 @@ export function waitingFor(fromIso, now) {
 export function createReplies({ cloud = null, render, toast, confirm, openDeal, openLead, now }) {
   const api = cloud?.api ?? null;
   const state = {
-    replies: null, live: false, loadedAt: 0, loading: false, error: '', busy: null,
+    replies: null, live: false, sendTo: [], loadedAt: 0, loading: false, error: '', busy: null,
     drafts: {}, dates: {}, problems: {}, lastWin: null, showHandled: false, handled: null,
   };
 
@@ -59,6 +59,7 @@ export function createReplies({ cloud = null, render, toast, confirm, openDeal, 
       const result = await api.get('/api/mail/replies');
       state.replies = result.replies || [];
       state.live = Boolean(result.live);
+      state.sendTo = Array.isArray(result.sendTo) ? result.sendTo : [];
       state.error = '';
       state.loadedAt = Date.now();
     } catch (error) {
@@ -140,7 +141,7 @@ export function createReplies({ cloud = null, render, toast, confirm, openDeal, 
         problems: state.problems[reply.id] || [],
       }));
       return {
-        loaded: Boolean(state.replies), loading: state.loading, error: state.error, live: state.live, busy: state.busy,
+        loaded: Boolean(state.replies), loading: state.loading, error: state.error, live: state.live, sendTo: state.sendTo, busy: state.busy,
         open, later: (state.replies || []).filter((reply) => !isDue(reply)).sort((a, b) => a.followUpOn.localeCompare(b.followUpOn)),
         showHandled: state.showHandled, handled: state.handled, lastWin: state.lastWin, today: today(),
       };
