@@ -61,6 +61,13 @@ function daysBetween(from, to) {
   return Math.round((utc(to) - utc(from)) / 86_400_000);
 }
 
+/**
+ * Steps store how many days after joining they fall (0 = the day a lead joins). People count days from one, so the
+ * editor shows Day 1 for the joining day and saves the number back the way it is stored.
+ */
+export const displayDay = (dayOffset) => Math.max(0, Math.round(Number(dayOffset)) || 0) + 1;
+export const storedDay = (shown) => Math.min(365, Math.max(0, (Math.round(Number(shown)) || 1) - 1));
+
 /** The outreach entry a lead starts a campaign with. */
 export function enrolment(campaign, now, wave = 1) {
   return { step: 0, state: 'active', nextDueAt: addDays(dayKey(now), campaign.steps[0]?.dayOffset || 0), enrolledAt: now.toISOString(), wave };

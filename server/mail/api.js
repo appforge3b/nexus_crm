@@ -227,6 +227,40 @@ export async function approveMessage(ctx) {
   return json({ message: publicMessage(await getMessage(db, tenantId, id)), mailbox: best.mailbox.email }, { status: 201 });
 }
 
+/**
+ * Brings an approved email forward to now, so the next run of the sending job takes it. Nothing else changes: the job
+ * still checks the lead, the campaign, do not contact and the never-contact list at the moment of sending.
+ * In test mode the person who approved it or an admin may do this; when sending is live, only admins and owners.
+ * It is refused while all sending or the mailbox is paused, the same things that make the job skip an email, and when
+ * the mailbox has no room left today. Who brought it forward is not recorded: that would need a new column.
+ */
+export async function sendNow(ctx) {
+  const { db, now } = ctx;
+  const tenantId = ctx.auth.tenantId;
+  const live = mailIsLive(ctx.env);
+  const message = await getMessage(db, tenantId, ctx.params.id);
+  if (!message) throw new HttpError(404, 'not_found', 'That email no longer exists');
+  if (live ? !isAdmin(ctx) : !isAdmin(ctx) && message.approvedBy !== ctx.auth.user.id) {
+    throw new HttpError(403, 'forbidden', live ? 'Only admins and owners can send an email now' : 'Only the person who approved it or an admin can run it now');
+  }
+  if (message.status !== 'scheduled') throw new HttpError(409, 'too_late', 'That email is already being sent or has gone');
+  if ((await mailSettings(db, tenantId)).paused) throw new HttpError(409, 'paused', 'Sending is paused for the whole workspace. Resume it first.');
+  const mailbox = await getMailbox(db, tenantId, message.mailboxId);
+  if (!mailbox || mailbox.status !== 'active' || !mailbox.hasToken) throw new HttpError(409, 'mailbox_paused', 'The mailbox it goes from is paused or disconnected. Resume it first.');
+
+  // An email already given a time today holds one of today's places; one from a later day needs a free place today.
+  const { day } = zoned(now, DEFAULT_WINDOW.timeZone);
+  if (zoned(new Date(message.scheduledFor), DEFAULT_WINDOW.timeZone).day !== day) {
+    const used = (await takenSlots(db, mailbox.id, new Date(now.getTime() - 86_400_000)))
+      .filter((time) => zoned(new Date(time), DEFAULT_WINDOW.timeZone).day === day).length;
+    if (used >= capFor(mailbox, day)) throw new HttpError(409, 'no_room', `${mailbox.email} has used all ${capFor(mailbox, day)} of today's sends. It goes at its scheduled time instead.`);
+  }
+  const moved = await db.prepare("UPDATE mail_messages SET scheduled_for = ?3 WHERE tenant_id = ?1 AND id = ?2 AND status = 'scheduled'")
+    .bind(tenantId, message.id, now.toISOString()).run();
+  if (!moved.meta.changes) throw new HttpError(409, 'too_late', 'That email is already being sent or has gone');
+  return json({ message: publicMessage(await getMessage(db, tenantId, message.id)), live });
+}
+
 /** Takes back an approved email that has not gone yet (its approver or an admin). */
 export async function cancelMessage(ctx) {
   const message = await getMessage(ctx.db, ctx.auth.tenantId, ctx.params.id);

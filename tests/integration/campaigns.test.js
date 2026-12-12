@@ -44,7 +44,10 @@ describe('campaigns and the daily queue', () => {
     expect(campaign).toMatchObject({ name: 'Texas dentists', status: 'draft', waveSize: 2, audience: { label: 'Texas', filter: { tagsAll: [tag.id] } } });
     expect(campaign.steps.map((step) => [step.dayOffset, step.channel])).toEqual([[0, 'email'], [3, 'call'], [7, 'linkedin']]);
 
-    change(document.querySelector('[data-campaign-step="1"][data-key="dayOffset"]'), '2');
+    // The editor counts days from one (Day 1 is the day a lead joins); the stored number still counts from zero.
+    expect([...document.querySelectorAll('[data-key="dayOffset"]')].map((input) => input.value)).toEqual(['1', '4', '8']);
+    expect(text('[data-day-hint]')).toBe('Day 1 is the day a lead joins the campaign, Day 2 the day after.');
+    change(document.querySelector('[data-campaign-step="1"][data-key="dayOffset"]'), '3');
     change(document.querySelector('[data-campaign-step="0"][data-key="subject"]'), 'Hello {company}');
     change(document.querySelector('[data-campaign-step="0"][data-key="body"]'), 'Hi {firstName}, about {company} in {field:City}. {myName}');
     click('[data-action="campaign-add-step"]');
@@ -90,7 +93,8 @@ describe('campaigns and the daily queue', () => {
     expect(document.querySelector('[data-queue-message]').value).toBe('Hi Asha, about Acme Dental in Austin.');
     expect(text('.queue-subject')).toBe('Subject Hello Acme Dental');
     const mail = document.querySelector('[data-reach="email"]').getAttribute('href');
-    expect(mail).toBe(`mailto:${encodeURIComponent('asha@acme.example')}?subject=${encodeURIComponent('Hello Acme Dental')}&body=${encodeURIComponent('Hi Asha, about Acme Dental in Austin.')}`);
+    // The address stays readable: an encoded @ (%40) is refused by several mail programs.
+    expect(mail).toBe(`mailto:asha@acme.example?subject=${encodeURIComponent('Hello Acme Dental')}&body=${encodeURIComponent('Hi Asha, about Acme Dental in Austin.')}`);
     expect(text('.queue-fields')).toBe('CityAustin');
     expect([...document.querySelectorAll('.queue-outcomes button')].map((button) => button.textContent)).toEqual(['Sent', 'Replied', 'Interested', 'Meeting booked', 'Not interested', 'Wrong person or bad details']);
 
@@ -138,13 +142,39 @@ describe('campaigns and the daily queue', () => {
     const funnel = [...document.querySelectorAll('.funnel li')].map((item) => item.textContent.replace(/\s+/g, ' ').trim());
     expect(funnel).toEqual(['Enrolled2', 'Contacted2', 'Replied0', 'Interested0', 'Meeting booked0']);
     expect(text('.campaign-outcomes')).toBe('1 not interested · 0 bad details · 0 finished with no reply · 1 still in progress');
-    const rows = [...document.querySelectorAll('.campaign-detail tbody tr')].map((row) => row.textContent.replace(/\s+/g, ' ').trim());
+    const rows = [...document.querySelectorAll('.campaign-detail section:last-of-type tbody tr')].map((row) => row.textContent.replace(/\s+/g, ' ').trim());
     expect(rows.slice(0, 3)).toEqual(['1. Email20 (0%)0', '2. Call001', '3. LinkedIn000'].map((value) => value));
     expect(rows[3]).toBe('You220');
 
-    click('[data-action="campaign-leads"]');
+    // Who is in it, above Setup: counts by state and the next leads due.
+    expect(text('[data-region="enrolled-panel"] .campaign-states')).toBe('1Active0Waiting to send0Finished1Stopped');
+    expect(text('[data-region="enrolled-panel"] tbody')).toBe('Asha RaoUnassigned2. CallSat, Oct 24');
+    expect(text('.campaign-toolbar [data-action="campaign-leads"]')).toBe('Enrolled leads (2)');
+    const saved = localStorage.getItem('nexus:leads-view');
+    click('.campaign-toolbar [data-action="campaign-leads"]');
+    expect(window.location.hash).toMatch(/&show=campaign$/);
+    // Opened from the campaign: its step and due date are shown for this visit, and the saved column choice is untouched.
+    expect([...document.querySelectorAll('thead th')].map((th) => th.textContent.trim())).toEqual(expect.arrayContaining(['Campaign step', 'Next due']));
+    expect(text('tbody tr .col-campaign')).toMatch(/Texas dentists · step 2 of 3 · due 2026-10-24/);
+    expect(localStorage.getItem('nexus:leads-view')).toBe(saved);
     expect([...document.querySelectorAll('tbody tr .lead-name strong')].map((el) => el.textContent)).toEqual(['Asha Rao', 'Bright Roofing (office)']);
     expect(text('[data-filter-chip]')).toBe('In one campaign');
+  });
+
+  it('opens Leads from the numbers on a campaign card, and the campaign from the rest of the card', () => {
+    const id = buildCampaign();
+    click('[data-action="campaign-status"][data-status="active"]');
+    click('[data-action="campaign-wave"]');
+    navigate('#/outreach?tab=campaigns');
+    click('.campaign-card [data-action="campaign-leads"]:not([data-scope])');
+    expect(window.location.hash).toContain(encodeURIComponent(JSON.stringify({ campaign: id })));
+    expect(window.location.hash).toContain('show=campaign');
+    navigate('#/outreach?tab=campaigns');
+    click('.campaign-card [data-scope="due"]');
+    expect(window.location.hash).toContain(encodeURIComponent(JSON.stringify({ campaign: id, campaignState: 'active' })));
+    navigate('#/outreach?tab=campaigns');
+    click('.campaign-card .campaign-numbers span');
+    expect(window.location.hash).toBe(`#/outreach?tab=campaigns&c=${id}`);
   });
 
   it('pauses the queue with the campaign, removes do-not-contact leads, and enrols from the Leads table', () => {

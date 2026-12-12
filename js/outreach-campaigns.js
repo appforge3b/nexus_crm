@@ -1,6 +1,6 @@
 import {
   CHANNELS, DEFAULT_DAILY_CAP, DISPOSITIONS, campaignStats, dayKey, doNotContactPatch, dueQueue, enrolment, fillMessage,
-  logTouch, newCampaign, nextWave, snoozePatch, touchesToday,
+  logTouch, newCampaign, nextWave, snoozePatch, storedDay, touchesToday,
 } from './campaigns.js';
 import { findingsFor, findingsInBody, hasFindingParagraph, insertFinding, removeFinding, scannerHref, websiteHref } from './findings.js';
 import { leadRows } from './leads-local.js';
@@ -136,6 +136,47 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     return waiting.size ? due.filter((item) => !waiting.has(`${item.campaign.id}|${item.contact.id}|${item.stepIndex}`)) : due;
   }
 
+  /**
+   * Why the Queue is empty for this person: their leads that are in a running campaign but not due yet (and the
+   * earliest date one falls due), their emails approved and waiting to send, and touches due today that belong to
+   * other people. Counted from the leads on this device, the same ones the Queue itself is built from.
+   */
+  function emptyReasons() {
+    const day = today();
+    const running = new Set(campaigns().filter((campaign) => campaign.status === 'active').map((campaign) => campaign.id));
+    let later = 0;
+    let nextDue = '';
+    for (const contact of store.read('contacts')) {
+      if (contact.doNotContact || (userId && contact.ownerId && contact.ownerId !== userId)) continue;
+      for (const [campaignId, entry] of Object.entries(contact.outreach || {})) {
+        if (!running.has(campaignId) || entry.state !== 'active' || !entry.nextDueAt || entry.nextDueAt <= day) continue;
+        later += 1;
+        if (!nextDue || entry.nextDueAt < nextDue) nextDue = entry.nextDueAt;
+      }
+    }
+    const waiting = (mail.data?.messages || []).filter((message) => message.approvedBy === userId && PENDING.includes(message.status)).length;
+    const others = userId ? dueQueue(store.read('contacts'), campaigns(), { today: day }).filter((entry) => entry.contact.ownerId && entry.contact.ownerId !== userId).length : 0;
+    return { later, nextDue, waiting, others };
+  }
+
+  /**
+   * The campaign page's "Enrolled leads" panel: the next ten leads due, with owner, step and due date, and how many
+   * have an email approved and waiting to send. Built from the leads on this device; `partial` says when that is
+   * only this person's working set (a large workspace), so the panel can say so.
+   */
+  function enrolledLeads(campaign, contacts) {
+    const waitingKeys = pendingKeys();
+    const members = team();
+    const ownerName = (id) => (!id ? 'Unassigned' : id === userId ? 'You' : members.find((member) => member.userId === id)?.name || 'Someone else');
+    const active = contacts.filter((contact) => contact.outreach?.[campaign.id]?.state === 'active' && contact.outreach[campaign.id].nextDueAt)
+      .map((contact) => {
+        const entry = contact.outreach[campaign.id];
+        return { id: contact.id, name: contact.name, owner: ownerName(contact.ownerId), step: entry.step, dueAt: entry.nextDueAt, waiting: waitingKeys.has(`${campaign.id}|${contact.id}|${entry.step}`) };
+      })
+      .sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.name.localeCompare(b.name));
+    return { next: active.slice(0, 10), waiting: active.filter((lead) => lead.waiting).length, partial: Boolean(cloud?.partial?.()) };
+  }
+
   function subjectFor(item) {
     const key = queueKey(item);
     if (key in state.subjects) return state.subjects[key];
@@ -183,6 +224,11 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
       settingsDraft: mail.drafts,
       mailboxes: (data?.mailboxes || []).filter((mailbox) => mailbox.mine || cloud.isAdmin()),
       mailbox: myMailbox(),
+      // The Google account "Open in Gmail" should open in: the person's own connected mailbox, if any.
+      gmailAccount: (data?.mailboxes || []).find((mailbox) => mailbox.mine && mailbox.status !== 'disconnected')?.email || '',
+      staging: cloud.state.me?.environment === 'staging',
+      // Bringing a waiting email forward: in test mode its approver (every email listed here) or an admin; when live, admins only.
+      canSendNow: data?.live ? cloud.isAdmin() : true,
       ownsLead: item ? item.contact.ownerId === userId : false,
       problems: item ? state.problems[queueKey(item)] || [] : [],
       waiting: mine.filter((message) => PENDING.includes(message.status)).sort((a, b) => a.scheduledFor.localeCompare(b.scheduledFor))
@@ -289,9 +335,10 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
       const activities = store.read('activities');
       const withStats = (campaign) => ({ campaign, stats: campaignStats(campaign, contacts, activities, { today: today() }) });
       const selected = route.params.c ? store.peek('campaigns', route.params.c) : null;
+      if (selected && api && !mail.data && !mail.loading && !mail.error) loadMail();
       return {
         list: campaigns().map(withStats),
-        detail: selected ? withStats(selected) : null,
+        detail: selected ? { ...withStats(selected), leads: enrolledLeads(selected, contacts) } : null,
         segments: store.read('segments'),
         lists: store.read('lists'),
         waveFor: state.waveFor,
@@ -322,7 +369,7 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
             .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 4),
         };
       }
-      return { queue, current, done, cap, mail: mailView(item), lastWin: state.lastWin, anyActive: campaigns().some((campaign) => campaign.status === 'active'), anyCampaign: campaigns().length > 0 };
+      return { queue, current, done, cap, mail: mailView(item), lastWin: state.lastWin, why: item ? null : emptyReasons(), anyActive: campaigns().some((campaign) => campaign.status === 'active'), anyCampaign: campaigns().length > 0 };
     },
 
     handleAction(action, el) {
@@ -363,7 +410,12 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
           return true;
         }
         case 'campaign-wave': releaseWave(id); return true;
-        case 'campaign-leads': navigate(leadHash({ filter: { campaign: id } })); return true;
+        case 'campaign-leads':
+          // "due today" on a card: the leads still moving through the campaign (each row shows when it is due).
+          navigate(leadHash(el.dataset.scope === 'due'
+            ? { filter: { campaign: id, campaignState: 'active' }, show: 'campaign' }
+            : { filter: { campaign: id }, show: 'campaign' }));
+          return true;
         case 'queue-pick': state.currentKey = el.dataset.key; state.checkedKey = null; render(); return true;
         case 'finding-add': addFinding(el.dataset.kind); return true;
         case 'finding-remove': addFinding(el.dataset.kind, true); return true;
@@ -409,6 +461,19 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
         case 'mail-cancel':
           mailCall(() => api.post(`/api/mail/messages/${encodeURIComponent(id)}/cancel`), () => toast('info', 'Email cancelled. The lead is back in your queue.'));
           return true;
+        case 'mail-send-now': {
+          const message = (mail.data?.messages || []).find((entry) => entry.id === id);
+          if (!message) return true;
+          const go = () => mailCall(() => api.post(`/api/mail/messages/${encodeURIComponent(id)}/send-now`), () => toast('success', mail.data?.live
+            ? 'It will go within about five minutes.'
+            : 'It will be recorded as a test send within about five minutes. Nothing is sent.'));
+          if (!mail.data?.live) go();
+          else {
+            const name = store.peek('contacts', message.contactId)?.name || 'this lead';
+            confirm({ title: 'Send now?', message: `Send this email to ${name} now, outside the usual sending hours?`, yes: 'Send now', onYes: go });
+          }
+          return true;
+        }
         case 'mail-mailbox':
           mailCall(() => api.patch(`/api/mail/mailboxes/${encodeURIComponent(id)}`, { status: el.dataset.status }));
           return true;
@@ -479,7 +544,7 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
         const index = Number(el.dataset.campaignStep);
         const key = el.dataset.key;
         let value = el.value;
-        if (key === 'dayOffset') value = Math.min(365, Math.max(0, Math.round(Number(value)) || 0));
+        if (key === 'dayOffset') value = storedDay(value);
         if (key === 'channel' && !CHANNELS.includes(value)) return true;
         update(id, { steps: campaign.steps.map((step, at) => (at === index ? { ...step, [key]: value } : step)) });
         return true;

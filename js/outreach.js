@@ -23,16 +23,22 @@ export function leadQuery(params = {}) {
     filter: compactLeadFilter(filter),
     sort: LEAD_SORTS.includes(params.sort) ? params.sort : 'name',
     dir: params.dir === 'desc' ? 'desc' : 'asc',
+    // Opened from a campaign: show its step, due date and owner for this visit, without changing the saved columns.
+    show: params.show === 'campaign' ? 'campaign' : '',
   };
 }
 
+/** The columns a campaign visit adds to the person's own choice. */
+export const CAMPAIGN_VISIT_COLUMNS = ['campaignStep', 'nextDue', 'owner'];
+
 /** The link for a Leads query. The filter lives in the URL so a view can be bookmarked, shared and saved. */
-export function leadHash({ filter = {}, sort = 'name', dir = 'asc' } = {}) {
+export function leadHash({ filter = {}, sort = 'name', dir = 'asc', show = '' } = {}) {
   const params = new URLSearchParams();
   const compact = compactLeadFilter(filter);
   if (Object.keys(compact).length) params.set('f', JSON.stringify(compact));
   if (sort !== 'name') params.set('sort', sort);
   if (dir === 'desc') params.set('dir', 'desc');
+  if (show === 'campaign') params.set('show', 'campaign');
   const query = params.toString();
   return query ? `#/outreach?${query}` : '#/outreach';
 }
@@ -91,7 +97,8 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
 
   /** Grid when chosen and the screen is wide enough; a phone always gets the list. */
   const gridMode = () => state.layout.mode === 'grid' && viewportWidth() >= GRID_MIN_WIDTH;
-  const columns = () => (gridMode() ? shownColumns(state.layout.columns, { remote }) : []);
+  const chosenForVisit = () => (current?.show === 'campaign' ? [...state.layout.columns, ...CAMPAIGN_VISIT_COLUMNS] : state.layout.columns);
+  const columns = () => (gridMode() ? shownColumns(chosenForVisit(), { remote }) : []);
   const wantExtras = () => needsExtras(columns());
 
   function saveLayout(patch) {
@@ -227,7 +234,7 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     });
   }
 
-  const sameQuery = (segment) => leadHash({ filter: segment.filter, sort: segment.sort, dir: segment.dir }) === leadHash(current);
+  const sameQuery = (segment) => leadHash({ filter: segment.filter, sort: segment.sort, dir: segment.dir }) === leadHash({ ...current, show: '' });
 
   function saveName(value) {
     const name = String(value ?? '').trim();
