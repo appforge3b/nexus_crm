@@ -110,8 +110,8 @@ An email cannot be approved until all of these pass:
 - No unfilled fields such as `{firstName}` left in the text.
 - None of the words **compliant**, **certified**, **guaranteed**, **lawsuit-proof**. We never promise those.
 - The lead has a valid email address, is not marked do not contact, and is not on the never-contact list.
-- The message is under 6,000 characters.
-- An admin has saved the business postal address. The opt-out line has a default wording, which an admin can change but not leave empty. NEXUS adds both under every email.
+- The message is at most 6,000 characters, not counting the lines NEXUS adds underneath.
+- An admin has saved the business postal address. The opt-out line has a default wording. An admin can change it; if it is ever saved empty, no email can be approved until it is filled in again. NEXUS adds both under every email.
 - The campaign is running, sending is not paused for the workspace, and you have your own connected, active mailbox.
 
 ### What is left to you
@@ -125,7 +125,7 @@ An email cannot be approved until all of these pass:
 - **Vary the wording.** Hundreds of identical emails from one mailbox are a spam signal. Use the fields, and edit the opening line when you have something specific.
 
 ### Follow-ups
-- A follow-up goes into the same conversation as the earlier email when that email was really sent from the same mailbox. You can leave its subject blank: NEXUS then uses "Re:" and the first subject. If no earlier email was sent from that mailbox, a blank subject is refused and you need to write one.
+- A follow-up goes into the same conversation as the earlier email when that email was really sent from the same mailbox. You can leave its subject blank: NEXUS then uses "Re:" and the subject of the last email really sent to that lead in that campaign from that mailbox. If no earlier email was sent from that mailbox, a blank subject is refused and you need to write one.
 - Two or three follow-ups, several working days apart, is enough. Stop after that.
 - Make each follow-up shorter than the one before, and add something new rather than "just checking in".
 
@@ -146,7 +146,7 @@ An email cannot be approved until all of these pass:
 - **Answer the same working day.** A reply is the best signal a mailbox can earn, and a fast answer is how leads turn into meetings.
 - **A reply stops that lead's campaign** automatically, so they do not get the next step while you are talking.
 - **"No", "remove me", "stop", or anything like it:** press **Never contact again**. Do not argue, do not send a last email. This is a legal requirement as well as good practice.
-- **Out-of-office and automatic replies** are not answers. NEXUS recognises most of them and ignores them, so the campaign carries on. One it does not recognise is treated as a reply and stops the campaign; if you see one in Replies, the lead has already been stopped, so add it back to the campaign if the person is simply away.
+- **Out-of-office and automatic replies** are not answers. NEXUS ignores the ones that mark themselves as automatic (most mail systems do this), so the campaign carries on. It does not read the text, so one that is not marked is treated as a reply and stops the campaign. NEXUS cannot put a stopped lead back into the same campaign. If you see one in Replies and the person is simply away, set a reminder date on the reply and follow up by hand when they are back.
 - **An angry reply** is handled the same as an opt-out. Tell an admin if it mentions a complaint or a regulator.
 - Opt-outs are honoured across every campaign and every mailbox in the workspace.
 
@@ -168,7 +168,7 @@ If a mailbox starts landing in spam:
 1. **Pause it** in NEXUS. You can pause your own mailbox; an admin can pause any mailbox or all sending. NEXUS also pauses a mailbox on its own when at least 3 of its emails, and at least 5 in every 100, bounced in the last 7 days. It stays paused until its owner or an admin resumes it.
 2. Check SPF, DKIM and DMARC still pass.
 3. Rest it for one to two weeks, using it only for ordinary person-to-person email.
-4. Restart low and build up again. NEXUS does not restart the weekly ramp by itself: an admin sets the mailbox's daily limit to 10 by hand and raises it week by week.
+4. Restart low and build up again. NEXUS does not restart the weekly ramp by itself: the mailbox's daily limit has to be set to 10 by hand and raised week by week. Only an admin may change it, and there is no screen for it yet, so ask whoever runs NEXUS to set it.
 
 Google's own figures for the domain are in Google Postmaster Tools (free; an admin adds the domain once). Keep the reported spam rate under 0.1%, and never let it reach 0.3%.
 
