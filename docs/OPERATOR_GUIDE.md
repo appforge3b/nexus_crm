@@ -51,6 +51,27 @@ To change the list, edit `STAGING_SEND_TO` in both `wrangler.toml` (`[env.previe
 
 Emails to anyone not on the list are only recorded at each step ("test only, not sent"; "recorded as a test, not sent"), and NEXUS reads no inbox for them.
 
+### Pointing every staging lead at the test inbox
+
+When staging holds real-looking leads (an import of a real list, for example), rewrite their emails so every one is a numbered plus-address of the test inbox: `test.nexus2027+0001@gmail.com`, `+0002` and so on. Staging can then really send to all of them, and everything arrives in one inbox you can read. Leads with no email stay blank. The numbers follow the order the leads were created and are unique across the whole staging database.
+
+Run it from your own computer, signed in to Wrangler (`npx wrangler login`):
+
+1. **See what would change** (changes nothing):
+   ```
+   npm run staging:rewrite-emails -- --to test.nexus2027@gmail.com
+   ```
+   It prints how many leads would change, five examples (old addresses masked), and how many emails are approved and waiting to send.
+2. **Cancel the waiting emails first** if there are any (Queue ➔ Waiting to go ➔ Cancel). They keep the old address; if left, each is cancelled at sending time with "The lead's email address changed after approval" and the lead returns to the Queue.
+3. **Make the change:**
+   ```
+   npm run staging:rewrite-emails -- --to test.nexus2027@gmail.com --apply
+   ```
+4. **Check:** it ends with "Still to change: 0. Lead index out of step: 0." If not (someone edited a lead while it ran, or a step stopped), run the same command again: it only finishes what is left.
+5. **Tell testers to reload** the staging site, or sign out and in. Browsers already open also pick the change up on their next sync.
+
+It refuses to run unless the database is `nexus-scrm-staging` with the staging id from `wrangler.toml` (never production's), and unless the `--to` address is on `STAGING_SEND_TO`. It changes only the leads' records and the lead lists built from them (search, the Leads grid, duplicate checks). Mail history, replies, the never-contact list, users and mailboxes are not touched. Run it again after importing more leads: existing test addresses stay as they are and only the new leads are numbered.
+
 ---
 
 ## 2. Workspaces and Tenant IDs
