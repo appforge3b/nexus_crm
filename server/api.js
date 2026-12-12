@@ -18,6 +18,7 @@ import {
 import { validateImport, validateRecord } from '../js/validation.js';
 import { migrate, needsMigration } from '../js/migrate.js';
 import { defaultSettings } from '../js/settings.js';
+import { approvalModeOf } from '../js/campaigns.js';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const TENANT_ID = /^tnt_[a-z0-9][a-z0-9_-]{2,39}$/;
@@ -227,6 +228,27 @@ function checkOp(op) {
   return result.ok ? null : result.errors.map((error) => error.message).join(', ');
 }
 
+/**
+ * Only admins and owners decide how a campaign's emails are approved. A member's change to approvalMode is refused;
+ * a member's save that only carries an older value along (other fields changed) keeps the stored value instead.
+ */
+async function guardApprovalMode(repo, latest, rejected) {
+  const keys = [...latest].filter(([, op]) => op.op === 'upsert' && op.collection === 'campaigns').map(([key]) => key);
+  if (!keys.length) return;
+  const stored = await repo.current(keys);
+  for (const key of keys) {
+    const op = latest.get(key);
+    const before = approvalModeOf(stored.get(key)?.data);
+    if (approvalModeOf(op.data) === before) continue;
+    if (Array.isArray(op.fields) && !op.fields.includes('approvalMode')) {
+      latest.set(key, { ...op, data: { ...op.data, approvalMode: before } });
+      continue;
+    }
+    latest.delete(key);
+    rejected.push({ collection: op.collection, id: op.id, op: op.op, message: 'Only admins and owners can change how a campaign’s emails are approved' });
+  }
+}
+
 export async function push(ctx) {
   const body = await readJson(ctx.request, 8_000_000);
   if (!Array.isArray(body.ops)) throw new HttpError(400, 'bad_ops', 'ops must be an array');
@@ -246,6 +268,7 @@ export async function push(ctx) {
   }
 
   const repo = tenantRepo(ctx.db, ctx.auth.tenantId);
+  if (RANK[ctx.auth.role] < RANK.admin) await guardApprovalMode(repo, latest, rejected);
   if (!latest.size && !settings) {
     return json({ cursor: await repo.cursor(), results: [], rejected, conflicts: [], merged: [], settingsVersion: null });
   }

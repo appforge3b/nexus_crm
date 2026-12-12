@@ -12,6 +12,15 @@ export const CAMPAIGN_STATUS_LABELS = { draft: 'Draft', active: 'Active', paused
 export const DEFAULT_DAILY_CAP = 50;
 
 /**
+ * How a campaign's emails are approved. "single" (the default) is one at a time in the Queue; "batch" lets a person
+ * review up to BATCH_LIMIT due emails in a list and approve the ticked ones together. Each email is still shown first.
+ */
+export const APPROVAL_MODES = ['single', 'batch'];
+export const APPROVAL_LABELS = { single: 'One at a time', batch: 'In batches' };
+export const BATCH_LIMIT = 20;
+export const approvalModeOf = (campaign) => (campaign?.approvalMode === 'batch' ? 'batch' : 'single');
+
+/**
  * What can happen on a touch. `next` is what the lead does afterwards: move to the next step, or stop the sequence
  * (optionally changing the lead's status). `channels` limits where the outcome makes sense.
  */

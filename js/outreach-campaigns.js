@@ -1,11 +1,12 @@
 import {
-  CHANNELS, DEFAULT_DAILY_CAP, DISPOSITIONS, campaignStats, dayKey, doNotContactPatch, dueQueue, enrolment, fillMessage,
+  APPROVAL_MODES, BATCH_LIMIT, CHANNELS, DEFAULT_DAILY_CAP, approvalModeOf, DISPOSITIONS, campaignStats, dayKey, doNotContactPatch, dueQueue, enrolment, fillMessage,
   logTouch, newCampaign, nextWave, snoozePatch, storedDay, touchesToday,
 } from './campaigns.js';
 import { findingsFor, findingsInBody, hasFindingParagraph, insertFinding, removeFinding, scannerHref, websiteHref } from './findings.js';
 import { leadRows } from './leads-local.js';
 import { validateCampaign } from './validation.js';
 import { plural } from './view-helpers.js';
+import { isSuppressed, lintEmail } from './mail-lint.js';
 
 const OPEN_STATUSES = ['new', 'working', 'replied', 'interested', 'meeting'];
 const queueKey = (item) => `${item.campaign.id}|${item.contact.id}`;
@@ -177,6 +178,85 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     return { next: active.slice(0, 10), waiting: active.filter((lead) => lead.waiting).length, partial: Boolean(cloud?.partial?.()) };
   }
 
+  /* ── Batch approval: review a list of due emails, approve the ticked ones together ── */
+
+  // Per lead: false when the person unticked it. Results of the last batch, per campaign, until it is replaced.
+  const batch = { unticked: new Set(), results: {} };
+
+  /**
+   * Why one row cannot be approved, in the words the single view and the server use. Empty when it can.
+   * The server checks all of it again; this only stops a person ticking an email that would be refused.
+   */
+  function batchProblems(item, subject, body) {
+    const to = String(item.contact.email || '').trim().toLowerCase();
+    const problems = [];
+    if (item.contact.ownerId !== userId) problems.push('Only the person who owns a lead can approve its emails. Assign this lead to yourself first.');
+    if (item.contact.doNotContact) problems.push('This lead is marked do not contact');
+    if (to && isSuppressed(to, store.getSettings().suppression || [])) problems.push('This address is on the never-contact list');
+    // An extra field the lead does not have is filled in as nothing, leaving a gap a quick reader may miss.
+    const template = `${item.step.subject || ''}\n${item.step.body || ''}`;
+    const missing = [...new Set([...template.matchAll(/\{field:([^}]+)\}/g)].filter((match) => !String(item.contact.fields?.[match[1].trim()] ?? '').trim()).map((match) => match[0]))];
+    if (missing.length) problems.push(`Fill in or remove: ${missing.join(', ')}.`);
+    return [...problems, ...lintEmail({ subject, body, to, settings: mail.data?.settings || {} })];
+  }
+
+  /**
+   * The "Review batch" panels: one per running batch campaign with email steps due for this person, up to BATCH_LIMIT
+   * rows each. Only with a connected mailbox, since the batch is approved for NEXUS to send.
+   */
+  function batchViews(queue) {
+    if (!api || !mail.data?.ready || !myMailbox()) return [];
+    const groups = new Map();
+    for (const item of queue) {
+      if (item.step.channel !== 'email' || approvalModeOf(item.campaign) !== 'batch') continue;
+      const rows = groups.get(item.campaign.id) || [];
+      if (rows.length >= BATCH_LIMIT) continue;
+      const key = queueKey(item);
+      const subject = subjectFor(item);
+      const body = messageFor(item);
+      const problems = batchProblems(item, subject, body);
+      rows.push({
+        key, contactId: item.contact.id, name: item.contact.name, company: item.contact.company || '', to: item.contact.email || '',
+        subject, body, preview: body.split('\n').filter((line) => line.trim()).slice(0, 2), problems,
+        ticked: !problems.length && !batch.unticked.has(key),
+      });
+      groups.set(item.campaign.id, rows);
+    }
+    // A batch that was just approved keeps its panel, with the results, even when nothing else is due.
+    for (const campaignId of Object.keys(batch.results)) if (!groups.has(campaignId)) groups.set(campaignId, []);
+    return [...groups].map(([campaignId, rows]) => ({
+      campaignId, name: store.peek('campaigns', campaignId)?.name || 'Campaign', rows, mailbox: myMailbox().email,
+      ticked: rows.filter((row) => row.ticked).length, busy: mail.busy, results: batch.results[campaignId] || null,
+    }));
+  }
+
+  function approveBatch(campaignId) {
+    const view = batchViews(queueNow()).find((entry) => entry.campaignId === campaignId);
+    const rows = view ? view.rows.filter((row) => row.ticked) : [];
+    if (!rows.length) return;
+    confirm({
+      title: `Approve ${plural(rows.length, 'email')}?`,
+      message: `Approve ${plural(rows.length, 'email')} in “${view.name}” to go from ${view.mailbox} at its next free times, weekdays 8am to 1pm Eastern. You have read each one in the list.${mail.data?.live ? '' : ' Test mode is on: they will be recorded, not sent.'}`,
+      yes: `Approve ${rows.length}`,
+      onYes: () => {
+        mailCall(
+          () => api.post('/api/mail/messages/batch', { items: rows.map((row) => ({ contactId: row.contactId, campaignId, subject: row.subject, body: row.body, findings: [] })) }),
+          (result) => {
+            const names = new Map(rows.map((row) => [row.contactId, row.name]));
+            batch.results[campaignId] = result.results.map((entry) => ({
+              name: names.get(entry.contactId) || 'A lead',
+              approved: entry.status === 'approved',
+              text: entry.status === 'approved' ? `Goes ${slotLabel(entry.message.scheduledFor)}` : [entry.message, ...(entry.problems || [])].join(' '),
+            }));
+            for (const row of rows) if (result.results.some((entry) => entry.contactId === row.contactId && entry.status === 'approved')) finish(row.key);
+            const refused = result.results.length - result.approved;
+            toast(result.approved ? 'success' : 'error', `${plural(result.approved, 'email')} approved${refused ? `, ${refused} not approved (see the list)` : ''}.`);
+          },
+        );
+      },
+    });
+  }
+
   function subjectFor(item) {
     const key = queueKey(item);
     if (key in state.subjects) return state.subjects[key];
@@ -342,6 +422,8 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
         segments: store.read('segments'),
         lists: store.read('lists'),
         waveFor: state.waveFor,
+        // Only admins and owners choose how a campaign's emails are approved, and only where NEXUS sends them.
+        approval: api ? { canChange: cloud.isAdmin(), modes: APPROVAL_MODES } : null,
         busy: state.busy,
         error: state.error,
       };
@@ -369,7 +451,7 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
             .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 4),
         };
       }
-      return { queue, current, done, cap, mail: mailView(item), lastWin: state.lastWin, why: item ? null : emptyReasons(), anyActive: campaigns().some((campaign) => campaign.status === 'active'), anyCampaign: campaigns().length > 0 };
+      return { queue, current, done, cap, mail: mailView(item), batches: batchViews(queue), lastWin: state.lastWin, why: item ? null : emptyReasons(), anyActive: campaigns().some((campaign) => campaign.status === 'active'), anyCampaign: campaigns().length > 0 };
     },
 
     handleAction(action, el) {
@@ -456,6 +538,7 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
         }
         case 'queue-dismiss-win': state.lastWin = null; render(); return true;
         case 'mail-approve': approve(); return true;
+        case 'batch-approve': approveBatch(id); return true;
         case 'mail-connect': window.location.assign('/auth/mail/connect'); return true;
         case 'mail-refresh': mail.error = ''; loadMail(); return true;
         case 'mail-cancel':
@@ -519,6 +602,12 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     },
 
     handleChange(el) {
+      if (el.hasAttribute('data-batch-tick')) {
+        if (el.checked) batch.unticked.delete(el.dataset.batchTick);
+        else batch.unticked.add(el.dataset.batchTick);
+        render();
+        return true;
+      }
       if (el.hasAttribute('data-finding-check')) {
         // The tick holds for this one lead only: opening another lead clears it.
         state.checkedKey = el.checked ? el.dataset.findingCheck : null;

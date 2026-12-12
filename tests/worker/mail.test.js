@@ -180,6 +180,98 @@ const postWith = (bindings, cookie, path) => handleRequest(new Request(`${ORIGIN
 }), { ...env, ...bindings }).then(json);
 const soon = () => new Date(Date.now() + 60_000).toISOString();
 
+describe('approving a batch of emails', () => {
+  const campaign = (approvalMode) => upsert('campaigns', { id: 'camp1', name: '504 wave 1', status: 'active', steps, ...(approvalMode ? { approvalMode } : {}) });
+  const stored = () => record('campaigns', 'camp1');
+  const item = (contactId, extra = {}) => ({ contactId, campaignId: 'camp1', subject: 'A question about your site', body: 'Hi there,\n\nOne idea for your site.\n\nPuja', ...extra });
+
+  /** The workspace above, switched to batches by its owner, with more of the rep's leads due. */
+  async function batchWorkspace({ more = 0 } = {}) {
+    const space = await workspace();
+    const ops = [campaign('batch')];
+    for (let n = 0; n < more; n += 1) {
+      ops.push(upsert('contacts', contact(`m${n}`, `Lead ${n}`, { email: `lead${n}@more.example`, ownerId: space.repId, outreach: { camp1: entry() } })));
+    }
+    expect((await post(space.owner, '/api/changes', { ops })).body.rejected).toEqual([]);
+    return space;
+  }
+
+  it('lets only admins and owners change how a campaign\'s emails are approved', async () => {
+    const { owner, rep } = await workspace();
+    const refused = await post(rep, '/api/changes', { ops: [campaign('batch')] });
+    expect(refused.body.rejected).toEqual([expect.objectContaining({ id: 'camp1', message: 'Only admins and owners can change how a campaign’s emails are approved' })]);
+    expect((await stored()).approvalMode).toBeUndefined();
+    expect((await post(owner, '/api/changes', { ops: [campaign('batch')] })).body.rejected).toEqual([]);
+    expect((await stored()).approvalMode).toBe('batch');
+    // A member's save of other fields that carries the old value along keeps the owner's choice.
+    const rename = { ...upsert('campaigns', { id: 'camp1', name: 'Renamed', status: 'active', steps, approvalMode: 'single' }), fields: ['name'] };
+    expect((await post(rep, '/api/changes', { ops: [rename] })).body.rejected).toEqual([]);
+    expect(await stored()).toMatchObject({ name: 'Renamed', approvalMode: 'batch' });
+    expect((await post(owner, '/api/changes', { ops: [upsert('campaigns', { id: 'camp1', name: 'x', status: 'active', steps, approvalMode: 'weekly' })] })).body.rejected[0].message)
+      .toBe('Emails are approved one at a time or in batches');
+  });
+
+  it('checks every item on its own and says what happened to each', async () => {
+    const { owner, rep, repId } = await batchWorkspace({ more: 2 });
+    // Marked do not contact while still active in the campaign, and an address on the never-contact list.
+    await post(owner, '/api/changes', { ops: [
+      upsert('contacts', contact('c2', 'Ravi Shah', { email: 'ravi@bright.example', ownerId: repId, doNotContact: true, outreach: { camp1: entry() } })),
+      { op: 'settings', data: { suppression: ['lead1@more.example'] } },
+    ] });
+    const result = await post(rep, '/api/mail/messages/batch', { items: [
+      item('c1'),
+      item('c2'),
+      item('c3'),
+      item('m0', { body: 'We make you compliant. https://a.example and https://b.example' }),
+      item('m1'),
+    ] });
+    expect(result.status).toBe(200);
+    expect(result.body.approved).toBe(1);
+    expect(result.body.results.map((entry) => [entry.contactId, entry.status, entry.code ?? ''])).toEqual([
+      ['c1', 'approved', ''], ['c2', 'refused', 'do_not_contact'], ['c3', 'refused', 'not_owner'], ['m0', 'refused', 'needs_changes'], ['m1', 'refused', 'suppressed'],
+    ]);
+    expect(result.body.results[0].message).toMatchObject({ contactId: 'c1', status: 'scheduled', to: 'asha@acme.example' });
+    expect(result.body.results[2].message).toBe('Only the person who owns this lead can approve its emails. Assign the lead first.');
+    expect(result.body.results[3].problems).toEqual(['Remove the word “compliant”. We never promise that.', 'Use one link at most (this has 2).']);
+    // The same lead again: already approved, exactly as a single approval would say.
+    expect((await post(rep, '/api/mail/messages/batch', { items: [item('c1')] })).body.results[0].code).toBe('already_approved');
+  });
+
+  it('fills one sending day and leaves the rest in the Queue once the daily limit is used', async () => {
+    const { rep } = await batchWorkspace({ more: 3 });
+    await env.DB.prepare('UPDATE mailboxes SET daily_cap = 2').run();
+    const result = await post(rep, '/api/mail/messages/batch', { items: [item('c1'), item('c2'), item('m0'), item('m1')] });
+    expect(result.body.results.map((entry) => entry.code || entry.status)).toEqual(['approved', 'approved', 'no_room', 'no_room']);
+    expect(result.body.results[2].message).toBe('No room today: the mailbox has reached its daily limit. It stays in your Queue.');
+    const [first, second] = result.body.results.map((entry) => entry.message?.scheduledFor).filter(Boolean);
+    expect(first.slice(0, 10)).toBe(second.slice(0, 10));
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM mail_messages WHERE status = 'scheduled'").first()).n).toBe(2);
+  });
+
+  it('is only for batch campaigns, at most 20 items, and refuses while sending is paused', async () => {
+    const { owner, rep } = await workspace();
+    expect((await post(rep, '/api/mail/messages/batch', { items: [item('c1')] })).body.results[0].code).toBe('not_batch');
+    await post(owner, '/api/changes', { ops: [campaign('batch')] });
+    const tooMany = await post(rep, '/api/mail/messages/batch', { items: Array.from({ length: 21 }, () => item('c1')) });
+    expect(tooMany.status).toBe(400);
+    expect(tooMany.body.error).toBe('too_many');
+    expect((await post(rep, '/api/mail/messages/batch', { items: [] })).status).toBe(400);
+    await call('PATCH', '/api/mail/settings', { cookie: owner, body: { paused: true } });
+    expect((await post(rep, '/api/mail/messages/batch', { items: [item('c1')] })).body.results[0].code).toBe('paused');
+  });
+
+  it('records batch-approved emails in test mode, sends them when live, and lets them be run now like any other', async () => {
+    const { rep } = await batchWorkspace();
+    const [one, two] = (await post(rep, '/api/mail/messages/batch', { items: [item('c1'), item('c2')] })).body.results.map((entry) => entry.message.id);
+    expect((await post(rep, `/api/mail/messages/${one}/send-now`)).status).toBe(200);
+    const gmail = fakeGmail();
+    expect(await run(gmail, new Date(Date.now() + 60_000).toISOString(), 'dry-run')).toMatchObject({ dryRun: 1, sent: 0 });
+    expect((await message(one)).status).toBe('dry_run');
+    expect(await run(gmail, await dueTime(two))).toMatchObject({ sent: 1 });
+    expect(gmail.sent[0].mime).toContain('To: ravi@bright.example');
+  });
+});
+
 describe('sending an approved email now', () => {
   it('in test mode: its approver or an admin may run it now, another member may not, and the job records it', async () => {
     const { owner, rep } = await workspace();
