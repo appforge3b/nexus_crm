@@ -205,7 +205,8 @@ function reachButton(current, mail) {
     : '<p class="muted">Only the person who owns a lead can approve its emails. Assign this lead to yourself first.</p>'}
       <span class="own-email-links">Or send it yourself: <a class="link-btn" data-reach="email" href="${esc(href)}">Open in my mail app</a>
         <a class="link-btn" data-reach="email" data-gmail href="${esc(gmail)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a></span>${ownWarning}
-      <p class="muted small mail-how">Goes from ${esc(mail.mailbox.email)} at its next free time, weekdays 8am to 1pm Eastern (${room}). The opt-out line and postal address are added underneath.${mail.live ? '' : ` ${thisEmailNote(mail)}`}</p>`;
+      <p class="muted small mail-how">Goes from ${esc(mail.mailbox.email)} at its next free time, weekdays 8am to 1pm Eastern (${room}). The opt-out line and postal address are added underneath.${mail.live ? '' : ` ${thisEmailNote(mail)}`}</p>
+      ${mail.sameInbox ? `<p class="mail-banner warn small" role="status" data-same-inbox>This lead's address reaches the same Google account that sends to it (${esc(mail.mailbox.email)}). The email will arrive, but NEXUS cannot tell a reply in that inbox from its own email, so replies will not show up. To test replies, send from a mailbox different from the inbox that receives the test leads.</p>` : ''}`;
   }
   if (step.channel === 'call') {
     if (!contact.phone) return '<p class="muted">No phone number on file. Add one, or log “Wrong person or bad details”.</p>';

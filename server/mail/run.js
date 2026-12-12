@@ -104,7 +104,7 @@ async function readInbox(run, mailbox) {
     const ours = messageRow(await db.prepare(`SELECT * FROM mail_messages WHERE mailbox_id = ?1 AND gmail_thread_id = ?2 AND status = 'sent'
       ORDER BY sent_at DESC LIMIT 1`).bind(mailbox.id, incoming.threadId).first());
     if (!ours) continue;
-    const kind = classifyIncoming(incoming);
+    const kind = classifyIncoming(incoming, mailbox.email);
     if (kind === 'reply' || kind === 'bounce') await recordIncoming(run, mailbox, ours, kind, incoming.snippet);
     if (kind === 'reply') await storeReply(run, mailbox, ours, incoming, token);
     bounced = bounced || kind === 'bounce';

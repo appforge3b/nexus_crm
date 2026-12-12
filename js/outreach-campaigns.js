@@ -300,6 +300,12 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     return `On staging only emails to ${list.join(', ')} addresses are really sent: ${real} of these will be, the rest are recorded, not sent.`;
   }
 
+  /** True when `to` is `mailbox` or a plus-address of it: the same Google account. */
+  const sameAccount = (to, mailbox) => {
+    const [local, domain] = String(to).trim().toLowerCase().split('@');
+    return Boolean(domain) && `${local.split('+')[0]}@${domain}` === String(mailbox).trim().toLowerCase();
+  };
+
   /** Whether an email to this address really goes: always when sending is live; on staging, only to the allow-list. */
   const goesOut = (email) => Boolean(mail.data?.live) || onSendToList(mail.data?.sendTo || [], email);
 
@@ -325,6 +331,8 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
       // On staging: the addresses and domains that really get email; whether this lead's email would be one of them.
       sendTo: data?.sendTo || [],
       thisGoes: Boolean(item?.contact.email) && goesOut(item.contact.email),
+      // This lead's address reaches the very account that sends to it (puja+lead1@x and mailbox puja@x).
+      sameInbox: Boolean(item?.contact.email && myMailbox() && sameAccount(item.contact.email, myMailbox().email)),
       // Bringing a waiting email forward: in test mode its approver (every email listed here) or an admin; when live, admins only.
       canSendNow: data?.live ? cloud.isAdmin() : true,
       ownsLead: item ? item.contact.ownerId === userId : false,

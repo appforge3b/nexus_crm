@@ -109,10 +109,16 @@ export async function messageSummary(fetchImpl, token, id) {
 /** The whole message, for reading a reply's text. One request; attachments are not downloaded. */
 export const fullMessage = (fetchImpl, token, id) => call(fetchImpl, token, `/messages/${encodeURIComponent(id)}?format=full`);
 
-/** What an incoming message in one of our conversations is. */
-export function classifyIncoming({ headers, labels = [] }) {
+/**
+ * What an incoming message in one of our conversations is. `ownAddress` is the mailbox's own address: an email it sent
+ * to itself (a lead at a plus-address of the same account, puja+lead1@x for puja@x) comes back with both SENT and
+ * INBOX labels and From the mailbox, and is ours, not the lead replying. The same holds for anything else From it.
+ */
+export function classifyIncoming({ headers, labels = [] }, ownAddress = '') {
   if (labels.includes('SENT') && !labels.includes('INBOX')) return 'ours';
   const from = String(headers.from || '').toLowerCase();
+  const own = String(ownAddress || '').trim().toLowerCase();
+  if (own && (/<([^>]+)>/.exec(from)?.[1] || from).trim() === own) return 'ours';
   if (headers['x-failed-recipients'] || /mailer-daemon|postmaster@|mail delivery (sub)?system/.test(from)) return 'bounce';
   const auto = String(headers['auto-submitted'] || '').toLowerCase();
   if ((auto && auto !== 'no') || headers['x-autoreply'] || /auto[_-]?reply|bulk|junk/.test(String(headers.precedence || '').toLowerCase())) return 'auto';

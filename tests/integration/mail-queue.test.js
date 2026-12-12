@@ -180,6 +180,15 @@ describe('approving campaign emails in the Queue', () => {
       ]);
     });
 
+    it('warns when the lead\'s address reaches the same Google account that sends to it', async () => {
+      await boot({ ...base, seed(fake) { fake.seed('contacts', lead('self', 'Puja Test', { email: 'puja+lead0009@out.example' })); } });
+      expect(text('[data-same-inbox]')).toContain('This lead\'s address reaches the same Google account that sends to it (puja@out.example).');
+      expect(text('[data-same-inbox]')).toContain('send from a mailbox different from the inbox that receives the test leads');
+      booted?.sync?.stop();
+      await boot(base);
+      expect(document.querySelector('[data-same-inbox]')).toBeNull();
+    });
+
     it('says how many of a batch will really be sent', async () => {
       await boot({ ...base, approvalMode: 'batch' });
       click('[data-action="batch-approve"]');
