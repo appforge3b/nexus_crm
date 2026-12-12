@@ -23,8 +23,9 @@ describe('approving campaign emails in the Queue', () => {
   let server;
   let mailState;
 
-  async function boot({ mailbox = true, ready = true, seed = null, settings = {} } = {}) {
-    server = fakeServer({ me });
+  async function boot({ mailbox = true, ready = true, seed = null, settings = {}, live = false, role = 'owner', environment = null, messages = [] } = {}) {
+    const who = { ...me, tenant: { ...me.tenant, role }, memberships: [{ ...me.memberships[0], role }], ...(environment ? { environment } : {}) };
+    server = fakeServer({ me: who });
     server.seed('campaigns', { id: 'camp1', name: '504 wave 1', status: 'active', steps, dailyCap: 50, waveSize: 50, audience: { filter: {} } });
     if (seed) seed(server);
     else {
@@ -32,7 +33,7 @@ describe('approving campaign emails in the Queue', () => {
       server.seed('contacts', lead('ravi', 'Ravi Shah', { ownerId: null }));
     }
     mailState = {
-      ready, live: false, settings: { postalAddress: '1 Main St', optOutLine: 'Reply no thanks.', paused: false, scannerUrl: '', ...settings }, messages: [],
+      ready, live, settings: { postalAddress: '1 Main St', optOutLine: 'Reply no thanks.', paused: false, scannerUrl: '', ...settings }, messages,
       mailboxes: mailbox ? [{ id: 'mbx1', userId: 'usr_puja', email: 'puja@out.example', status: 'active', pauseReason: '', dailyCap: 40, mine: true, capToday: 20, usedToday: 3 }] : [],
     };
     server.routes = {
@@ -47,6 +48,10 @@ describe('approving campaign emails in the Queue', () => {
         const message = { id: 'eml1', contactId: body.contactId, campaignId: body.campaignId, stepIndex: 0, subject: body.subject, status: 'scheduled', approvedBy: 'usr_puja', scheduledFor: '2026-10-21T13:14:00.000Z', error: '' };
         mailState = { ...mailState, messages: [message] };
         return { message, mailbox: 'puja@out.example' };
+      },
+      'POST /api/mail/messages/eml1/send-now': () => {
+        mailState = { ...mailState, messages: [{ ...mailState.messages[0], scheduledFor: '2026-10-21T13:01:00.000Z' }] };
+        return { message: mailState.messages[0], live: mailState.live };
       },
       'POST /api/mail/messages/eml1/cancel': () => {
         mailState = { ...mailState, messages: [{ ...mailState.messages[0], status: 'cancelled', error: 'Cancelled by a person' }] };
@@ -124,6 +129,70 @@ describe('approving campaign emails in the Queue', () => {
     expect(document.querySelector('a[data-reach="email"]').getAttribute('href')).toMatch(/^mailto:/);
     expect(text('[data-region="mail-panel"]')).toContain('Connect your outreach mailbox');
     expect(document.querySelector('[data-action="mail-connect"]')).not.toBeNull();
+  });
+
+  it('offers the person\'s mail app and Gmail with a readable address, and warns on staging that those are real', async () => {
+    await boot({ environment: 'staging' });
+    const links = [...document.querySelectorAll('.queue-reach a[data-reach="email"]')];
+    expect(links.map((link) => link.textContent.trim())).toEqual(['Open in my mail app', 'Open in Gmail']);
+    expect(links[0].getAttribute('href')).toMatch(/^mailto:asha@acme\.example\?subject=/);
+    const gmail = new URL(links[1].getAttribute('href'));
+    expect(gmail.searchParams.get('to')).toBe('asha@acme.example');
+    expect(gmail.searchParams.get('authuser')).toBe('puja@out.example');
+    expect(links[1].getAttribute('target')).toBe('_blank');
+    expect(links[1].getAttribute('rel')).toContain('noopener');
+    expect(text('[data-own-email-warning]')).toBe('Opening your own email sends a real message. Staging does not stop that.');
+  });
+
+  it('shows no staging warning in production', async () => {
+    await boot();
+    expect(document.querySelector('[data-own-email-warning]')).toBeNull();
+  });
+
+  const waiting = [{ id: 'eml1', contactId: 'asha', campaignId: 'camp1', stepIndex: 0, subject: 'Hello', status: 'scheduled', approvedBy: 'usr_puja', scheduledFor: '2026-10-26T13:14:00.000Z', error: '' }];
+
+  it('runs a waiting email now in test mode, with no confirmation', async () => {
+    await boot({ messages: waiting, role: 'member' });
+    expect(text('[data-region="mail-waiting"] [data-action="mail-send-now"]')).toBe('Run now');
+    click('[data-action="mail-send-now"]');
+    await settle();
+    expect(server.calls.some((call) => call.method === 'POST' && call.path === '/api/mail/messages/eml1/send-now')).toBe(true);
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(text('.toast')).toContain('within about five minutes');
+  });
+
+  it('when live, offers Send now to admins only, behind a confirmation', async () => {
+    await boot({ messages: waiting, live: true, role: 'member' });
+    expect(document.querySelector('[data-action="mail-send-now"]')).toBeNull();
+    booted?.sync?.stop();
+    await boot({ messages: waiting, live: true, role: 'admin' });
+    expect(text('[data-action="mail-send-now"]')).toBe('Send now');
+    click('[data-action="mail-send-now"]');
+    expect(text('[role="alertdialog"]')).toContain('Send this email to Asha Rao now, outside the usual sending hours?');
+    expect(server.calls.some((call) => call.path === '/api/mail/messages/eml1/send-now')).toBe(false);
+    click(document.querySelector('[role="alertdialog"] [data-action="confirm-yes"]'));
+    await settle();
+    expect(server.calls.some((call) => call.method === 'POST' && call.path === '/api/mail/messages/eml1/send-now')).toBe(true);
+    expect(text('.toast')).toContain('It will go within about five minutes.');
+  });
+
+  it('says why the Queue is empty: leads not due yet, emails waiting to send, and work that belongs to others', async () => {
+    const later = { ...entry, nextDueAt: '2026-10-23' };
+    await boot({
+      messages: [{ ...waiting[0], contactId: 'asha' }],
+      seed(fake) {
+        fake.seed('contacts', lead('asha', 'Asha Rao'));
+        fake.seed('contacts', lead('neel', 'Neel Iyer', { outreach: { camp1: later } }));
+        fake.seed('contacts', lead('mira', 'Mira Das', { outreach: { camp1: { ...later, nextDueAt: '2026-10-22' } } }));
+        fake.seed('contacts', lead('omar', 'Omar Ali', { ownerId: 'usr_other' }));
+      },
+    });
+    expect(text('.empty-state strong')).toBe('You are done for today.');
+    expect([...document.querySelectorAll('[data-queue-why] li')].map((item) => item.textContent)).toEqual([
+      '2 of your leads are in a campaign but not due yet. The next one is due Thu, Oct 22.',
+      '1 email you approved is waiting to send (see Waiting to go below).',
+      '1 touch due today belongs to other people.',
+    ]);
   });
 
   it('lets an admin set the postal address and pause all sending', async () => {

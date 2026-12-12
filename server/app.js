@@ -45,6 +45,7 @@ const ROUTES = [
   ['DELETE', '/api/mail/mailboxes/:id', mail.removeMailbox, 'member'],
   ['POST', '/api/mail/messages', mail.approveMessage, 'member'],
   ['POST', '/api/mail/messages/:id/cancel', mail.cancelMessage, 'member'],
+  ['POST', '/api/mail/messages/:id/send-now', mail.sendNow, 'member'],
   ['GET', '/api/mail/replies', replies.listReplies, 'member'],
   ['PATCH', '/api/mail/replies/:id', replies.updateReply, 'member'],
   ['POST', '/api/mail/replies/:id/answer', replies.answerReply, 'member'],

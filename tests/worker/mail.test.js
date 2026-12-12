@@ -174,6 +174,86 @@ describe('approving an email', () => {
   });
 });
 
+/** POST as `cookie` with extra bindings, such as MAIL_MODE: 'live'. */
+const postWith = (bindings, cookie, path) => handleRequest(new Request(`${ORIGIN}${path}`, {
+  method: 'POST', headers: { cookie, origin: ORIGIN, 'x-nexus': '1' },
+}), { ...env, ...bindings }).then(json);
+const soon = () => new Date(Date.now() + 60_000).toISOString();
+
+describe('sending an approved email now', () => {
+  it('in test mode: its approver or an admin may run it now, another member may not, and the job records it', async () => {
+    const { owner, rep } = await workspace();
+    const other = await addMember(owner, 'other@gmail.com', 'member');
+    const one = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const two = (await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.message.id;
+    expect((await post(other, `/api/mail/messages/${one}/send-now`)).body.error).toBe('forbidden');
+    const ran = await post(rep, `/api/mail/messages/${one}/send-now`);
+    expect(ran.status).toBe(200);
+    expect(ran.body).toMatchObject({ live: false, message: { id: one, status: 'scheduled' } });
+    expect(Date.parse((await message(one)).scheduled_for)).toBeLessThanOrEqual(Date.now());
+    expect((await post(owner, `/api/mail/messages/${two}/send-now`)).status).toBe(200);
+
+    const gmail = fakeGmail();
+    expect(await run(gmail, soon(), 'dry-run')).toMatchObject({ dryRun: 2, sent: 0 });
+    expect(gmail.sent).toHaveLength(0);
+    expect((await message(one)).status).toBe('dry_run');
+    expect((await post(rep, `/api/mail/messages/${one}/send-now`)).body.error).toBe('too_late');
+  });
+
+  it('when live: only admins and owners, and the job then sends it', async () => {
+    const { owner, rep } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    expect((await postWith({ MAIL_MODE: 'live' }, rep, `/api/mail/messages/${id}/send-now`)).body.error).toBe('forbidden');
+    const forced = await postWith({ MAIL_MODE: 'live' }, owner, `/api/mail/messages/${id}/send-now`);
+    expect(forced.status).toBe(200);
+    expect(forced.body.live).toBe(true);
+    const gmail = fakeGmail();
+    expect(await run(gmail, soon())).toMatchObject({ sent: 1 });
+    expect(gmail.sent[0].mime).toContain('To: asha@acme.example');
+    expect((await message(id)).status).toBe('sent');
+  });
+
+  it('on staging counts as test mode even when MAIL_MODE says live', async () => {
+    const { rep } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    const ran = await postWith({ MAIL_MODE: 'live', APP_ENV: 'staging' }, rep, `/api/mail/messages/${id}/send-now`);
+    expect(ran.body).toMatchObject({ live: false });
+  });
+
+  it('is refused while sending or the mailbox is paused, and when the mailbox has no room left today', async () => {
+    const { owner, rep } = await workspace();
+    const one = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    await call('PATCH', '/api/mail/settings', { cookie: owner, body: { paused: true } });
+    expect((await post(rep, `/api/mail/messages/${one}/send-now`)).body.error).toBe('paused');
+    await call('PATCH', '/api/mail/settings', { cookie: owner, body: { paused: false } });
+    await call('PATCH', '/api/mail/mailboxes/mbx1', { cookie: rep, body: { status: 'paused' } });
+    expect((await post(rep, `/api/mail/messages/${one}/send-now`)).body.error).toBe('mailbox_paused');
+    await call('PATCH', '/api/mail/mailboxes/mbx1', { cookie: rep, body: { status: 'active' } });
+
+    // One email a day: the first brought forward fills today, so the second must wait for its own day.
+    await env.DB.prepare('UPDATE mailboxes SET daily_cap = 1').run();
+    const two = (await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.message.id;
+    const today = new Date().toISOString().slice(0, 10);
+    const first = (await message(one)).scheduled_for.slice(0, 10) === today ? two : one;
+    const second = first === one ? two : one;
+    expect((await post(rep, `/api/mail/messages/${first}/send-now`)).status).toBe(200);
+    const refused = await post(rep, `/api/mail/messages/${second}/send-now`);
+    expect(refused.body.error).toBe('no_room');
+    expect(refused.body.message).toMatch(/used all 1 of today's sends/);
+    expect((await message(second)).status).toBe('scheduled');
+  });
+
+  it('still cancels an email to a lead marked do not contact after it was brought forward', async () => {
+    const { owner, rep } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    expect((await post(rep, `/api/mail/messages/${id}/send-now`)).status).toBe(200);
+    await post(owner, '/api/leads/bulk', { ids: ['c1'], action: 'setDoNotContact', value: true });
+    const gmail = fakeGmail();
+    expect(await run(gmail, soon())).toMatchObject({ sent: 0, cancelled: 1 });
+    expect(await message(id)).toMatchObject({ status: 'cancelled', error: 'The lead is marked do not contact' });
+  });
+});
+
 describe('the sending job', () => {
   it('sends nothing before the scheduled time, and only records in a dry run', async () => {
     const { rep } = await workspace();

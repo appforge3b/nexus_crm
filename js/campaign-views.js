@@ -1,8 +1,9 @@
 import { esc, icon } from './markup.js';
 import { avatar, emptyState, plural } from './view-helpers.js';
 import { formatRelativeTime } from './format.js';
-import { CAMPAIGN_STATUS_LABELS, CHANNELS, CHANNEL_LABELS, DISPOSITION_LABELS, daysToFinish, dispositionsFor } from './campaigns.js';
+import { CAMPAIGN_STATUS_LABELS, CHANNELS, CHANNEL_LABELS, DISPOSITION_LABELS, daysToFinish, displayDay, dispositionsFor } from './campaigns.js';
 import { LEAD_STATUS_LABELS } from './lead-filter.js';
+import { gmailComposeLink, mailtoLink } from './messaging.js';
 
 const number = (value) => Number(value || 0).toLocaleString();
 const CHANNEL_ICON = { email: 'email', call: 'call', linkedin: 'link' };
@@ -10,17 +11,39 @@ const statusPill = (status) => `<span class="lead-status" data-campaign-status="
 
 /* ───────────── Campaigns ───────────── */
 
+/**
+ * One campaign on the list. Clicking the card opens the campaign; "enrolled" and "due today" are their own buttons
+ * that open the Leads tab filtered to it (a click on them reaches their own data-action first).
+ */
 function campaignCard({ campaign, stats }) {
-  return `<button type="button" class="campaign-card card glass" data-action="campaign-open" data-id="${esc(campaign.id)}">
-    <span class="campaign-card-head"><strong>${esc(campaign.name)}</strong>${statusPill(campaign.status)}</span>
-    <span class="secondary">${esc(campaign.audience?.label || 'All leads')} · ${plural(campaign.steps.length, 'step')}</span>
+  const id = esc(campaign.id);
+  return `<div class="campaign-card card glass" data-action="campaign-open" data-id="${id}">
+    <button type="button" class="campaign-card-open" data-action="campaign-open" data-id="${id}">
+      <span class="campaign-card-head"><strong>${esc(campaign.name)}</strong>${statusPill(campaign.status)}</span>
+      <span class="secondary">${esc(campaign.audience?.label || 'All leads')} · ${plural(campaign.steps.length, 'step')}</span>
+    </button>
     <span class="campaign-numbers">
-      <span><strong>${number(stats.enrolled)}</strong>enrolled</span>
-      <span><strong>${number(stats.dueToday)}</strong>due today</span>
+      <button type="button" class="campaign-number" data-action="campaign-leads" data-id="${id}" title="See the leads in this campaign"><strong>${number(stats.enrolled)}</strong>enrolled</button>
+      <button type="button" class="campaign-number" data-action="campaign-leads" data-id="${id}" data-scope="due" title="See the leads still moving through it, with when each is due"><strong>${number(stats.dueToday)}</strong>due today</button>
       <span><strong>${number(stats.positive)}</strong>positive replies</span>
       <span><strong>${stats.responseRate}%</strong>response</span>
     </span>
-  </button>`;
+  </div>`;
+}
+
+/** Who is in the campaign, above Setup: counts by state and the next ten leads due. */
+function enrolledPanel(campaign, stats, leads) {
+  const counts = [['Active', stats.active - leads.waiting], ['Waiting to send', leads.waiting], ['Finished', stats.finished], ['Stopped', stats.stopped]];
+  return `<section class="panel glass" data-region="enrolled-panel">
+    <h2>Enrolled leads (${number(stats.enrolled)})</h2>
+    <ul class="campaign-states">${counts.map(([label, value]) => `<li><strong>${number(Math.max(0, value))}</strong>${label}</li>`).join('')}</ul>
+    ${leads.next.length ? `<div class="lead-table-wrap"><table class="lead-table">
+      <thead><tr><th scope="col">Lead</th><th scope="col">Owner</th><th scope="col">Step</th><th scope="col">Due</th></tr></thead>
+      <tbody>${leads.next.map((lead) => `<tr><td><button type="button" class="link-btn" data-link="contact" data-id="${esc(lead.id)}">${esc(lead.name)}</button></td><td>${esc(lead.owner)}</td><td>${lead.step + 1}. ${esc(CHANNEL_LABELS[campaign.steps[lead.step]?.channel] || '')}</td><td>${esc(dueDate(lead.dueAt))}${lead.waiting ? ' <span class="muted">(approved, waiting to send)</span>' : ''}</td></tr>`).join('')}</tbody>
+    </table></div>` : `<p class="muted">${stats.enrolled ? 'Nobody is waiting for a touch.' : 'No leads yet. Release a wave below.'}</p>`}
+    ${leads.partial ? '<p class="muted small">These numbers count the leads on this device. In a large workspace that is not every lead: See all asks the server.</p>' : ''}
+    <button type="button" class="btn ghost sm" data-action="campaign-leads" data-id="${esc(campaign.id)}">See all</button>
+  </section>`;
 }
 
 function stepEditor(campaign, step, index) {
@@ -28,10 +51,11 @@ function stepEditor(campaign, step, index) {
   return `<li class="step-edit" data-step="${index}">
     <div class="step-edit-head">
       <span class="step-number">${index + 1}</span>
-      <label>Day <input type="number" min="0" max="365" ${attr} data-key="dayOffset" value="${Number(step.dayOffset) || 0}" aria-label="Step ${index + 1} day"></label>
+      <label>Day <input type="number" min="1" max="366" ${attr} data-key="dayOffset" value="${displayDay(step.dayOffset)}" aria-label="Step ${index + 1} day"></label>
       <label>Channel <select ${attr} data-key="channel" aria-label="Step ${index + 1} channel">${CHANNELS.map((channel) => `<option value="${channel}" ${step.channel === channel ? 'selected' : ''}>${CHANNEL_LABELS[channel]}</option>`).join('')}</select></label>
       ${campaign.steps.length > 1 ? `<button type="button" class="icon-btn tiny" data-action="campaign-remove-step" data-id="${esc(campaign.id)}" data-index="${index}" aria-label="Remove step ${index + 1}">${icon('trash', 14)}</button>` : ''}
     </div>
+    ${index === 0 ? '<p class="muted small" data-day-hint>Day 1 is the day a lead joins the campaign, Day 2 the day after.</p>' : ''}
     ${step.channel === 'email' ? `<label class="field"><span>Subject</span><input ${attr} data-key="subject" value="${esc(step.subject || '')}" placeholder="Subject line"></label>` : ''}
     <label class="field"><span>${step.channel === 'call' ? 'Call script' : 'Message'}</span><textarea rows="4" ${attr} data-key="body" placeholder="Use {firstName}, {company}, {title}, {myName} or {field:City}">${esc(step.body || '')}</textarea></label>
     <label class="field"><span>Note to the team</span><input ${attr} data-key="instructions" value="${esc(step.instructions || '')}" placeholder="Optional: what to check or say"></label>
@@ -80,11 +104,12 @@ function campaignDetail(view, team, remote) {
     ? `<button type="button" class="btn ghost sm" data-action="campaign-status" data-id="${esc(campaign.id)}" data-status="paused">Pause</button>`
     : `<button type="button" class="btn primary sm" data-action="campaign-status" data-id="${esc(campaign.id)}" data-status="active">${campaign.status === 'draft' ? 'Start campaign' : 'Resume'}</button>`}
           ${campaign.status !== 'done' ? `<button type="button" class="btn ghost sm" data-action="campaign-status" data-id="${esc(campaign.id)}" data-status="done">Finish</button>` : ''}
-          <button type="button" class="btn ghost sm" data-action="campaign-leads" data-id="${esc(campaign.id)}">View leads</button>
+          <button type="button" class="btn ghost sm" data-action="campaign-leads" data-id="${esc(campaign.id)}">Enrolled leads (${number(stats.enrolled)})</button>
           <button type="button" class="btn ghost sm" data-action="campaign-delete" data-id="${esc(campaign.id)}">Delete</button>
         </span>
       </div>
       ${view.error ? `<p class="field-error" role="alert">${esc(view.error)}</p>` : ''}
+      ${enrolledPanel(campaign, stats, view.detail.leads)}
       <section class="panel glass">
         <h2>Setup</h2>
         <div class="form-grid">
@@ -145,14 +170,21 @@ function reachButton(current, mail) {
   const { contact, step, subject, message } = current;
   if (step.channel === 'email') {
     if (!contact.email) return '<p class="muted">No email address on file. Add one, or log “Wrong person or bad details”.</p>';
-    const href = `mailto:${encodeURIComponent(contact.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
-    if (!sendsFromNexus(current, mail)) return `<a class="btn primary" data-reach="email" href="${esc(href)}">${icon('email', 16)}Open in email</a>`;
+    const href = mailtoLink(contact.email, subject, message);
+    const gmail = gmailComposeLink(contact.email, subject, message, mail?.gmailAccount);
+    // Opening the person's own email is never held back by test mode or staging: whatever they send from there is real.
+    const ownWarning = mail?.staging ? '<p class="muted small" data-own-email-warning>Opening your own email sends a real message. Staging does not stop that.</p>' : '';
+    if (!sendsFromNexus(current, mail)) {
+      return `<a class="btn primary" data-reach="email" href="${esc(href)}">${icon('email', 16)}Open in my mail app</a>
+        <a class="btn ghost" data-reach="email" data-gmail href="${esc(gmail)}" target="_blank" rel="noopener noreferrer">${icon('email', 16)}Open in Gmail</a>${ownWarning}`;
+    }
     const room = `${number(mail.mailbox.usedToday)} of ${number(mail.mailbox.capToday)} used today`;
     return `${mail.problems.length ? `<ul class="mail-problems" role="alert">${mail.problems.map((problem) => `<li>${esc(problem)}</li>`).join('')}</ul>` : ''}
       ${mail.ownsLead
     ? `<button type="button" class="btn primary" data-action="mail-approve" ${mail.busy ? 'disabled' : ''}>${icon('check', 16)}Approve and schedule</button>`
     : '<p class="muted">Only the person who owns a lead can approve its emails. Assign this lead to yourself first.</p>'}
-      <a class="link-btn" data-reach="email" href="${esc(href)}">Open in my own email instead</a>
+      <span class="own-email-links">Or send it yourself: <a class="link-btn" data-reach="email" href="${esc(href)}">Open in my mail app</a>
+        <a class="link-btn" data-reach="email" data-gmail href="${esc(gmail)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a></span>${ownWarning}
       <p class="muted small mail-how">Goes from ${esc(mail.mailbox.email)} at its next free time, weekdays 8am to 1pm Eastern (${room}). The opt-out line and postal address are added underneath.${mail.live ? '' : ' Test mode is on: it will be recorded, not sent.'}</p>`;
   }
   if (step.channel === 'call') {
@@ -238,7 +270,7 @@ function sendingPanel(mail) {
     ${mail.waiting.length ? `<h3>Waiting to go (${number(mail.waiting.length)})</h3>
       <ul class="mail-list" data-region="mail-waiting">${mail.waiting.map((message) => `<li>
         <span><strong>${esc(message.name)}</strong><small class="muted">${esc(message.subject)} · ${message.status === 'sending' ? 'sending now' : esc(message.when)}</small></span>
-        ${message.status === 'scheduled' ? `<button type="button" class="link-btn" data-action="mail-cancel" data-id="${esc(message.id)}" ${mail.busy ? 'disabled' : ''}>Cancel</button>` : ''}
+        ${message.status === 'scheduled' ? `<span>${mail.canSendNow ? `<button type="button" class="link-btn" data-action="mail-send-now" data-id="${esc(message.id)}" ${mail.busy ? 'disabled' : ''}>${mail.live ? 'Send now' : 'Run now'}</button>` : ''}<button type="button" class="link-btn" data-action="mail-cancel" data-id="${esc(message.id)}" ${mail.busy ? 'disabled' : ''}>Cancel</button></span>` : ''}
       </li>`).join('')}</ul>` : ''}
     ${mail.trouble.length ? `<h3>Did not go</h3>
       <ul class="mail-list" data-region="mail-trouble">${mail.trouble.map((message) => `<li><span><strong>${esc(message.name)}</strong><small class="muted">${esc(message.error || 'Not sent')}</small></span></li>`).join('')}</ul>` : ''}
@@ -251,6 +283,22 @@ function sendingPanel(mail) {
         <button type="button" class="btn ghost sm ${settings.paused ? '' : 'danger'}" data-action="mail-pause-all" data-paused="${settings.paused ? 'false' : 'true'}" ${mail.busy ? 'disabled' : ''}>${settings.paused ? 'Resume all sending' : 'Pause all sending'}</button>
       </div>` : ''}
   </section>`;
+}
+
+const dueDate = (day) => {
+  const [year, month, date] = String(day).split('-').map(Number);
+  return new Date(year, month - 1, date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+};
+
+/** The reasons an empty Queue is empty, so nobody thinks leads have gone missing. */
+function whyEmpty(why) {
+  if (!why) return '';
+  const lines = [
+    why.later ? `${number(why.later)} of your leads ${why.later === 1 ? 'is' : 'are'} in a campaign but not due yet. The next one is due ${esc(dueDate(why.nextDue))}.` : '',
+    why.waiting ? `${plural(why.waiting, 'email')} you approved ${why.waiting === 1 ? 'is' : 'are'} waiting to send (see Waiting to go below).` : '',
+    why.others ? `${plural(why.others, 'touch', 'touches')} due today ${why.others === 1 ? 'belongs' : 'belong'} to other people.` : '',
+  ].filter(Boolean);
+  return lines.length ? `<ul class="queue-why" data-queue-why>${lines.map((line) => `<li>${line}</li>`).join('')}</ul>` : '';
 }
 
 export function renderQueue(view, { tags, now }) {
@@ -269,7 +317,7 @@ export function renderQueue(view, { tags, now }) {
       ? emptyState('outreach', 'Nothing to work yet.', 'Create a campaign and release a wave of leads to fill your queue.', '<button type="button" class="btn primary" data-action="lead-tab" data-id="campaigns">Go to Campaigns</button>')
       : !view.anyActive
         ? emptyState('pause', 'No campaign is running.', 'Start or resume a campaign to see its leads here.', '<button type="button" class="btn primary" data-action="lead-tab" data-id="campaigns">Go to Campaigns</button>')
-        : emptyState('check', 'You are done for today.', 'Nothing else is due. Release another wave from Campaigns if you have time for more.');
+        : emptyState('check', 'You are done for today.', 'Nothing else is due. Release another wave from Campaigns if you have time for more.', whyEmpty(view.why));
     return `${win}${progress}${empty}${sendingPanel(view.mail)}`;
   }
   const { contact, campaign, step, stepIndex } = current;

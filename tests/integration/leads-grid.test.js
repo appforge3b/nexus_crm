@@ -115,7 +115,7 @@ describe('the leads grid in a local workspace', () => {
     expect(cell(oaks, 'col-signals').textContent).toBe('overlay · 3 PDF');
     expect(cell(oaks, 'col-platform').textContent).toBe('WordPress');
     expect(cell(oaks, 'col-type').textContent).toBe('Dental');
-    expect(cell(oaks, 'col-campaign').textContent).toBe('504 wave 1 · step 2 of 2');
+    expect(cell(oaks, 'col-campaign').textContent).toBe('504 wave 1 · step 2 of 2 · due 2026-10-22');
     expect(cell(oaks, 'col-tags').textContent).toBe('tx');
     expect(cell(people.bright.id, 'col-touch').textContent).toBe('Never');
     expect(saved(storage).columns).toEqual(['title', 'website', 'state', 'city', 'signals', 'platform', 'campaignStep', 'type', 'tags', 'lastContact', 'touches']);

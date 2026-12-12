@@ -44,7 +44,8 @@ function campaignStep(lead) {
   const entry = lead.campaign;
   if (!entry) return '';
   const step = `step ${Number(entry.step) + 1}${entry.steps ? ` of ${entry.steps}` : ''}`;
-  return `${entry.name || 'Campaign'} · ${step}${entry.state === 'paused' ? ' (paused)' : ''}`;
+  const due = entry.state === 'active' && entry.nextDueAt ? ` · due ${plainDay(entry.nextDueAt)}` : '';
+  return `${entry.name || 'Campaign'} · ${step}${entry.state === 'paused' ? ' (paused)' : due}`;
 }
 
 /**

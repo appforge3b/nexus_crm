@@ -66,6 +66,21 @@ export function mailtoLink(email, subject = '', body = '') {
   return `mailto:${address}${params.length ? `?${params.join('&')}` : ''}`;
 }
 
+/**
+ * A Gmail "new message" page with the address, subject and text filled in, for people who use Gmail in the browser
+ * and have no mail program for mailto: links. `account` picks which signed-in Google account opens it.
+ */
+export function gmailComposeLink(email, subject = '', body = '', account = '') {
+  const address = String(email ?? '').trim();
+  if (!address) return '';
+  const params = new URLSearchParams({ view: 'cm', fs: '1', to: address });
+  if (subject) params.set('su', subject);
+  if (body) params.set('body', body);
+  const who = String(account ?? '').trim();
+  if (who) params.set('authuser', who);
+  return `https://mail.google.com/mail/?${params.toString().replace(/\+/g, '%20')}`;
+}
+
 export function templateVars({ contact, company, deal, nextStep, settings } = {}) {
   const myName = settings?.userName && settings.userName !== 'there' ? settings.userName : '';
   return {

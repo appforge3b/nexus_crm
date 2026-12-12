@@ -164,7 +164,7 @@
   <li>You come back to the Queue. Your mailbox address is now listed in the panel with how many emails it has used today, for example <span class="msg">0 of 10 today</span>.</li>
 </ol>
 <div class="box note">
-  If the <span class="ui">Sending from NEXUS</span> panel does not appear at all, sending is not set up yet. Tell your admin. Meanwhile email steps show an <span class="ui">Open in email</span> button instead, which opens your own email program.
+  If the <span class="ui">Sending from NEXUS</span> panel does not appear at all, sending is not set up yet. Tell your admin. Meanwhile email steps show <span class="ui">Open in my mail app</span> and <span class="ui">Open in Gmail</span> instead, which open the email in your own email program or in Gmail in a new tab.
 </div>
 
 <h3>What your admin does for you</h3>
@@ -195,7 +195,7 @@
       <strong>Email Lead name</strong>
       <div class="label">Subject</div><div class="field">…</div>
       <div class="label">Message</div><div class="field">…<br>…</div>
-      <span class="btn primary">✓ Approve and schedule</span> <span class="link">Open in my own email instead</span>
+      <span class="btn primary">✓ Approve and schedule</span> <span class="small">Or send it yourself:</span> <span class="link">Open in my mail app</span> <span class="link">Open in Gmail</span>
       <div class="small">Goes from your mailbox at its next free time, weekdays 8am to 1pm Eastern …</div>
       <div class="label" style="margin-top:6px">Note for the Chronicle</div><div class="field">Optional: what happened</div>
       <strong>Or log what happened yourself</strong><br>
@@ -219,7 +219,7 @@
   <li>For a <strong>LinkedIn</strong> step: press <span class="ui">Find on LinkedIn</span> (or <span class="ui">Open LinkedIn profile</span>), press <span class="ui">Copy message</span>, send it there, then press <span class="ui">Sent</span>.</li>
   <li>Not the right day for a lead? Press <span class="ui">Skip until tomorrow</span> or <span class="ui">Skip a week</span>. Nothing is logged.</li>
   <li>To work a different lead first, click it in the <span class="ui">Up next</span> list below.</li>
-  <li>Keep going until you see <span class="msg">You are done for today.</span></li>
+  <li>Keep going until you see <span class="msg">You are done for today.</span> Underneath, NEXUS says why the Queue is empty: how many of your leads are in a campaign but not due yet (and when the next is due), how many emails you approved are waiting to send, and how many touches due today belong to other people.</li>
   <li>Before you finish, look at the <span class="ui">Sending from NEXUS</span> panel: <span class="ui">Waiting to go</span> lists what you approved and when each will go; <span class="ui">Did not go</span> lists anything that was stopped, with the reason.</li>
 </ol>
 
@@ -243,6 +243,7 @@
 </ul>
 <p>Filters you pick appear as chips above the table. Remove one with its ✕, or press <span class="ui">Clear all</span>. Press <span class="ui">Save this view</span> to keep a filter set you use often; saved views appear in a bar above the list.</p>
 <p>The grid always shows <span class="ui">Lead</span>, <span class="ui">Score</span>, <span class="ui">Company</span>, <span class="ui">Email</span> and <span class="ui">Status</span>, plus <span class="ui">Phone</span>, <span class="ui">Title</span> and <span class="ui">Website</span> until you turn them off. Press <span class="ui">Columns</span> to add others, such as <span class="ui">State</span>, <span class="ui">Seen on site</span>, <span class="ui">Owner</span>, <span class="ui">Campaign step</span>, <span class="ui">Last contact</span> or <span class="ui">Tags</span>. The Lead column stays in place when you scroll sideways. Long text is cut short; hover over it to read it all. Press <span class="ui">Lead</span>, <span class="ui">Score</span>, <span class="ui">Company</span> or <span class="ui">Last contact</span> to sort. A red <span class="msg">Do not contact</span> label means never write to that lead.</p>
+<p><strong>Who is in a campaign?</strong> On <span class="ui">Campaigns</span>, click <span class="ui">enrolled</span> or <span class="ui">due today</span> on a campaign's card to see its leads in this grid, with <span class="ui">Campaign step</span> (and when it is due), <span class="ui">Next due</span> and <span class="ui">Owner</span> added for that visit only. Open the campaign itself to see the <span class="ui">Enrolled leads</span> panel: how many are active, waiting to send, finished or stopped, and the next ten due. Campaign days count from one: <span class="ui">Day 1</span> is the day a lead is added, so a first step on <span class="ui">Day 2</span> only reaches your Queue the next day.</p>
 <p>To change a lead's <span class="ui">Status</span> or <span class="ui">Owner</span>, click it in the grid and pick from the list; it saves straight away. You can make a lead yours, but only your admin can give it to someone else; if a change isn't allowed, a message says why and the cell goes back. Do-not-contact leads can't be changed this way.</p>
 <p>Prefer the older list, with tags and last contact under each name? Press <span class="ui">List</span> beside the search box (<span class="ui">Grid</span> brings the grid back). On a phone you always get the list. Your choice and your columns are remembered on that computer only.</p>
 
@@ -327,8 +328,16 @@
 <h3>Changing your mind: Cancel</h3>
 <p>In <span class="ui">Sending from NEXUS</span> &rarr; <span class="ui">Waiting to go</span>, press <span class="ui">Cancel</span> next to the email. You'll see <span class="msg">Email cancelled. The lead is back in your queue.</span> You can then edit and approve again. Once it says <span class="msg">sending now</span> it is too late to cancel.</p>
 
+<h3>Not waiting: Run now (test mode) and Send now</h3>
+<p>Next to each email in <span class="ui">Waiting to go</span>:</p>
+<ul>
+  <li>In test mode you see <span class="ui">Run now</span>. Press it to bring the email forward; within about five minutes it shows as a test send and leaves <span class="ui">Waiting to go</span> (nothing is sent), so you can check the flow without waiting for Monday. In test mode the lead does not move to its next step, so it comes back to your Queue.</li>
+  <li>When sending is live, only admins and owners see <span class="ui">Send now</span>. It asks <span class="msg">Send this email to … now, outside the usual sending hours?</span> first, then the email goes within about five minutes.</li>
+  <li>Neither works while sending or your mailbox is paused, or when your mailbox has used up today's sends. NEXUS still checks the lead just before it goes, as usual.</li>
+</ul>
+
 <h3>Sending it yourself instead</h3>
-<p>Press <span class="ui">Open in my own email instead</span> to open the email in your own email program. If you send it that way, come back and press <span class="ui">Sent</span> so NEXUS logs it and moves the lead to the next step. Use this only when your admin says so; the opt-out line and postal address are <strong>not</strong> added for you this way, so you must include them yourself.</p>
+<p>Press <span class="ui">Open in my mail app</span> to open the email in the email program on your computer, or <span class="ui">Open in Gmail</span> to open a new Gmail message in a new tab (in your outreach mailbox's Google account). Either way the address, subject and text are filled in. Whatever you send this way is a real email, even on the staging (test) site. If you send it that way, come back and press <span class="ui">Sent</span> so NEXUS logs it and moves the lead to the next step. Use this only when your admin says so; the opt-out line and postal address are <strong>not</strong> added for you this way, so you must include them yourself.</p>
 
 <div class="box warn">
   <strong class="tag">In test mode</strong>
@@ -452,7 +461,7 @@
 
 <h3>The Queue is empty</h3>
 <ul>
-  <li><span class="msg">You are done for today.</span> Well done.</li>
+  <li><span class="msg">You are done for today.</span> Well done. The lines underneath say whether more leads are coming on a later day, or are waiting to send.</li>
   <li><span class="msg">No campaign is running.</span> or <span class="msg">Nothing to work yet.</span> Ask your admin to start the campaign or release the next wave of leads.</li>
 </ul>
 
