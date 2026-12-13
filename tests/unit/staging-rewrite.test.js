@@ -7,10 +7,12 @@ import {
 } from '../../scripts/staging-rewrite-plan.mjs';
 
 const read = (path) => readFileSync(resolve(import.meta.dirname, '../..', path), 'utf8');
-const pages = read('wrangler.toml');
-const jobs = read('jobs/wrangler.toml');
+const STAGING_ID = '7c6b5a49-3827-4615-a4b3-c2d1e0f9a8b7';
+/** The committed files with a real-looking staging id, so these tests do not depend on the one pasted there. */
+const withId = (text) => text.replace(/(database_name = "nexus-scrm-staging"[^]*?database_id = ")[^"]*"/, `$1${STAGING_ID}"`);
+const pages = withId(read('wrangler.toml'));
+const jobs = withId(read('jobs/wrangler.toml'));
 const scripts = JSON.parse(read('package.json')).scripts;
-const STAGING_ID = /database_name = "nexus-scrm-staging"[^]*?database_id = "([^"]*)"/.exec(pages)[1];
 const PRODUCTION_ID = 'ccc3289e-2943-4021-a611-7beb94122321';
 
 describe('who the rewrite may touch', () => {

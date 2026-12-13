@@ -20,7 +20,8 @@ database_name = "nexus-scrm"
 database_id = "ccc3289e-2943-4021-a611-7beb94122321"
 
 # ── Staging ────────────────────────────────────────────────────────────────────────────────────────────
-# nexus-jobs-staging: the same job on the same timer, against the staging database only.
+# nexus-jobs-staging: the same job on the same timer, against the staging database only. It lives in the staging
+# Cloudflare account (agent-office-staging), with the staging database.
 # Deploy with `npm run deploy:jobs:staging`. Secrets (set once with
 # `wrangler secret put --config jobs/wrangler.toml --env staging <NAME>`): MAILBOX_KEY, GMAIL_CLIENT_ID,
 # GMAIL_CLIENT_SECRET (the same values as on the staging site, not production's MAILBOX_KEY).
@@ -41,4 +42,4 @@ STAGING_SEND_TO = "getnext.website,test.nexus2027@gmail.com"
 binding = "DB"
 database_name = "nexus-scrm-staging"
 # The same id as in the root wrangler.toml [env.preview] block.
-database_id = "2a732d77-d186-4e50-9b5d-63331891e942"
+database_id = "ccbce58a-28a8-49c5-8f52-9c7fa7e96960"

@@ -1,6 +1,6 @@
 # NEXUS CRM: Operator Guide
 
-This guide is for the people who run NEXUS: platform operators (super admins) and workspace owners setting up their company. Team members only need the [User Guide](USER_GUIDE.md). Deployment, secrets and environments are in the [README](../README.md#deployment--environments).
+This guide is for the people who run NEXUS: platform operators (super admins) and workspace owners setting up their company. Team members only need the [User Guide](USER_GUIDE.md). Deployment, secrets and environments are in the [README](../README.md#deployment--environments); how a release goes out, how to go back and the one-time setup for automatic deploys are in [section 6](#6-deploying).
 
 ---
 
@@ -30,7 +30,7 @@ NEXUS runs as two separate sites so that demos and real work never mix:
                                                     └───────────────────────────────┘
 ```
 
-A staging copy of the business app also exists for trying changes before production; see the README.
+A staging copy of the business app also exists for trying changes before production, in its own Cloudflare account (`agent-office-staging`); see the README. Staging commands (`npm run deploy:staging`, `npm run staging:rewrite-emails` and the like) run against that account: put `CLOUDFLARE_ACCOUNT_ID=<staging account id>` in front of them, or pick `agent-office-staging` when Wrangler asks.
 
 **Email on staging.** Staging really sends an approved email only when its address is on the staging allow-list, `STAGING_SEND_TO` (today `getnext.website`, where the staging test leads live as `name+leadNNNN@getnext.website`). Every other email is recorded as a test send and nothing goes out. Everything else about sending is the same as production: the opt-out footer, the daily cap, do not contact and the never-contact list, pausing, Run now and Cancel. A real send to an allowed address starts that mailbox's warm-up (10 a day in its first week) on staging; recorded test sends do not. Replies to emails that were really sent show up on the Replies tab, and answers to allowed addresses are really sent too.
 
@@ -116,3 +116,83 @@ The full step-by-step plan, including the backup to take first, is in the README
 
 - Excel template: [`docs/templates/nexus-import-template.xlsx`](templates/nexus-import-template.xlsx), with a filled-in example at [`docs/templates/nexus-sample-data.xlsx`](templates/nexus-sample-data.xlsx). `npm run template` regenerates both. The app's **Blank template** button downloads the same empty workbook.
 - Rep guide for outreach: [`docs/rep-guide.html`](rep-guide.html).
+
+---
+
+## 6. Deploying
+
+The normal path is: **merge to main → test on staging → press Run workflow for production.** The workflow is `.github/workflows/deploy.yml` (Actions ➔ **Deploy**). The local commands in the [README](../README.md#4-deployments) still work and are the fallback.
+
+### What happens
+
+- **Every merge to main.** When the **Tests** run for that push passes, the **Staging** job:
+  1. checks the staging config
+  2. applies new migrations to `nexus-scrm-staging`
+  3. deploys the site to https://staging.nexus-scrm-staging.pages.dev (the project `nexus-scrm-staging`, in the staging account `agent-office-staging`)
+  4. deploys the staging sending job (`nexus-jobs-staging`)
+  5. checks both
+
+  **Migration files merged to main reach the staging database automatically**, so a migration has to be right before it is merged. A late run for an older commit is skipped, so staging never goes backwards.
+- **Production, by hand.** In GitHub, open Actions ➔ **Deploy** ➔ **Run workflow** (branch `main`) ➔ **Run workflow**. The run:
+  1. checks that the Tests passed for the newest commit on main
+  2. deploys and checks staging again with that same commit
+  3. waits for the reviewer on the `production` environment to press **Approve and deploy**
+  4. records the production database's restore point (below)
+  5. checks the production config
+  6. applies new migrations to `nexus-scrm`
+  7. deploys the site to https://scrm.snilld.in
+  8. deploys the production sending job (`nexus-jobs`)
+  9. checks both
+- **What is checked after each deploy** (`scripts/smoke.sh`, read-only, no secrets):
+  - the site serves the app, built from this commit: the page carries `<meta name="nexus-build" content="<short commit>">`, and `/version.json` has the same
+  - signed-out `/api/me` and `/api/data` answer 401, which also shows the database is connected
+  - a change sent from another site is refused with 403
+  - the local-only dev sign-in is off (404)
+
+  The sending job has no public address. `scripts/check-jobs-deploy.mjs` asks Cloudflare for the job's current deployment and checks that its version carries the commit as its tag; the workflow deploys it with `--tag <short commit>`.
+- **Nothing about sending changes.** The pipeline deploys what main says: `MAIL_MODE`, the staging allow-list and the Workers' secrets stay as they are.
+- **A deploy is never cancelled halfway** (a migration may be running): a second run waits for the first.
+
+### Going back after a bad production deploy
+
+Before it migrates, each production run prints a **restore point** (a D1 Time Travel bookmark) for `nexus-scrm`, in the log of the step "Record the database's restore point" and in the run's summary, together with the command to use it:
+
+```bash
+npx wrangler d1 time-travel restore nexus-scrm --bookmark=<bookmark from the run>
+```
+
+- **This puts the whole database back to that moment.** Every change made after it is lost: leads, replies and approvals, as well as the migration. Use it only when a migration broke something, and tell the team first.
+- To undo only the code, deploy the previous commit instead: run the local commands from a checkout of that commit, or revert on main and run the workflow.
+- Time Travel keeps 30 days.
+- The database is never exported by the pipeline. This repository is public, so its logs and artifacts can be read by anyone signed in to GitHub.
+
+### One-time setup (the owner)
+
+Until these exist, the workflow stops at its first check ("…is missing the secret(s): …" or "Cloudflare does not accept…") and deploys nothing. Staging must also be in its own account first: the README's [Moving staging to its own account](../README.md#moving-staging-to-its-own-account).
+
+Staging and production are in two Cloudflare accounts: production in `snilld`, staging in `agent-office-staging` (shared with the-office's staging). Each token below is limited to its own account.
+
+1. **Two Cloudflare API tokens.** Create them in the Cloudflare dashboard: My Profile ➔ API Tokens ➔ Create Token ➔ Create Custom Token. Make one named `nexus-deploy-staging` and one named `nexus-deploy-production`, each with:
+   - **Permissions:**
+     - Account ➔ D1 ➔ Edit (migrations and the restore point)
+     - Account ➔ Cloudflare Pages ➔ Edit (the site)
+     - Account ➔ Workers Scripts ➔ Edit (the sending job and its schedule)
+   - **Account Resources:** Include ➔ one account only: `agent-office-staging` for `nexus-deploy-staging`, `snilld` for `nexus-deploy-production`. No zone resources are needed.
+   - Optionally limit the token to GitHub's IP ranges and set an expiry date.
+
+   Cloudflare cannot limit these permissions to one database, one Pages project or one Worker, only to accounts. With staging in its own account, **the staging token cannot reach production at all.** It can reach everything else in `agent-office-staging`, the-office's staging included, and a token for the-office's staging can reach NEXUS staging. The production token is only usable from the approved production environment.
+
+   If a run reports an authentication error on a step, that step needs a permission not listed here. Add it and say so in this guide.
+2. **Two GitHub environments.** In the repository: Settings ➔ Environments ➔ New environment.
+   - Create `staging`:
+     - Under Deployment branches and tags, choose **Selected branches and tags** and add `main`.
+     - Add the environment secrets `CLOUDFLARE_API_TOKEN` (the staging token) and `CLOUDFLARE_ACCOUNT_ID` (the id of `agent-office-staging`, from that account's home in the dashboard).
+   - Create `production`:
+     - The same branch rule (`main` only).
+     - The same two secret names, with the production token and the id of `snilld`.
+     - Under **Required reviewers**, add the owner. Optionally tick "Prevent self-review" if another person merges.
+   - Use environment secrets, not repository secrets, so each job only sees its own environment's token.
+3. **Check the Pages dashboard once.** `wrangler.toml` now sets the production site's plain variables (`MAIL_MODE`), and for a Pages project the file then wins over the dashboard. Open nexus-scrm ➔ Settings ➔ Variables and Secrets ➔ Production:
+   - If a **plain-text** variable was added there by hand, move it into `wrangler.toml` (if it is not secret) or make it a secret before the first deploy.
+   - Secrets are not affected.
+4. **First run.** Merge something small to main, or press Run workflow, and watch the Staging job end with the smoke checks green.

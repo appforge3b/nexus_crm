@@ -5,7 +5,7 @@
  *   node scripts/check-staging-config.mjs          (run first by npm run deploy:staging and deploy:jobs:staging)
  *
  * It fails while the database_id placeholder is still there, when an id is not a D1 id, when staging and production
- * share an id, when the site and the job disagree, or when APP_ENV = "staging" is missing. It also fails when
+ * share an id, when staging still points at the old staging database in the production account, when the site and the job disagree, or when APP_ENV = "staging" is missing. It also fails when
  * STAGING_SEND_TO is set outside the staging blocks, or lists a wildcard, a bare top-level domain or a whole free mail
  * domain (a single full address at one, such as test.nexus2027@gmail.com, is allowed).
  * Reads files only.
@@ -15,6 +15,13 @@ import { fileURLToPath } from 'node:url';
 import { PUBLIC_MAIL_DOMAINS, parseSendTo } from '../server/app-env.js';
 
 export const STAGING_DATABASE = 'nexus-scrm-staging';
+/** The staging Pages project. It lives in the staging Cloudflare account (agent-office-staging), not production's. */
+export const STAGING_PROJECT = 'nexus-scrm-staging';
+/**
+ * Staging databases that are no longer used. The first staging database (created 11 Dec 2026) was in the production
+ * account; staging moved to its own account on 13 Dec 2026. Staging must never point back at it.
+ */
+export const RETIRED_STAGING_IDS = ['2a732d77-d186-4e50-9b5d-63331891e942'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The key = "value" lines of every block, keyed by its [header] or [[header]] (top-level keys under ''). */
@@ -65,6 +72,8 @@ export function checkStagingConfig({ pages, jobs }) {
       problems.push(`${where}: database_id is still the placeholder (or not a D1 id). Run \`npx wrangler d1 create ${STAGING_DATABASE}\` and paste the id it prints.`);
     } else if (production && id.toLowerCase() === production.toLowerCase()) {
       problems.push(`${where}: database_id is the production database. Staging must use its own.`);
+    } else if (RETIRED_STAGING_IDS.includes(id.toLowerCase())) {
+      problems.push(`${where}: database_id is the old staging database in the production account. Use the id of ${STAGING_DATABASE} in the staging account.`);
     }
     if (vars?.APP_ENV !== 'staging') problems.push(`${where}: APP_ENV = "staging" is missing, so mail would not be forced into test mode.`);
   }

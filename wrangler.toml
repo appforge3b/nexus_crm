@@ -18,9 +18,12 @@ migrations_dir = "migrations"
 MAIL_MODE = "dry-run"
 
 # ── Staging ────────────────────────────────────────────────────────────────────────────────────────────
-# Every deploy to a branch other than the production branch (main) is a Pages "preview" deployment and uses this
-# block instead of the one above. `npm run deploy:staging` deploys the branch "staging": https://staging.nexus-scrm.pages.dev
-# Pages does not inherit bindings or vars into an environment, so both are repeated here in full.
+# Staging lives in its own Cloudflare account (agent-office-staging), in its own Pages project, nexus-scrm-staging.
+# `npm run deploy:staging` deploys this config there to the branch "staging": https://staging.nexus-scrm-staging.pages.dev
+# A branch other than the project's production branch is a Pages "preview" deployment, so it uses this block instead
+# of the one above. Pages does not inherit bindings or vars into an environment, so both are repeated here in full.
+# A preview deploy of nexus-scrm in the production account also reads this block, but that account has no database
+# with this id, so it cannot reach staging's data.
 [env.preview]
 
 [env.preview.vars]
@@ -36,7 +39,8 @@ STAGING_SEND_TO = "getnext.website,test.nexus2027@gmail.com"
 [[env.preview.d1_databases]]
 binding = "DB"
 database_name = "nexus-scrm-staging"
-# The id of nexus-scrm-staging (created 11 Dec 2026). jobs/wrangler.toml must hold the same one.
-# scripts/check-staging-config.mjs refuses every staging deploy if this is missing, differs, or is production's.
-database_id = "2a732d77-d186-4e50-9b5d-63331891e942"
+# The id of nexus-scrm-staging in the staging account, as `npx wrangler d1 create nexus-scrm-staging` prints it there.
+# jobs/wrangler.toml must hold the same one. scripts/check-staging-config.mjs refuses every staging deploy if this is
+# missing, differs, is production's, or is the old staging database in the production account.
+database_id = "ccbce58a-28a8-49c5-8f52-9c7fa7e96960"
 migrations_dir = "migrations"

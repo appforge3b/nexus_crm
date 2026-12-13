@@ -1,18 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { checkStagingConfig, tomlBlocks } from '../../scripts/check-staging-config.mjs';
+import { RETIRED_STAGING_IDS, STAGING_PROJECT, checkStagingConfig, tomlBlocks } from '../../scripts/check-staging-config.mjs';
 import { isStaging, mailIsLive } from '../../server/app-env.js';
 
 const read = (path) => readFileSync(resolve(import.meta.dirname, '../..', path), 'utf8');
-const pages = read('wrangler.toml');
-const jobs = read('jobs/wrangler.toml');
 const scripts = JSON.parse(read('package.json')).scripts;
 const PRODUCTION_ID = 'ccc3289e-2943-4021-a611-7beb94122321';
 const STAGING_ID = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0';
 const PLACEHOLDER = 'PASTE-NEXUS-SCRM-STAGING-DATABASE-ID-HERE';
 /** Swaps the staging database id, whatever the files hold today, so these tests do not depend on the real one. */
 const withId = (text, id) => text.replace(/(database_name = "nexus-scrm-staging"[^]*?database_id = ")[^"]*"/, `$1${id}"`);
+const committed = { pages: read('wrangler.toml'), jobs: read('jobs/wrangler.toml') };
+const pages = withId(committed.pages, STAGING_ID);
+const jobs = withId(committed.jobs, STAGING_ID);
 
 describe('staging environment marker', () => {
   it('sends real email only when MAIL_MODE is live and this is not staging', () => {
@@ -34,8 +35,15 @@ describe('staging deploy check', () => {
     expect(problems.join('\n')).toMatch(/still the placeholder.*npx wrangler d1 create nexus-scrm-staging/);
   });
 
-  it('accepts the committed config: staging has its own real database id', () => {
-    expect(checkStagingConfig({ pages, jobs })).toEqual([]);
+  it('the committed config is either ready or waits only for the new staging database id', () => {
+    const problems = checkStagingConfig(committed);
+    expect(problems.every((problem) => /still the placeholder/.test(problem))).toBe(true);
+  });
+
+  it('refuses the old staging database, which was in the production account', () => {
+    const old = RETIRED_STAGING_IDS[0];
+    expect(checkStagingConfig({ pages: withId(pages, old), jobs: withId(jobs, old) }))
+      .toEqual([expect.stringContaining('old staging database in the production account'), expect.stringContaining('old staging database in the production account')]);
   });
 
   it('allows the deploy once the same real id is pasted in both files', () => {
@@ -103,7 +111,9 @@ describe('staging deploy check', () => {
       expect(scripts[name]).not.toContain('--branch main');
     }
     expect(scripts['deploy:staging']).toContain('wrangler d1 migrations apply nexus-scrm-staging --remote --env preview');
-    expect(scripts['deploy:staging']).toContain('--branch staging');
+    expect(scripts['deploy:staging']).toContain(`wrangler pages deploy --project-name ${STAGING_PROJECT} --branch staging`);
+    expect(STAGING_PROJECT).toBe('nexus-scrm-staging');
+    expect(scripts['deploy:staging']).not.toContain('--project-name nexus-scrm ');
     expect(scripts['deploy:jobs:staging']).toContain('--env staging');
   });
 });

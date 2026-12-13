@@ -1,0 +1,175 @@
+name: Deploy
+
+# Releases of the NEXUS business app (docs/OPERATOR_GUIDE.md, "Deploying").
+# - Every push to main whose Tests run passes is deployed to staging and checked there: the site
+#   (https://staging.nexus-scrm-staging.pages.dev, database nexus-scrm-staging) and the staging sending job, all in the
+#   staging Cloudflare account (agent-office-staging). Production is in its own account.
+# - Production goes out only from "Run workflow" on main: staging is deployed and checked again for that same commit in
+#   the same run, then the production job waits for a reviewer to approve the "production" environment. It records the
+#   database's restore point, migrates, deploys the site and the sending job, and checks them.
+# This repository is public: no job that holds a token can be started by a pull request or a fork (see each `if`),
+# tokens come only from each GitHub environment's own secrets, nothing is written to a file, and nothing secret or
+# personal is printed. The database is never exported here, because logs and artifacts are readable by anyone.
+
+on:
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  staging:
+    name: Staging
+    # A push to main from this repository whose Tests passed, and only while it is still the newest commit on main (an
+    # older run finishing late must not put staging back). Or "Run workflow" on main. A pull request's Tests run (from a
+    # fork or not) never matches: its event is pull_request, not push.
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_sha == github.sha) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    # "main only" is set on this environment in the repository's settings.
+    environment:
+      name: staging
+      url: https://staging.nexus-scrm-staging.pages.dev
+    # Never cancelled halfway: a migration may be running.
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: false
+    steps:
+      - name: Tests passed for this commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          passed=$(gh run list -R "$REPO" -w test.yml -c "$SHA" -e push -s success --json databaseId -q length)
+          if [ "$passed" = 0 ]; then echo "::error::Tests have not passed for $SHA on a push to main. Nothing was deployed."; exit 1; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # No npm cache in a job that holds a deploy token.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: The staging environment's secrets work
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: sh scripts/deploy-preflight.sh staging
+      # check:staging, migrations to nexus-scrm-staging, then the Pages branch "staging" of nexus-scrm-staging.
+      - name: Migrate and deploy the staging site
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: npm run deploy:staging
+      - name: Deploy the staging sending job
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          short=$(printf '%s' "$SHA" | cut -c1-7)
+          npm run deploy:jobs:staging -- --tag "$short" --message "Commit $short, GitHub Actions run $RUN_ID"
+      - name: Smoke checks on the staging site
+        env:
+          SHA: ${{ github.sha }}
+        run: sh scripts/smoke.sh https://staging.nexus-scrm-staging.pages.dev "$(printf '%s' "$SHA" | cut -c1-7)"
+      - name: The staging sending job runs this commit
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+          SHA: ${{ github.sha }}
+        run: node scripts/check-jobs-deploy.mjs staging "$(printf '%s' "$SHA" | cut -c1-7)"
+
+  production:
+    name: Production
+    needs: staging
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    # Required reviewers and "main only" are set on this environment in the repository's settings.
+    environment:
+      name: production
+      url: https://scrm.snilld.in
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      # The same commit the staging job deployed and checked in this run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: The production environment's secrets work
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: sh scripts/deploy-preflight.sh production
+      # A known point to restore the production database to, from before this run's migrations. Only the bookmark and
+      # its time are printed: the database holds lead data and is never exported here (this repository is public).
+      - name: Record the database's restore point
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          info=$(npx wrangler d1 time-travel info nexus-scrm --json)
+          bookmark=$(printf '%s' "$info" | node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{const j=JSON.parse(s.slice(s.search(/[[{]/)));process.stdout.write(String(j.bookmark||""))})')
+          if [ -z "$bookmark" ]; then echo "::error::Could not read the restore point of nexus-scrm. Nothing was migrated or deployed."; exit 1; fi
+          echo "Restore point of nexus-scrm before this deploy: $bookmark (taken $(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          echo "To go back: npx wrangler d1 time-travel restore nexus-scrm --bookmark=$bookmark"
+          echo "### Restore point of nexus-scrm before this deploy" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$bookmark\`: \`npx wrangler d1 time-travel restore nexus-scrm --bookmark=$bookmark\`" >> "$GITHUB_STEP_SUMMARY"
+      # check:production, migrations to nexus-scrm, then the Pages production branch (main).
+      - name: Migrate and deploy the production site
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: npm run deploy:scrm
+      - name: Deploy the production sending job
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          short=$(printf '%s' "$SHA" | cut -c1-7)
+          npm run deploy:jobs -- --tag "$short" --message "Commit $short, GitHub Actions run $RUN_ID"
+      - name: Smoke checks on production
+        env:
+          SHA: ${{ github.sha }}
+        run: sh scripts/smoke.sh https://scrm.snilld.in "$(printf '%s' "$SHA" | cut -c1-7)"
+      - name: The production sending job runs this commit
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+          SHA: ${{ github.sha }}
+        run: node scripts/check-jobs-deploy.mjs production "$(printf '%s' "$SHA" | cut -c1-7)"
