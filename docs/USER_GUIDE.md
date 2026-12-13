@@ -95,7 +95,9 @@ Tags group contacts and deals (for example `Enterprise`, `SMB`, `Hot Lead`):
 - Rename or recolour an existing tag in place, or delete it with the bin icon.
 
 ### 2.4 Never Contact
-List email addresses or whole domains, one per line, that must never be imported or contacted. Imports skip any lead that matches.
+List email addresses or whole domains, one per line, that must never be imported or contacted. Imports skip any lead that matches. **Never contact again** on the Replies tab adds addresses here too.
+
+Entries are never removed by accident. If someone else changed the settings since your copy was loaded (another person, another device, or the Never contact again button), your save keeps every entry already on the list and NEXUS loads the current list for you. To remove an entry, open Settings again so you have the current list, then remove it and save.
 
 ### 2.5 Messaging & Voice
 - **Default country code:** the code added to numbers saved without one (for example `+91` for India), for WhatsApp and calls. A number like `98XXX XXXXX` then opens WhatsApp as `+91 98XXX XXXXX`.
@@ -317,6 +319,7 @@ The Queue lists the touches due for you today, oldest first, one lead at a time.
 - `Alt` + `1`–`9` picks an outcome from the keyboard, in the order shown.
 - **Skip until tomorrow**, **Skip a week** and **Do not contact** are below the outcomes.
 - After **Interested** or **Meeting booked**, NEXUS offers to create a Pipeline deal for that person.
+- **Leads on hold:** a lead who has replied, where nobody has sorted the reply yet, is left out of the Queue in every campaign, not only the one they replied to. A line under the progress bar says how many of your leads due today are on hold, with **Open Replies**. Sorting the reply (choosing its category, answering it, setting a reminder or marking it handled) releases the lead. A reply sorted as **Asked to stop** keeps the lead on hold for good.
 - **When the Queue is empty** it says why: how many of your leads are in a campaign but not due yet (and when the next one is due), how many emails you approved are waiting to send, and how many touches due today belong to other people.
 
 Leads with no owner appear in everyone's queue, so assign owners before releasing a wave to a team. The Briefing shows a card when you have outreach touches due today.
@@ -325,6 +328,8 @@ Leads with no owner appear in everyone's queue, so assign owners before releasin
 Replies to emails sent from NEXUS appear here, oldest first. Members see the replies that reached their own mailbox; admins and owners see everyone's. Only the person whose mailbox received a reply can answer it. Read the reply, change its category if needed, and answer it with **Send answer**, set a reminder date, or mark the lead never to be contacted again.
 
 NEXUS reads each connected mailbox every few minutes and matches replies and bounces to the emails it sent by conversation. A paused or disconnected mailbox is not read. When it is resumed or connected again, NEXUS reads what came in meanwhile for the emails that mailbox sent in the last 30 days. A busy inbox can take a few runs to get through. For older emails, look through the inbox yourself and record any reply on the lead.
+
+Until a reply is sorted, its lead is on hold in every campaign: no email can be approved or sent to them, and the reply says so. Choosing a category yourself, answering, setting a reminder or marking the reply handled sorts it. The category NEXUS guesses does not count: it is only a suggestion. A reply sorted as **Asked to stop** keeps the hold for good; **Never contact again** also marks the lead do not contact.
 
 #### Campaigns
 A campaign is a sequence of touches for a group of leads.

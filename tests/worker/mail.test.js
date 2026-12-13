@@ -5,7 +5,8 @@ import { encryptText } from '../../server/crypto.js';
 import { resetGoogleKeyCache } from '../../server/google.js';
 import { GMAIL_API, TOKEN_URL } from '../../server/mail/gmail.js';
 import { runMailJobs } from '../../server/mail/run.js';
-import { connectMailbox } from '../../server/mail/store.js';
+import { tenantRepo } from '../../server/repo.js';
+import { connectMailbox, mailSettings, saveMailSettings } from '../../server/mail/store.js';
 import { ORIGIN, addMember, call, claimsFor, contact, cookiesFrom, google, json, signIdToken, tenantWithOwner } from './helpers.js';
 
 beforeEach(() => {
@@ -148,7 +149,9 @@ describe('approving an email', () => {
     expect((await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.error).toBe('suppressed');
     expect((await post(rep, '/api/mail/messages', { ...draft, contactId: 'c4' })).body.error).toBe('not_email');
     await call('PATCH', '/api/mail/settings', { cookie: owner, body: { paused: true } });
-    await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: [] } }] });
+    // Emptying the list is a deliberate save on the current copy of the settings.
+    const { settingsVersion } = (await json(await call('GET', '/api/data', { cookie: owner }))).body;
+    await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: [] }, baseVersion: settingsVersion }] });
     expect((await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.error).toBe('paused');
   });
 
@@ -812,5 +815,133 @@ describe('connecting a mailbox', () => {
     await env.DB.prepare("UPDATE mailboxes SET history_id = NULL WHERE id = 'mbx1'").run();
     await connectMailbox(env.DB, { tenantId, userId: repId, email: 'puja@out.example', tokenEnc: 'v1.new', historyId: '4242', now: new Date() });
     expect((await env.DB.prepare("SELECT history_id FROM mailboxes WHERE id = 'mbx1'").first()).history_id).toBe('4242');
+  });
+});
+
+describe('the never-contact list cannot be lost by a settings save', () => {
+  const settingsOf = async (cookie) => (await json(await call('GET', '/api/data', { cookie }))).body;
+
+  it('keeps every entry when a member saves other settings from an old copy', async () => {
+    const { owner, rep } = await workspace();
+    await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: ['bright.example'] } }] });
+    // The rep's browser saves settings it loaded earlier, without the list and without a version.
+    const saved = await post(rep, '/api/changes', { ops: [{ op: 'settings', data: { someOtherSetting: true } }] });
+    expect(saved.body.settingsMerged).toBe(true);
+    expect((await settingsOf(owner)).settings).toMatchObject({ someOtherSetting: true, suppression: ['bright.example'] });
+    expect((await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.error).toBe('suppressed');
+  });
+
+  it('keeps entries the sender had not seen, and lets a save on the current copy remove one', async () => {
+    const { owner } = await workspace();
+    await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: ['a@x.example'] } }] });
+    const seen = (await settingsOf(owner)).settingsVersion;
+    // Someone else adds an entry; a save made on the copy from before it cannot remove it.
+    await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: ['a@x.example', 'b@x.example'] }, baseVersion: seen }] });
+    const stale = await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: ['A@x.example'] }, baseVersion: seen }] });
+    expect(stale.body.settingsMerged).toBe(true);
+    expect((await settingsOf(owner)).settings.suppression).toEqual(['a@x.example', 'b@x.example']);
+    // A removal made on the current copy is a deliberate one, and is saved as sent.
+    const current = (await settingsOf(owner)).settingsVersion;
+    const removed = await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: ['b@x.example'] }, baseVersion: current }] });
+    expect(removed.body.settingsMerged).toBe(false);
+    expect(removed.body.settingsVersion).toBe(current + 1);
+    expect((await settingsOf(owner)).settings.suppression).toEqual(['b@x.example']);
+  });
+
+  it('a server-side change to the settings is made again on top of a save that lands at the same moment', async () => {
+    const { tenantId } = await workspace();
+    const repo = tenantRepo(env.DB, tenantId);
+    await repo.write({ settings: { suppression: ['first@x.example'] }, userId: 'u', now: new Date() });
+    let calls = 0;
+    await repo.updateSettings({
+      userId: 'u', now: new Date(),
+      async change(current) {
+        calls += 1;
+        // The first time round, someone else saves in between this read and the write.
+        if (calls === 1) await repo.write({ settings: { ...current, theme: 'dark' }, userId: 'u', now: new Date() });
+        return { ...current, suppression: [...current.suppression, 'optout@x.example'] };
+      },
+    });
+    expect(calls).toBe(2);
+    expect((await repo.settings()).data).toMatchObject({ theme: 'dark', suppression: ['first@x.example', 'optout@x.example'] });
+  });
+});
+
+describe('a lead with a reply nobody has sorted is on hold in every campaign', () => {
+  /** One sent email to c1 (camp1); c1 is also active in camp2. Then one incoming message in that thread. */
+  async function sentThenIncoming(snippet) {
+    const ws = await workspace();
+    await post(ws.owner, '/api/changes', { ops: [
+      upsert('campaigns', { id: 'camp2', name: 'Second wave', status: 'active', steps }),
+      upsert('contacts', contact('c1', 'Asha Rao', { email: 'asha@acme.example', company: 'Acme Care', ownerId: ws.repId, outreach: { camp1: entry(), camp2: entry() } })),
+    ] });
+    const id = (await post(ws.rep, '/api/mail/messages', draft)).body.message.id;
+    const gmail = fakeGmail();
+    await run(gmail, await dueTime(id));
+    expect((await message(id)).status).toBe('sent');
+    gmail.history = [{ messagesAdded: [{ message: { id: 'in1' } }] }];
+    gmail.incoming.in1 = { id: 'in1', threadId: 't-g1', snippet, labelIds: ['INBOX'], payload: { headers: [{ name: 'From', value: 'Asha <asha@acme.example>' }] } };
+    await run(gmail, new Date(Date.now() + 2 * 86_400_000).toISOString());
+    const reply = await env.DB.prepare('SELECT id FROM mail_replies WHERE contact_id = ?1').bind('c1').first();
+    return { ...ws, replyId: reply.id };
+  }
+  const patchReply = (cookie, id, body) => call('PATCH', `/api/mail/replies/${id}`, { cookie, body }).then(json);
+
+  it('refuses another campaign after "please unsubscribe me" until the reply is sorted', async () => {
+    const { rep, replyId } = await sentThenIncoming('Please unsubscribe me from all of this.');
+    const second = await post(rep, '/api/mail/messages', { ...draft, campaignId: 'camp2' });
+    expect(second.status).toBe(409);
+    expect(second.body).toMatchObject({ error: 'reply_waiting', message: 'This lead has a reply waiting to be sorted. Open it on the Replies tab first.' });
+    const state = (await json(await call('GET', '/api/mail', { cookie: rep }))).body;
+    expect(state.held).toEqual([{ contactId: 'c1', reason: 'reply_waiting' }]);
+
+    // The rep confirms it as asked to stop: the hold stays, now for good.
+    await patchReply(rep, replyId, { category: 'opt_out' });
+    expect((await post(rep, '/api/mail/messages', { ...draft, campaignId: 'camp2' })).body.error).toBe('asked_to_stop');
+    // Opt out marks them do not contact and stops every campaign, so nothing can be approved for them at all.
+    await call('POST', `/api/mail/replies/${replyId}/opt-out`, { cookie: rep });
+    expect((await record('contacts', 'c1')).doNotContact).toBe(true);
+    expect((await post(rep, '/api/mail/messages', { ...draft, campaignId: 'camp2' })).status).toBe(409);
+  });
+
+  it('releases the other campaigns once a rep sorts the reply as something else', async () => {
+    const { rep, replyId } = await sentThenIncoming('Who is this? What is the price?');
+    expect((await post(rep, '/api/mail/messages', { ...draft, campaignId: 'camp2' })).body.error).toBe('reply_waiting');
+    await patchReply(rep, replyId, { category: 'question' });
+    expect((await post(rep, '/api/mail/messages', { ...draft, campaignId: 'camp2' })).status).toBe(201);
+    expect((await json(await call('GET', '/api/mail', { cookie: rep }))).body.held).toEqual([]);
+  });
+
+  it('handling the reply or setting a reminder also releases the lead', async () => {
+    const { rep, replyId } = await sentThenIncoming('Thanks, will look.');
+    await patchReply(rep, replyId, { followUpOn: '2027-01-15' });
+    expect((await json(await call('GET', '/api/mail', { cookie: rep }))).body.held).toEqual([]);
+    await patchReply(rep, replyId, { followUpOn: null });
+    expect((await json(await call('GET', '/api/mail', { cookie: rep }))).body.held).toHaveLength(1);
+    await patchReply(rep, replyId, { status: 'handled' });
+    expect((await json(await call('GET', '/api/mail', { cookie: rep }))).body.held).toEqual([]);
+  });
+
+  it('cancels an email already scheduled in another campaign at the moment of sending', async () => {
+    const { rep, tenantId, repId } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.message.id;
+    // A reply from c2 to some earlier email arrives and nobody has sorted it yet.
+    await env.DB.prepare(`INSERT INTO mail_replies (id, tenant_id, mailbox_id, owner_id, contact_id, campaign_id, mail_message_id, gmail_id, gmail_thread_id, received_at)
+      VALUES ('rep1', ?1, 'mbx1', ?2, 'c2', 'camp-old', 'eml-old', 'g-old', 't-old', '2026-12-01T10:00:00.000Z')`).bind(tenantId, repId).run();
+    const gmail = fakeGmail();
+    await run(gmail, await dueTime(id));
+    expect(gmail.sent).toHaveLength(0);
+    expect(await message(id)).toMatchObject({ status: 'cancelled', error: 'The lead has a reply waiting to be sorted' });
+  });
+});
+
+describe('saving the sending settings', () => {
+  it('writes only the fields that were changed, so a save made at the same moment is not undone', async () => {
+    const { owner, tenantId } = await workspace();
+    const before = await mailSettings(env.DB, tenantId);
+    await call('PATCH', '/api/mail/settings', { cookie: owner, body: { paused: true } });
+    // Another admin's save, computed from the settings as they were before the pause, changes only the address.
+    await saveMailSettings(env.DB, tenantId, { ...before, postalAddress: '2 Side St, Austin, TX 78701' }, new Date(), ['postalAddress']);
+    expect(await mailSettings(env.DB, tenantId)).toMatchObject({ paused: true, postalAddress: '2 Side St, Austin, TX 78701' });
   });
 });

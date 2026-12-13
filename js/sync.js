@@ -179,6 +179,8 @@ export function createSync({
       else if (meta.versions[changeKey(change)] == null) pin(change.id);
     }
     const entry = { op: change.op, collection: change.collection ?? null, id: change.id ?? null, data: change.data ?? null, key: changeKey(change), n: ++counter };
+    // Settings carry the version this device last saw, so the server can tell a stale save (see server/api.js push).
+    if (change.op === 'settings') entry.baseVersion = meta.settingsVersion ?? null;
     if (change.op === 'upsert') {
       entry.baseVersion = meta.versions[entry.key] ?? null;
       // The fields changed since the last save that reached the server. A queued change with no list is a whole
@@ -207,6 +209,10 @@ export function createSync({
       for (const item of result.results) meta.versions[`${item.collection}/${item.id}`] = item.version;
       // The server merged some of these into newer records: fetch the merged copies instead of waiting for the next poll.
       if (result.merged?.length) mergedSincePull = true;
+      // Settings saved exactly as sent: this device now holds that version. Merged (a stale copy, never-contact entries
+      // kept): this device's copy is not what was saved, so fetch it rather than claim the new version.
+      if (result.settingsMerged) mergedSincePull = true;
+      else if (result.settingsVersion != null) meta.settingsVersion = result.settingsVersion;
       const sent = new Map(batch.map((item) => [item.key, item.n]));
       outbox = outbox.filter((item) => sent.get(item.key) !== item.n);
       saveOutbox();
@@ -292,6 +298,7 @@ export function createSync({
       meta.versions[`${item.collection}/${item.id}`] = item.version;
     }
     doc.settings = { ...defaultSettings(), ...(response.settings || {}) };
+    meta.settingsVersion = response.settings ? response.settingsVersion ?? null : null;
     applyOutbox(doc, outbox);
     store.replaceState(doc, { detached: true });
     if (store.persisted) backedByCache = false;
@@ -321,6 +328,8 @@ export function createSync({
       else if (item.collection === 'companies' && pinnedCompany(item.id)) continue;
       else records.push(item);
     }
+    // A settings save still waiting to go keeps the version it was made on, so the server can merge it safely.
+    if (response.settings && !pending.has('settings')) meta.settingsVersion = response.settingsVersion ?? null;
     store.applyRemote({ records, settings: response.settings && !pending.has('settings') ? response.settings : null });
     for (const id of reopen) adopt(id).catch(() => {});
   }

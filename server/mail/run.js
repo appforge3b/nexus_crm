@@ -5,7 +5,7 @@ import { GmailError, accessToken, buildMime, classifyIncoming, inboxHistory, inb
 import { isSuppressed } from './lint.js';
 import { nextSlot } from './schedule.js';
 import { fillReplyBodies, storeReply } from './replies.js';
-import { cancelScheduled, changeLead, lastSent, leadAndCampaign, mailboxRow, messageRow, suppressionList, takenSlots } from './store.js';
+import { cancelScheduled, changeLead, lastSent, leadAndCampaign, mailboxRow, messageRow, replyHold, suppressionList, takenSlots } from './store.js';
 
 /**
  * The sending job, run every few minutes by the nexus-jobs Worker.
@@ -268,6 +268,9 @@ async function blocker(run, message) {
   if (contact.doNotContact) return 'The lead is marked do not contact';
   if (String(contact.email || '').trim().toLowerCase() !== message.to) return 'The lead’s email address changed after approval';
   if (isSuppressed(message.to, await suppressionList(run.db, message.tenantId))) return 'The address is on the never-contact list';
+  // A reply from this lead that nobody has sorted yet holds every campaign, not only the one replied to.
+  const hold = await replyHold(run.db, message.tenantId, message.contactId);
+  if (hold) return hold === 'asked_to_stop' ? 'The lead asked to stop in a reply' : 'The lead has a reply waiting to be sorted';
   const entry = contact.outreach?.[message.campaignId];
   if (!entry || entry.state !== 'active' || entry.step !== message.stepIndex) return 'The lead has moved on from this step';
   return null;

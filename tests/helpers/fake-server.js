@@ -4,6 +4,8 @@ import { ApiError } from '../../js/api.js';
 export function fakeServer({ me = null } = {}) {
   const records = new Map();
   let settings = null;
+  let settingsVersion = 0;
+  let settingsSeq = 0;
   let seq = 0;
   /** Mirrors the server's paged pull: `limit` rows per response and a `next` token until the last page. */
   function paged(mode, rows, url) {
@@ -17,7 +19,10 @@ export function fakeServer({ me = null } = {}) {
         ? rows.filter((item) => !untouched(item))
         : rows.map((item) => (untouched(item) ? { ...item, data: null, deleted: true, evicted: true } : item));
     }
-    const base = { mode, scope, cursor: seq, settings: mode === 'snapshot' ? settings : null, settingsVersion: 0 };
+    // Like server/repo.js: a snapshot always carries the settings, a delta only when they changed since `since`.
+    const since = Number(url.searchParams.get('since'));
+    const withSettings = mode === 'snapshot' || settingsSeq > since;
+    const base = { mode, scope, cursor: seq, settings: withSettings ? settings : null, settingsVersion: withSettings ? settingsVersion : 0 };
     if (!limit) return { ...base, records: rows.map(strip) };
     const start = Number(url.searchParams.get('after')) || 0;
     const end = start + limit;
@@ -34,6 +39,7 @@ export function fakeServer({ me = null } = {}) {
     records,
     get cursor() { return seq; },
     get settings() { return settings; },
+    get settingsVersion() { return settingsVersion; },
     seed(collection, data) {
       seq += 1;
       const key = `${collection}/${data.id}`;
@@ -65,8 +71,20 @@ export function fakeServer({ me = null } = {}) {
         seq += 1;
         const results = [];
         const rejected = [];
+        let settingsMerged = false;
+        let wroteSettings = false;
         for (const op of body.ops) {
-          if (op.op === 'settings') { settings = op.data; continue; }
+          if (op.op === 'settings') {
+            // Like server/api.js: a save on the current version is kept as sent; a stale one keeps the never-contact list.
+            if (settings && op.baseVersion !== settingsVersion) {
+              settingsMerged = true;
+              settings = { ...op.data, suppression: [...new Set([...(settings.suppression || []), ...(op.data.suppression || [])])] };
+            } else settings = op.data;
+            settingsVersion += 1;
+            settingsSeq = seq;
+            wroteSettings = true;
+            continue;
+          }
           if (op.op === 'upsert' && !String(op.data?.name ?? op.data?.title ?? 'x').trim()) {
             rejected.push({ collection: op.collection, id: op.id, op: op.op, message: 'Name is required' });
             continue;
@@ -76,7 +94,7 @@ export function fakeServer({ me = null } = {}) {
           records.set(key, { collection: op.collection, id: op.id, data: op.op === 'delete' ? null : op.data, version, seq, deleted: op.op === 'delete' });
           results.push({ collection: op.collection, id: op.id, version, deleted: op.op === 'delete' });
         }
-        return { cursor: seq, results, rejected, conflicts: [], settingsVersion: null };
+        return { cursor: seq, results, rejected, conflicts: [], settingsVersion: wroteSettings ? settingsVersion : null, settingsMerged };
       }
       if (method === 'POST' && url.pathname === '/api/import') {
         if ([...records.values()].some((r) => !r.deleted)) throw new ApiError(409, 'not_empty', 'Import is only available while the workspace is empty. Clear the data first.');
@@ -84,6 +102,8 @@ export function fakeServer({ me = null } = {}) {
           for (const item of body.document[collection] || []) server.seed(collection, item);
         }
         settings = body.document.settings;
+        settingsVersion += 1;
+        settingsSeq = seq;
         return { cursor: seq, counts: {} };
       }
       if (method === 'POST' && url.pathname === '/api/clear') {

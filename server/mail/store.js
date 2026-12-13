@@ -43,11 +43,19 @@ export async function mailSettings(db, tenantId) {
   }
 }
 
-export async function saveMailSettings(db, tenantId, settings, now) {
+/**
+ * Saves the fields a person changed (`changed`, already merged over the current settings in `settings`). Only those
+ * fields are written, in one statement, so two admins saving different fields at the same moment do not undo each
+ * other (one pausing all sending while another saves the postal address, for example).
+ */
+export async function saveMailSettings(db, tenantId, settings, now, changed = null) {
   const clean = cleanMailSettings(settings);
+  const keys = Array.isArray(changed) ? changed.filter((key) => key in clean) : Object.keys(clean);
+  const patch = Object.fromEntries(keys.map((key) => [key, clean[key]]));
   await db.prepare(`INSERT INTO mail_settings (tenant_id, data, updated_at) VALUES (?1, ?2, ?3)
-    ON CONFLICT (tenant_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`).bind(tenantId, JSON.stringify(clean), iso(now)).run();
-  return clean;
+    ON CONFLICT (tenant_id) DO UPDATE SET data = json_patch(mail_settings.data, ?4), updated_at = excluded.updated_at`)
+    .bind(tenantId, JSON.stringify(clean), iso(now), JSON.stringify(patch)).run();
+  return mailSettings(db, tenantId);
 }
 
 /** The workspace's never-contact list (kept with its other settings). */
@@ -60,6 +68,36 @@ export async function suppressionList(db, tenantId) {
     return [];
   }
 }
+
+/**
+ * A lead whose reply nobody has sorted yet is on hold in every campaign: nothing more is approved or sent to them
+ * until a rep reads it. "Sorted" means the reply was handled, or a rep chose its category, or set a reminder date.
+ * A reply sorted as "Asked to stop" keeps the lead on hold for good (the Opt out button also marks them do not contact).
+ * The automatic category alone never releases or confirms anything: it is only a suggestion.
+ */
+const HELD_BY_REPLY = `((r.status = 'open' AND r.category_source = 'auto' AND r.follow_up_on IS NULL) OR r.category = 'opt_out')`;
+/** Held for good: a person confirmed "Asked to stop" (chose it, or handled the reply with it). */
+const STOPPED = `(r.category = 'opt_out' AND (r.category_source = 'rep' OR r.status = 'handled'))`;
+
+/** Why this lead is on hold because of a reply, or null. 'reply_waiting' or 'asked_to_stop'. */
+export async function replyHold(db, tenantId, contactId) {
+  const row = await db.prepare(`SELECT ${STOPPED} AS stop FROM mail_replies r WHERE r.tenant_id = ?1 AND r.contact_id = ?2 AND ${HELD_BY_REPLY}
+    ORDER BY stop DESC LIMIT 1`).bind(tenantId, contactId).first();
+  if (!row) return null;
+  return row.stop ? 'asked_to_stop' : 'reply_waiting';
+}
+
+/** Every lead in the workspace on hold because of a reply, for the Queue: [{ contactId, reason }]. */
+export async function heldContacts(db, tenantId) {
+  const { results } = await db.prepare(`SELECT r.contact_id, MAX(${STOPPED}) AS stop FROM mail_replies r
+    WHERE r.tenant_id = ?1 AND ${HELD_BY_REPLY} GROUP BY r.contact_id`).bind(tenantId).all();
+  return results.map((row) => ({ contactId: row.contact_id, reason: row.stop ? 'asked_to_stop' : 'reply_waiting' }));
+}
+
+export const HOLD_MESSAGES = {
+  reply_waiting: 'This lead has a reply waiting to be sorted. Open it on the Replies tab first.',
+  asked_to_stop: 'This lead has a reply sorted as asked to stop.',
+};
 
 export async function listMailboxes(db, tenantId) {
   const { results } = await db.prepare('SELECT * FROM mailboxes WHERE tenant_id = ?1 ORDER BY email').bind(tenantId).all();

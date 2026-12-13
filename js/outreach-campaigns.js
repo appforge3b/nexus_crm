@@ -25,12 +25,14 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
   // Sending from NEXUS itself (signed-in workspaces only): the rules, this person's mailbox and the emails waiting to go.
   const mail = { data: null, loading: false, busy: false, error: '', drafts: {} };
   const PENDING = ['scheduled', 'sending'];
+  const MAIL_STALE_MS = 30_000;
 
   async function loadMail() {
     if (!api || mail.loading) return;
     mail.loading = true;
     try {
       mail.data = await api.get('/api/mail');
+      mail.loadedAt = Date.now();
       mail.error = '';
     } catch (error) {
       mail.error = error.message || 'Could not load the sending status';
@@ -131,11 +133,28 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     return queue.find((item) => queueKey(item) === state.currentKey) || queue[0] || null;
   }
 
-  /** Touches due today. A lead whose email for this step is approved and waiting to go is not shown again. */
+  /** Leads on hold because a reply from them has not been sorted yet (or was sorted as asked to stop). From /api/mail. */
+  function heldIds() {
+    return new Set((mail.data?.held || []).map((entry) => entry.contactId));
+  }
+
+  /**
+   * Touches due today. A lead whose email for this step is approved and waiting to go is not shown again, and nor is a
+   * lead on hold because of a reply: the server would refuse its emails until the reply is sorted on the Replies tab.
+   */
   function queueNow() {
     const waiting = pendingKeys();
+    const held = heldIds();
     const due = dueQueue(store.read('contacts'), campaigns(), { userId, today: today() });
-    return waiting.size ? due.filter((item) => !waiting.has(`${item.campaign.id}|${item.contact.id}|${item.stepIndex}`)) : due;
+    return due.filter((item) => !held.has(item.contact.id) && !waiting.has(`${item.campaign.id}|${item.contact.id}|${item.stepIndex}`));
+  }
+
+  /** This person's leads that are due today but on hold because of a reply, so the Queue can say why they are missing. */
+  function heldDue() {
+    const held = heldIds();
+    if (!held.size) return 0;
+    return new Set(dueQueue(store.read('contacts'), campaigns(), { userId, today: today() })
+      .filter((item) => held.has(item.contact.id)).map((item) => item.contact.id)).size;
   }
 
   /**
@@ -460,7 +479,8 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
     },
 
     queueView() {
-      if (api && !mail.data && !mail.loading && !mail.error) loadMail();
+      // Reloaded when older than half a minute too, so a reply sorted on the Replies tab releases its lead here.
+      if (api && !mail.loading && !mail.error && (!mail.data || Date.now() - (mail.loadedAt || 0) > MAIL_STALE_MS)) loadMail();
       const queue = queueNow();
       const item = currentItem(queue);
       const done = touchesToday(store.read('activities'), { userId, today: today() });
@@ -481,7 +501,7 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
             .sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 4),
         };
       }
-      return { queue, current, done, cap, mail: mailView(item), batches: batchViews(queue), lastWin: state.lastWin, why: item ? null : emptyReasons(), anyActive: campaigns().some((campaign) => campaign.status === 'active'), anyCampaign: campaigns().length > 0 };
+      return { queue, current, done, cap, held: heldDue(), mail: mailView(item), batches: batchViews(queue), lastWin: state.lastWin, why: item ? null : emptyReasons(), anyActive: campaigns().some((campaign) => campaign.status === 'active'), anyCampaign: campaigns().length > 0 };
     },
 
     handleAction(action, el) {
