@@ -327,6 +327,8 @@ Leads with no owner appear in everyone's queue, so assign owners before releasin
 #### Replies (business app)
 Replies to emails sent from NEXUS appear here, oldest first. Members see the replies that reached their own mailbox; admins and owners see everyone's. Only the person whose mailbox received a reply can answer it. Read the reply, change its category if needed, and answer it with **Send answer**, set a reminder date, or mark the lead never to be contacted again.
 
+NEXUS reads each connected mailbox every few minutes and matches replies and bounces to the emails it sent by conversation. A paused or disconnected mailbox is not read. When it is resumed or connected again, NEXUS reads what came in meanwhile for the emails that mailbox sent in the last 30 days. A busy inbox can take a few runs to get through. For older emails, look through the inbox yourself and record any reply on the lead.
+
 Until a reply is sorted, its lead is on hold in every campaign: no email can be approved or sent to them, and the reply says so. Choosing a category yourself, answering, setting a reminder or marking the reply handled sorts it. The category NEXUS guesses does not count: it is only a suggestion. A reply sorted as **Asked to stop** keeps the hold for good; **Never contact again** also marks the lead do not contact.
 
 #### Campaigns

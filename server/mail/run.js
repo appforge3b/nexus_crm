@@ -1,7 +1,7 @@
 import { mailIsLive, mailMayGo, stagingSends } from '../app-env.js';
 import { decryptText } from '../crypto.js';
 import { logTouch } from '../../js/campaigns.js';
-import { GmailError, accessToken, buildMime, classifyIncoming, messageSummary, newInboxMessages, profile, sendMessage } from './gmail.js';
+import { GmailError, accessToken, buildMime, classifyIncoming, inboxHistory, inboxSince, messageSummary, profile, sendMessage } from './gmail.js';
 import { isSuppressed } from './lint.js';
 import { nextSlot } from './schedule.js';
 import { fillReplyBodies, storeReply } from './replies.js';
@@ -16,7 +16,24 @@ import { cancelScheduled, changeLead, lastSent, leadAndCampaign, mailboxRow, mes
  */
 
 const SENDS_PER_RUN = 5;
-const INBOX_PER_RUN = 25;
+/**
+ * Reading the inbox, per run. A Worker invocation on the free plan may make about 50 requests, shared with sends
+ * (SENDS_PER_RUN) and reply texts (REPLY_BODIES_PER_RUN). Each mailbox costs 1 token request and 1 or 2 history pages
+ * of up to 500 new inbox messages. A new message in a conversation we did not start costs nothing more: Gmail's history
+ * says which conversation it is in. Each message in one of our conversations costs 1 read, at most INBOX_READS_PER_RUN
+ * reads per run across all mailboxes. What is not read this run stays behind the bookmark and is read on the next one.
+ */
+const INBOX_READS_PER_RUN = 15;
+const HISTORY_PAGES_PER_RUN = 2;
+/**
+ * The catch-up after a gap: when a mailbox has no bookmark or Gmail no longer keeps history back to it (after a
+ * reconnect, a long pause or a job outage). It lists the inbox from a day before the mailbox was last fully read, at
+ * most CATCH_UP_DAYS back, and reads the messages in conversations of emails this mailbox sent in that window.
+ * Cost: 1 profile request, at most 2 list pages of 500 messages, and at most INBOX_READS_PER_RUN reads. One mailbox
+ * per run; it waits for a run where no other mailbox has used the reads yet.
+ */
+const CATCH_UP_DAYS = 30;
+const CATCH_UP_PAGES = 2;
 /**
  * Reply texts fetched per run, across all mailboxes. Each is one Gmail request, and a Worker invocation on the free
  * plan may make about 50; sends need their share. Replies past the budget are stored now and their text fetched later.
@@ -43,12 +60,28 @@ async function disconnect(run, mailbox, reason) {
   await run.db.prepare("UPDATE mailboxes SET status = 'disconnected', pause_reason = ?2 WHERE id = ?1").bind(mailbox.id, reason).run();
 }
 
-/** A reply or a bounce stops the lead's campaign, records what happened, and cancels anything still waiting for them. */
+/**
+ * A reply or a bounce stops the lead's campaign, records what happened, and cancels anything still waiting for them.
+ * The email is marked first so two runs cannot both record it. If stopping the lead fails, the mark is taken off
+ * again, so the next run tries the whole thing again.
+ */
 async function recordIncoming(run, mailbox, message, kind, snippet) {
   const { db, now } = run;
   const column = kind === 'bounce' ? 'bounced_at' : 'reply_at';
-  const marked = await db.prepare(`UPDATE mail_messages SET ${column} = ?2 WHERE id = ?1 AND ${column} IS NULL`).bind(message.id, iso(now)).run();
+  const stamp = iso(now);
+  const marked = await db.prepare(`UPDATE mail_messages SET ${column} = ?2 WHERE id = ?1 AND ${column} IS NULL`).bind(message.id, stamp).run();
   if (!marked.meta.changes) return;
+  try {
+    await stopLead(run, message, kind, snippet);
+  } catch (error) {
+    await db.prepare(`UPDATE mail_messages SET ${column} = NULL WHERE id = ?1 AND ${column} = ?2`).bind(message.id, stamp).run();
+    throw error;
+  }
+  run.summary[kind === 'bounce' ? 'bounces' : 'replies'] += 1;
+}
+
+async function stopLead(run, message, kind, snippet) {
+  const { db, now } = run;
   await cancelScheduled(db, message.tenantId, { contactId: message.contactId, reason: kind === 'bounce' ? 'The address bounced' : 'The lead replied' });
   await changeLead(db, {
     tenantId: message.tenantId, contactId: message.contactId, campaignId: message.campaignId, userId: message.approvedBy, now,
@@ -72,7 +105,6 @@ async function recordIncoming(run, mailbox, message, kind, snippet) {
       };
     },
   });
-  run.summary[kind === 'bounce' ? 'bounces' : 'replies'] += 1;
 }
 
 /** Too many bounces in a week means something is wrong with the list or the mailbox: stop it until a person looks. */
@@ -86,32 +118,146 @@ async function pauseIfBouncing(run, mailbox) {
   }
 }
 
-async function readInbox(run, mailbox) {
-  const { db, now } = run;
-  const token = await tokenFor(run, mailbox);
-  let historyId = mailbox.historyId;
-  let ids = [];
-  if (historyId) {
-    const result = await newInboxMessages(run.fetch, token, historyId);
-    if (result.expired) historyId = null;
-    else ({ historyId, messageIds: ids } = result);
+/** The latest email this mailbox really sent in a Gmail conversation, or null when the conversation is not one of ours. */
+async function ourEmailIn(run, mailbox, threadId) {
+  return messageRow(await run.db.prepare(`SELECT * FROM mail_messages WHERE mailbox_id = ?1 AND gmail_thread_id = ?2 AND status = 'sent'
+    ORDER BY sent_at DESC LIMIT 1`).bind(mailbox.id, threadId).first());
+}
+
+const alreadyStored = async (run, mailbox, gmailId) => Boolean(await run.db.prepare('SELECT 1 FROM mail_replies WHERE tenant_id = ?1 AND gmail_id = ?2')
+  .bind(mailbox.tenantId, gmailId).first());
+
+/**
+ * Reads one new inbox message and records it when it is a reply or a bounce in one of our conversations.
+ * Returns 'done' when it is dealt with (recorded, not ours, or gone from Gmail), 'retry' when it must be read again on
+ * a later run, and 'later' when this run has no reads left. `accept(ours)` may turn down one of our emails.
+ */
+async function readMessage(run, mailbox, token, item, state, accept = () => true) {
+  let ours = null;
+  if (item.threadId) {
+    ours = await ourEmailIn(run, mailbox, item.threadId);
+    if (!ours || !accept(ours)) return 'done';
   }
-  // No bookmark (first run, or Gmail forgot an old one): start from now. Replies in between are found by the rep.
-  if (!historyId) historyId = String((await profile(run.fetch, token)).historyId || '') || null;
-  let bounced = false;
-  for (const id of ids.slice(0, INBOX_PER_RUN)) {
-    const incoming = await messageSummary(run.fetch, token, id);
-    const ours = messageRow(await db.prepare(`SELECT * FROM mail_messages WHERE mailbox_id = ?1 AND gmail_thread_id = ?2 AND status = 'sent'
-      ORDER BY sent_at DESC LIMIT 1`).bind(mailbox.id, incoming.threadId).first());
-    if (!ours) continue;
+  if (await alreadyStored(run, mailbox, item.id)) return 'done';
+  if (run.inboxReads <= 0) return 'later';
+  run.inboxReads -= 1;
+  try {
+    const incoming = await messageSummary(run.fetch, token, item.id);
+    ours ??= await ourEmailIn(run, mailbox, incoming.threadId);
+    if (!ours || !accept(ours)) return 'done';
     const kind = classifyIncoming(incoming, mailbox.email);
     if (kind === 'reply' || kind === 'bounce') await recordIncoming(run, mailbox, ours, kind, incoming.snippet);
     if (kind === 'reply') await storeReply(run, mailbox, ours, incoming, token);
-    bounced = bounced || kind === 'bounce';
+    if (kind === 'bounce') state.bounced = true;
+    return 'done';
+  } catch (error) {
+    if (error instanceof GmailError && error.revoked) throw error;
+    // Gone: deleted or moved between the list and the read. Nothing to record.
+    if (error instanceof GmailError && error.status === 404) return 'done';
+    run.summary.errors.push(`${mailbox.email}: message ${item.id} will be read again: ${String(error?.message || error).slice(0, 160)}`);
+    return 'retry';
+  }
+}
+
+/**
+ * New inbox messages since the mailbox's bookmark (history_id). The bookmark only moves past messages that are dealt
+ * with: a message that failed, or that this run had no reads left for, is read again on the next run, with the ones
+ * after it. last_polled_at is when the mailbox was last read right up to date.
+ */
+async function readInbox(run, mailbox) {
+  const { db, now } = run;
+  const token = await tokenFor(run, mailbox);
+  const state = { bounced: false };
+  if (!mailbox.historyId) await catchUp(run, mailbox, token, state);
+  else {
+    let bookmark = mailbox.historyId;
+    let latest = null;
+    let pageToken = null;
+    let pages = 0;
+    let held = false;
+    let stopped = false;
+    let expired = false;
+    const seen = new Set();
+    do {
+      const page = await inboxHistory(run.fetch, token, mailbox.historyId, pageToken);
+      if (page.expired) {
+        expired = true;
+        break;
+      }
+      latest = page.historyId;
+      for (const record of page.records) {
+        for (const item of record.messages) {
+          if (seen.has(item.id)) continue;
+          seen.add(item.id);
+          const outcome = await readMessage(run, mailbox, token, item, state);
+          if (outcome === 'later') {
+            stopped = true;
+            break;
+          }
+          if (outcome === 'retry') held = true;
+        }
+        if (stopped) break;
+        if (!held && record.id) bookmark = record.id;
+      }
+      pages += 1;
+      pageToken = page.nextPageToken;
+    } while (!stopped && pageToken && pages < HISTORY_PAGES_PER_RUN);
+    if (expired) await catchUp(run, mailbox, token, state);
+    else if (!stopped && !held && !pageToken) {
+      await db.prepare('UPDATE mailboxes SET history_id = ?2, last_polled_at = ?3 WHERE id = ?1').bind(mailbox.id, latest || bookmark, iso(now)).run();
+    } else if (bookmark !== mailbox.historyId) {
+      await db.prepare('UPDATE mailboxes SET history_id = ?2 WHERE id = ?1').bind(mailbox.id, bookmark).run();
+    }
+  }
+  if (state.bounced) await pauseIfBouncing(run, mailbox);
+  await fillReplyBodies(run, mailbox, token);
+}
+
+/**
+ * No bookmark, or Gmail no longer keeps history back to it: read the replies and bounces that came in meanwhile in the
+ * conversations of emails this mailbox sent, then start the bookmark from now. Bounded (see CATCH_UP_DAYS): anything
+ * past the limits is named in the run's errors and left for the rep. A message that fails to read for a passing reason
+ * leaves the bookmark as it was, so the next run does the catch-up again.
+ */
+async function catchUp(run, mailbox, token, state) {
+  const { db, now } = run;
+  if (run.caughtUp || run.inboxReads < INBOX_READS_PER_RUN) {
+    run.summary.errors.push(`${mailbox.email}: catching up after a gap on a later run`);
+    return;
+  }
+  run.caughtUp = true;
+  // Taken first, so a message that arrives while the catch-up runs is read again by the next run, not missed.
+  const historyId = String((await profile(run.fetch, token)).historyId || '') || null;
+  const floor = new Date(now.getTime() - CATCH_UP_DAYS * 86_400_000);
+  const lastRead = Date.parse(mailbox.lastPolledAt || '');
+  const from = Number.isFinite(lastRead) ? new Date(Math.max(lastRead - 86_400_000, floor.getTime())) : floor;
+  // Only emails sent in the window count, and never one already marked bounced.
+  const accept = (ours) => !ours.bouncedAt && Date.parse(ours.sentAt) >= floor.getTime();
+  const sentAny = await db.prepare(`SELECT 1 FROM mail_messages WHERE mailbox_id = ?1 AND status = 'sent' AND gmail_thread_id IS NOT NULL
+    AND sent_at >= ?2 LIMIT 1`).bind(mailbox.id, iso(floor)).first();
+  let held = false;
+  let left = 0;
+  let more = false;
+  if (sentAny) {
+    let pageToken = null;
+    let pages = 0;
+    do {
+      const page = await inboxSince(run.fetch, token, from, pageToken);
+      for (const item of page.messages) {
+        const outcome = await readMessage(run, mailbox, token, item, state, accept);
+        if (outcome === 'later') left += 1;
+        if (outcome === 'retry') held = true;
+      }
+      pages += 1;
+      pageToken = page.nextPageToken;
+    } while (pageToken && pages < CATCH_UP_PAGES);
+    more = Boolean(pageToken);
+  }
+  if (held) return;
+  if (left || more) {
+    run.summary.errors.push(`${mailbox.email}: the catch-up after a gap reached its limit; ${more ? 'older inbox messages' : `${left} inbox messages`} were not checked`);
   }
   await db.prepare('UPDATE mailboxes SET history_id = ?2, last_polled_at = ?3 WHERE id = ?1').bind(mailbox.id, historyId, iso(now)).run();
-  if (bounced) await pauseIfBouncing(run, mailbox);
-  await fillReplyBodies(run, mailbox, token);
 }
 
 /** Why an approved email must not go after all, or null if it still may. Checked at the moment of sending. */
@@ -205,7 +351,7 @@ async function sendOne(run, message, mailbox) {
 export async function runMailJobs(env, { fetch: fetchImpl = globalThis.fetch.bind(globalThis), now = new Date() } = {}) {
   const db = env.DB;
   const run = {
-    db, env, now, fetch: fetchImpl, live: mailIsLive(env), tokens: new Map(), bodyBudget: REPLY_BODIES_PER_RUN,
+    db, env, now, fetch: fetchImpl, live: mailIsLive(env), tokens: new Map(), bodyBudget: REPLY_BODIES_PER_RUN, inboxReads: INBOX_READS_PER_RUN, caughtUp: false,
     summary: {
       sent: 0, dryRun: 0, cancelled: 0, failed: 0, rescheduled: 0, replies: 0, repliesStored: 0, replyBodies: 0, bounces: 0, paused: 0, interrupted: 0, errors: [],
     },
@@ -230,6 +376,8 @@ export async function runMailJobs(env, { fetch: fetchImpl = globalThis.fetch.bin
     const { results: sent } = await db.prepare("SELECT DISTINCT mailbox_id FROM mail_messages WHERE status = 'sent'").all();
     readable = sent.map((row) => mailboxes.get(row.mailbox_id)).filter(Boolean);
   }
+  // The mailbox read up to date longest ago goes first, so one that was cut short or is waiting to catch up gets its turn.
+  readable.sort((a, b) => String(a.lastPolledAt || '').localeCompare(String(b.lastPolledAt || '')));
   for (const mailbox of readable) {
     try {
       await readInbox(run, mailbox);

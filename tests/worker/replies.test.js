@@ -49,7 +49,11 @@ function fakeGmail() {
         gmail.sent.push({ id, mime, threadId: body.threadId || `t-${id}` });
         return Response.json({ id, threadId: body.threadId || `t-${id}` });
       }
-      if (url.startsWith(`${GMAIL_API}/history`)) return Response.json({ historyId: '200', history: gmail.history });
+      if (url.startsWith(`${GMAIL_API}/history`)) {
+        // Like Gmail, each new message in the history says which conversation it is in.
+        const withThread = (message) => ({ ...message, threadId: message.threadId || gmail.incoming[message.id]?.threadId });
+        return Response.json({ historyId: '200', history: gmail.history.map((item) => ({ ...item, messagesAdded: (item.messagesAdded || []).map((added) => ({ message: withThread(added.message) })) })) });
+      }
       if (url === `${GMAIL_API}/profile`) return Response.json({ historyId: '150' });
       const found = /\/messages\/([^?]+)/.exec(url);
       if (found && url.includes('format=full') && gmail.fullStatus[found[1]]) {

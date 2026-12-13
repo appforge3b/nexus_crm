@@ -145,7 +145,7 @@ An email cannot be approved until all of these pass:
 ## 8. Replies and opt-outs
 
 - **Answer the same working day.** A reply is the best signal a mailbox can earn, and a fast answer is how leads turn into meetings.
-- **A reply stops that lead's campaign** automatically, so they do not get the next step while you are talking.
+- **A reply stops that lead's campaign** automatically, so they do not get the next step while you are talking. NEXUS reads each mailbox every few minutes. A paused or disconnected mailbox is not read; once it is resumed or connected again, NEXUS reads the replies and bounces that came in meanwhile for emails it sent in the last 30 days. Anything older has to be checked in the inbox by hand.
 - **A reply nobody has sorted puts the lead on hold in every campaign.** Nothing more can be approved or sent to them, in any campaign, until someone reads the reply and sorts it (chooses its category, answers it, sets a reminder or marks it handled). The category NEXUS guesses does not release the hold. A reply sorted as **Asked to stop** keeps the lead on hold for good. This is why opt-outs worded in ways NEXUS does not recognise still stop all email until a person has read them.
 - **"No", "remove me", "stop", or anything like it:** press **Never contact again**. Do not argue, do not send a last email. This is a legal requirement as well as good practice.
 - **Out-of-office and automatic replies** are not answers. NEXUS ignores the ones that mark themselves as automatic (most mail systems do this), so the campaign carries on. It does not read the text, so one that is not marked is treated as a reply and stops the campaign. NEXUS cannot put a stopped lead back into the same campaign. If you see one in Replies and the person is simply away, change the reply's category to **Not now**, pick a date after today under **Remind me on**, and press **Remind me**. The reply moves to **Coming back later** and returns to your list on that day, when you follow up by hand. The reminder control only shows for the **Not now** category.
@@ -202,5 +202,6 @@ Use the staging site. Emails approved in NEXUS there are really sent only to the
 - [ ] The list was cleaned, and a small first wave is chosen.
 - [ ] The first email and each follow-up were read aloud by someone other than the writer.
 - [ ] A test send on staging arrived in the inbox, and a reply came back into NEXUS.
+- [ ] No mailbox was paused or disconnected for more than 30 days after sending from it. If one was, its inbox was checked by hand for replies and bounces to those older emails.
 - [ ] Someone is named to answer replies each working day.
 - [ ] For a Canadian campaign: counsel has signed off.

@@ -108,12 +108,16 @@ export async function getMailbox(db, tenantId, id) {
   return mailboxRow(await db.prepare('SELECT * FROM mailboxes WHERE tenant_id = ?1 AND id = ?2').bind(tenantId, id).first());
 }
 
-/** Connects a mailbox, or reconnects one this person connected before. Returns null if someone else holds the address. */
+/**
+ * Connects a mailbox, or reconnects one this person connected before. Returns null if someone else holds the address.
+ * A reconnect keeps the old reply bookmark, so replies and bounces that came in while it was disconnected are still
+ * read (by the catch-up in run.js if Gmail no longer keeps history that far back). `historyId` is used only when there is none.
+ */
 export async function connectMailbox(db, { tenantId, userId, email, tokenEnc, historyId, now }) {
   const existing = await db.prepare('SELECT id, user_id FROM mailboxes WHERE tenant_id = ?1 AND email = ?2').bind(tenantId, email).first();
   if (existing && existing.user_id !== userId) return null;
   if (existing) {
-    await db.prepare("UPDATE mailboxes SET token_enc = ?2, history_id = ?3, status = 'active', pause_reason = NULL WHERE id = ?1")
+    await db.prepare("UPDATE mailboxes SET token_enc = ?2, history_id = COALESCE(history_id, ?3), status = 'active', pause_reason = NULL WHERE id = ?1")
       .bind(existing.id, tokenEnc, historyId).run();
     return existing.id;
   }
