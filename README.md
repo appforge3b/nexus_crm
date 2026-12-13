@@ -235,7 +235,13 @@ NEXUS CRM is deployed on Cloudflare Pages across two projects. The business app 
 
 `https://nexus-scrm.pages.dev` is the same production deployment as `scrm.snilld.in`, on the same database. It is not a staging copy.
 
-**Working rule: staging first, then production.** Deploy every change with `npm run deploy:staging`, try it on the staging address (with its migrations), and only then run `npm run deploy:scrm`.
+**Working rule: staging first, then production.** The normal path is GitHub Actions (`.github/workflows/deploy.yml`):
+
+1. **Merge to main.** When the Tests pass, the change is deployed to staging (site, migrations and sending job) and checked there automatically. Migration files merged to main reach the staging database this way, so get them right before merging.
+2. **Test on staging** at https://staging.nexus-scrm.pages.dev.
+3. **Release to production.** Press **Run workflow** on Actions ➔ Deploy. It deploys and checks staging again with the same commit, waits for the owner to approve, records the database's restore point, then migrates and deploys production and checks it.
+
+The [Operator Guide, section 6](docs/OPERATOR_GUIDE.md#6-deploying) has the details, how to restore, and the one-time setup the owner does (two Cloudflare tokens and two GitHub environments). The local commands under [Deployments](#4-deployments) still work and are the fallback.
 
 ### Cloudflare DNS Configuration
 Both instances are managed under the `snilld.in` zone on Cloudflare:
@@ -430,7 +436,9 @@ npm run test:watch     # app tests in watch mode
 ```
 
 ### 4. Deployments
-Deploy directly to Cloudflare Pages using Wrangler:
+The normal path is the GitHub Actions workflow (merge to main for staging, **Run workflow** for production); see the working rule under [Deployment & Environments](#-deployment--environments) and the [Operator Guide, section 6](docs/OPERATOR_GUIDE.md#6-deploying).
+
+The local commands below are the fallback. They deploy whatever is in your checkout, so run them from an up-to-date `main`. Every build now carries the commit it was built from (`<meta name="nexus-build">` in the page and `/version.json`), and `sh scripts/smoke.sh <address> [short commit]` runs the same checks the workflow runs:
 ```bash
 # Deploy the demo (crm.snilld.in): static files only, no Functions
 npm run deploy
