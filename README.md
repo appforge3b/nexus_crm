@@ -421,6 +421,16 @@ infisical run --env=prod -- <command>
 
 The `staging` environment holds staging's own values (its own `COOKIE_SECRET` and `MAILBOX_KEY`, never production's) and `CLOUDFLARE_ACCOUNT_ID` set to the staging Cloudflare account. `npm run staging:push-secrets` copies them to the staging site and job; see [Staging](#staging).
 
+Holding a value in Infisical does not put it on Cloudflare: `infisical run` only hands values to the command it runs. The site and the job read their secrets from Cloudflare at runtime, so each one has to be set there too.
+
+For the mailbox in production, one command copies `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` and `MAILBOX_KEY` from the `prod` environment to the production site (`nexus-scrm`) and the production job (`nexus-jobs`):
+
+```bash
+npm run production:push-secrets
+```
+
+It runs `scripts/push-production-secrets.sh` under Infisical's prod environment. It refuses if a name is missing, or if `CLOUDFLARE_ACCOUNT_ID` is not the account holding the production database. Values go to Wrangler without being printed. The site's other secrets (`COOKIE_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SUPER_ADMIN_EMAILS`) are left alone on purpose: a new `COOKIE_SECRET` signs everyone out, and a wrong Google client stops sign-in. If the job does not exist yet, Wrangler creates an empty one to hold the secrets until the first deploy. Redeploy the site and the job afterwards. Once mailboxes are connected in production, changing `MAILBOX_KEY` means each mailbox has to be connected again.
+
 ---
 
 ## 🛠️ Local Development & Testing

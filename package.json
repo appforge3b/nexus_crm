@@ -24,6 +24,7 @@
     "staging:rewrite-emails": "node scripts/staging-rewrite-emails.mjs",
     "staging:move-db": "node scripts/staging-move-db.mjs",
     "staging:push-secrets": "infisical run --env=staging -- sh scripts/push-staging-secrets.sh",
+    "production:push-secrets": "infisical run --env=prod -- sh scripts/push-production-secrets.sh",
     "test": "vitest run && vitest run --config vitest.workers.config.js",
     "template": "node scripts/make-template.mjs && node scripts/make-template.mjs docs/templates/nexus-sample-data.xlsx --sample",
     "test:app": "vitest run",
