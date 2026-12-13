@@ -42,6 +42,28 @@ export function mergeStale(collection, server, client, fields) {
   return merged;
 }
 
+/**
+ * Workspace settings saved from a stale copy (the sender had not seen the latest save). The sender's settings are kept,
+ * except the never-contact list: every entry the server has stays, whatever the sender's copy says, because a removal
+ * made on a stale copy cannot be told apart from "never saw the addition" (an opt-out added a moment ago, say).
+ * Removing an entry takes a save made on an up-to-date copy. Entries compare as the never-contact check does:
+ * case and a leading "@" do not matter. Pure.
+ */
+export function mergeStaleSettings(server, client) {
+  const serverList = Array.isArray(server?.suppression) ? server.suppression : [];
+  const clientList = Array.isArray(client?.suppression) ? client.suppression : [];
+  const key = (entry) => String(entry ?? '').trim().toLowerCase().replace(/^@/, '');
+  const seen = new Set();
+  const suppression = [];
+  for (const entry of [...serverList, ...clientList]) {
+    const k = key(entry);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    suppression.push(entry);
+  }
+  return { ...client, suppression };
+}
+
 /** A browser's list of changed fields, checked. Returns null when it sent none (older clients, new records). */
 export function cleanFields(value) {
   if (value == null) return null;

@@ -141,7 +141,10 @@ const UPSERT_SETTINGS = `
   INSERT INTO tenant_settings (tenant_id, data, version, seq, updated_at)
   VALUES (?1, ?2, 1, (SELECT seq FROM tenants WHERE id = ?1), ?3)
   ON CONFLICT (tenant_id) DO UPDATE SET
-    data = excluded.data, version = tenant_settings.version + 1, seq = excluded.seq, updated_at = excluded.updated_at`;
+    data = excluded.data, version = tenant_settings.version + 1, seq = excluded.seq, updated_at = excluded.updated_at
+  WHERE ?4 IS NULL OR tenant_settings.version = ?4`;
+// The WHERE above: a settings write may name the version it was computed from (?4). It is then only saved if the
+// settings are still at that version. A first write (no row yet) is always saved; null means "save whatever is there".
 
 /** Serialises a records row without parsing its stored JSON, so large pages stay cheap on the Worker. */
 function rowJson(row) {
@@ -394,12 +397,13 @@ export function tenantRepo(db, tenantId) {
      * Applies upserts, deletes and a settings write as one D1 batch (a single transaction),
      * stamping every row with the same new tenant seq.
      */
-    async write({ rows = [], settings = null, userId, now }) {
+    async write({ rows = [], settings = null, settingsBase = null, userId, now }) {
       const statements = [db.prepare('UPDATE tenants SET seq = seq + 1 WHERE id = ?1').bind(tenantId)];
       for (const chunk of chunkRows(rows)) {
         statements.push(db.prepare(UPSERT_RECORDS).bind(tenantId, iso(now), userId, JSON.stringify(chunk)));
       }
-      if (settings) statements.push(db.prepare(UPSERT_SETTINGS).bind(tenantId, JSON.stringify(settings), iso(now)));
+      const settingsAt = settings ? statements.length : -1;
+      if (settings) statements.push(db.prepare(UPSERT_SETTINGS).bind(tenantId, JSON.stringify(settings), iso(now), settingsBase));
       statements.push(...indexStatements(db, tenantId, { contactIds: idsOf(rows, 'contacts'), activityIds: idsOf(rows, 'activities') }));
       statements.push(db.prepare(`SELECT collection, id, version, deleted FROM records
         WHERE tenant_id = ?1 AND seq = (SELECT seq FROM tenants WHERE id = ?1)`).bind(tenantId));
@@ -411,7 +415,31 @@ export function tenantRepo(db, tenantId) {
         cursor: seq.results[0].seq,
         written: written.results.map((row) => ({ collection: row.collection, id: row.id, version: row.version, deleted: Boolean(row.deleted) })),
         settingsVersion: settingsVersion.results[0]?.version ?? 0,
+        // False when settingsBase no longer matched: someone else saved the settings first and nothing was written.
+        settingsWritten: settingsAt >= 0 ? results[settingsAt].meta.changes > 0 : false,
       };
+    },
+
+    /** The workspace settings as stored, with their version (0 and null data when none were ever saved). */
+    async settings() {
+      const row = await db.prepare('SELECT data, version FROM tenant_settings WHERE tenant_id = ?1').bind(tenantId).first();
+      return { data: row ? JSON.parse(row.data) : null, version: row?.version ?? 0 };
+    },
+
+    /**
+     * Changes the settings on behalf of the server (the opt-out button, for example) without losing a save that
+     * lands at the same moment: `change(current)` returns the new settings or null for no change, and is run again
+     * on the newer settings if someone else saved first. Returns the settings written, or null.
+     */
+    async updateSettings({ change, userId, now }) {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const current = await this.settings();
+        const next = await change(current.data || {});
+        if (!next) return null;
+        const outcome = await this.write({ settings: next, settingsBase: current.version, userId, now });
+        if (outcome.settingsWritten) return next;
+      }
+      throw new Error('The workspace settings kept changing while NEXUS tried to update them');
     },
 
     async clear({ settings, userId, now }) {
@@ -420,7 +448,7 @@ export function tenantRepo(db, tenantId) {
         db.prepare(`UPDATE records SET data = NULL, deleted = 1, version = version + 1,
           seq = (SELECT seq FROM tenants WHERE id = ?1), updated_at = ?2, updated_by = ?3
           WHERE tenant_id = ?1 AND deleted = 0`).bind(tenantId, iso(now), userId),
-        db.prepare(UPSERT_SETTINGS).bind(tenantId, JSON.stringify(settings), iso(now)),
+        db.prepare(UPSERT_SETTINGS).bind(tenantId, JSON.stringify(settings), iso(now), null),
         db.prepare('SELECT seq FROM tenants WHERE id = ?1').bind(tenantId),
         ...clearIndexStatements(db, tenantId),
       ]);
