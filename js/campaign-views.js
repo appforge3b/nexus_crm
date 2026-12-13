@@ -363,7 +363,7 @@ export function renderQueue(view, { tags, now }) {
       <span><strong>${number(done)}</strong> of ${number(cap)} touches done today</span>
       <span class="funnel-bar"><i style="width:${Math.min(100, Math.round((done / cap) * 100))}%"></i></span>
       <span class="muted">${plural(queue.length, 'touch', 'touches')} waiting</span>
-    </div>`;
+    </div>${view.held ? `<p class="queue-held muted" data-queue-held>${plural(view.held, 'lead')} due today ${view.held === 1 ? 'is' : 'are'} on hold until ${view.held === 1 ? 'its reply is' : 'their replies are'} sorted. <button type="button" class="btn ghost sm" data-action="lead-tab" data-id="replies">Open Replies</button></p>` : ''}`;
   if (!current) {
     const empty = !view.anyCampaign
       ? emptyState('outreach', 'Nothing to work yet.', 'Create a campaign and release a wave of leads to fill your queue.', '<button type="button" class="btn primary" data-action="lead-tab" data-id="campaigns">Go to Campaigns</button>')

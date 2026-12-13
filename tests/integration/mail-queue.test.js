@@ -23,7 +23,7 @@ describe('approving campaign emails in the Queue', () => {
   let server;
   let mailState;
 
-  async function boot({ mailbox = true, ready = true, seed = null, settings = {}, live = false, role = 'owner', environment = null, messages = [], approvalMode = null, sendTo = null } = {}) {
+  async function boot({ mailbox = true, ready = true, seed = null, settings = {}, live = false, role = 'owner', environment = null, messages = [], approvalMode = null, sendTo = null, held = [] } = {}) {
     const who = { ...me, tenant: { ...me.tenant, role }, memberships: [{ ...me.memberships[0], role }], ...(environment ? { environment } : {}), ...(sendTo ? { stagingSendTo: sendTo } : {}) };
     server = fakeServer({ me: who });
     server.seed('campaigns', { id: 'camp1', name: '504 wave 1', status: 'active', steps, dailyCap: 50, waveSize: 50, audience: { filter: {} }, ...(approvalMode ? { approvalMode } : {}) });
@@ -33,7 +33,7 @@ describe('approving campaign emails in the Queue', () => {
       server.seed('contacts', lead('ravi', 'Ravi Shah', { ownerId: null }));
     }
     mailState = {
-      ...(sendTo ? { sendTo } : {}), ready, live, settings: { postalAddress: '1 Main St', optOutLine: 'Reply no thanks.', paused: false, scannerUrl: '', ...settings }, messages,
+      ...(sendTo ? { sendTo } : {}), ready, live, settings: { postalAddress: '1 Main St', optOutLine: 'Reply no thanks.', paused: false, scannerUrl: '', ...settings }, messages, held,
       mailboxes: mailbox ? [{ id: 'mbx1', userId: 'usr_puja', email: 'puja@out.example', status: 'active', pauseReason: '', dailyCap: 40, mine: true, capToday: 20, usedToday: 3 }] : [],
     };
     server.routes = {
@@ -241,6 +241,13 @@ describe('approving campaign emails in the Queue', () => {
     expect(text('[data-region="mail-waiting"] [data-goes="no"]')).toBe('approved in test mode: recorded, not sent');
     expect(document.querySelector('[data-action="mail-send-now"]')).toBeNull();
     expect(document.querySelector('[data-region="mail-waiting"] [data-action="mail-cancel"]')).not.toBeNull();
+  });
+
+  it('leaves out a lead whose reply nobody has sorted, and says so with a way to the Replies tab', async () => {
+    await boot({ held: [{ contactId: 'asha', reason: 'reply_waiting' }], seed: (fake) => fake.seed('contacts', lead('asha', 'Asha Rao')) });
+    expect(text('.empty-state strong')).toBe('You are done for today.');
+    expect(text('[data-queue-held]')).toBe('1 lead due today is on hold until its reply is sorted. Open Replies');
+    expect(document.querySelector('[data-queue-held] [data-action="lead-tab"]').dataset.id).toBe('replies');
   });
 
   it('says why the Queue is empty: leads not due yet, emails waiting to send, and work that belongs to others', async () => {

@@ -153,6 +153,38 @@ describe('sync client', () => {
   });
 });
 
+describe('workspace settings in sync', () => {
+  it('sends the settings version it last saw, and fetches the merged copy when its save was stale', async () => {
+    const server = fakeServer();
+    const { sync, store, timers } = boot(server);
+    sync.start();
+    await sync.ready;
+    store.updateSettings({ suppression: ['first@x.example'] });
+    timers.runAll();
+    await settle();
+    const firstSave = server.calls.filter((call) => call.path === '/api/changes').at(-1).body.ops.find((op) => op.op === 'settings');
+    expect(firstSave.baseVersion).toBe(null);
+    expect(server.settingsVersion).toBe(1);
+
+    // A teammate (or the opt-out button) adds an entry this device has not seen.
+    await server.api.post('/api/changes', { ops: [{ op: 'settings', data: { suppression: ['first@x.example', 'optout@x.example'] }, baseVersion: 1 }] });
+    // This device saves something else from its older copy.
+    store.updateSettings({ currency: '€' });
+    timers.runAll();
+    await settle();
+    const staleSave = server.calls.filter((call) => call.path === '/api/changes').at(-1).body.ops.find((op) => op.op === 'settings');
+    expect(staleSave.baseVersion).toBe(1);
+    expect(server.settings.suppression).toEqual(['first@x.example', 'optout@x.example']);
+    // The device pulls the merged settings straight away, so its next save is made on the current copy.
+    expect(store.getSettings().suppression).toEqual(['first@x.example', 'optout@x.example']);
+    store.updateSettings({ currency: '$' });
+    timers.runAll();
+    await settle();
+    const nextSave = server.calls.filter((call) => call.path === '/api/changes').at(-1).body.ops.find((op) => op.op === 'settings');
+    expect(nextSave.baseVersion).toBe(server.settingsVersion - 1);
+  });
+});
+
 describe('api client', () => {
   it('sends JSON with the X-Nexus header on mutations and turns failures into ApiError', async () => {
     const fetch = vi.fn(async (url, init) => {

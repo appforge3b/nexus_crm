@@ -1,5 +1,5 @@
 import { isStaging, sendToLabel } from './app-env.js';
-import { cleanFields, mergeStale } from './merge.js';
+import { cleanFields, mergeStale, mergeStaleSettings } from './merge.js';
 import { HttpError, json, rawJson, readJson } from './http.js';
 import { newId } from './crypto.js';
 import { setSessionTenant } from './session.js';
@@ -215,6 +215,7 @@ function checkOp(op) {
   if (!op || typeof op !== 'object') return 'Change is invalid';
   if (op.op === 'settings') {
     if (!op.data || typeof op.data !== 'object' || Array.isArray(op.data)) return 'Settings must be an object';
+    if (op.baseVersion != null && !Number.isInteger(op.baseVersion)) return 'Settings version is invalid';
     return JSON.stringify(op.data).length > MAX_RECORD_BYTES ? 'Settings are too large' : null;
   }
   if (!COLLECTIONS.includes(op.collection)) return 'Unknown collection';
@@ -257,14 +258,17 @@ export async function push(ctx) {
   const rejected = [];
   const latest = new Map();
   let settings = null;
+  let settingsBase = null;
   for (const op of body.ops) {
     const problem = checkOp(op);
     if (problem) {
       rejected.push({ collection: op?.collection ?? null, id: op?.id ?? null, op: op?.op ?? null, message: problem });
       continue;
     }
-    if (op.op === 'settings') settings = op.data;
-    else latest.set(`${op.collection}/${op.id}`, op.op === 'upsert' ? { ...op, fields: cleanFields(op.fields) } : op);
+    if (op.op === 'settings') {
+      settings = op.data;
+      settingsBase = op.baseVersion ?? null;
+    } else latest.set(`${op.collection}/${op.id}`, op.op === 'upsert' ? { ...op, fields: cleanFields(op.fields) } : op);
   }
 
   const repo = tenantRepo(ctx.db, ctx.auth.tenantId);
@@ -282,8 +286,23 @@ export async function push(ctx) {
   const written = new Map();
   let pending = [...latest.entries()];
   let outcome = null;
+  // Settings are saved as sent only when the sender saw the latest version. A stale save (or one from a browser that
+  // sends no version) is merged so that it never removes a never-contact entry (server/merge.js mergeStaleSettings).
+  // Each settings write names the version it was computed from, and is merged again if someone else saved first.
   let writeSettings = settings;
+  let settingsMerged = false;
   for (let attempt = 0; pending.length || writeSettings; attempt += 1) {
+    let settingsGuard = null;
+    let toWrite = null;
+    if (writeSettings) {
+      const current = await repo.settings();
+      settingsGuard = current.version;
+      if (settingsBase != null && settingsBase === current.version) toWrite = writeSettings;
+      else {
+        toWrite = current.data ? mergeStaleSettings(current.data, writeSettings) : writeSettings;
+        settingsMerged = settingsMerged || Boolean(current.data);
+      }
+    }
     const versions = await repo.versions(pending.map(([key]) => key));
     const stale = pending.filter(([key, op]) => op.op === 'upsert' && versions.has(key) && versions.get(key) !== op.baseVersion
       && (op.baseVersion != null || op.fields));
@@ -304,8 +323,15 @@ export async function push(ctx) {
       rows.push(rowFor(op, data, now.version));
       guarded.set(key, op);
     }
-    outcome = await repo.write({ rows, settings: writeSettings, userId: ctx.auth.user.id, now: ctx.now });
-    writeSettings = null;
+    outcome = await repo.write({ rows, settings: toWrite, settingsBase: settingsGuard, userId: ctx.auth.user.id, now: ctx.now });
+    if (writeSettings && !outcome.settingsWritten) {
+      // Someone saved the settings between our read and our write: merge against theirs next time round.
+      settingsBase = null;
+      if (attempt >= 3) {
+        rejected.push({ collection: null, id: null, op: 'settings', message: 'The settings are being changed by someone else. Try again.' });
+        writeSettings = null;
+      }
+    } else writeSettings = null;
     for (const item of outcome.written) written.set(`${item.collection}/${item.id}`, item);
     for (const [key, op] of guarded) {
       if (!written.has(key)) continue;
@@ -325,6 +351,8 @@ export async function push(ctx) {
     conflicts,
     merged,
     settingsVersion: settings ? outcome.settingsVersion : null,
+    // True when the settings saved are not exactly what was sent (never-contact entries were kept): fetch them again.
+    settingsMerged,
   });
 }
 

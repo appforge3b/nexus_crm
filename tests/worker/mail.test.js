@@ -7,6 +7,8 @@ import { GMAIL_API, TOKEN_URL } from '../../server/mail/gmail.js';
 import { DEFAULT_WINDOW, capFor, zoned } from '../../server/mail/schedule.js';
 import { mailboxRow } from '../../server/mail/store.js';
 import { runMailJobs } from '../../server/mail/run.js';
+import { tenantRepo } from '../../server/repo.js';
+import { connectMailbox, mailSettings, saveMailSettings } from '../../server/mail/store.js';
 import { ORIGIN, addMember, call, claimsFor, contact, cookiesFrom, google, json, signIdToken, tenantWithOwner } from './helpers.js';
 
 beforeEach(() => {
@@ -56,8 +58,12 @@ async function workspace({ mailbox = true, settings = true } = {}) {
 function fakeGmail() {
   const gmail = {
     sent: [], history: [], incoming: {}, tokenStatus: 200, sendStatus: 200,
+    /** Inbox messages a search lists (the catch-up), newest first; history too old to read; read errors by message id. */
+    inbox: [], historyExpired: false, readStatus: {}, searches: [],
     async fetch(input, init = {}) {
       const url = String(input);
+      // Like Gmail, a listed message says which conversation it is in.
+      const withThread = (message) => ({ ...message, threadId: message.threadId || gmail.incoming[message.id]?.threadId });
       if (url === TOKEN_URL) {
         return gmail.tokenStatus === 200 ? Response.json({ access_token: 'access-1' }) : Response.json({ error: gmail.tokenError || 'invalid_grant' }, { status: gmail.tokenStatus });
       }
@@ -69,9 +75,21 @@ function fakeGmail() {
         gmail.sent.push({ id, mime, threadId: body.threadId || `t-${id}` });
         return Response.json({ id, threadId: body.threadId || `t-${id}` });
       }
-      if (url.startsWith(`${GMAIL_API}/history`)) return Response.json({ historyId: '200', history: gmail.history });
+      if (url.startsWith(`${GMAIL_API}/history`)) {
+        if (gmail.historyExpired) return Response.json({ error: { message: 'Requested entity was not found.' } }, { status: 404 });
+        // Records with an id are only returned after the bookmark, as Gmail does.
+        const start = Number(new URL(url).searchParams.get('startHistoryId'));
+        const history = gmail.history.filter((item) => item.id == null || Number(item.id) > start)
+          .map((item) => ({ ...item, messagesAdded: (item.messagesAdded || []).map((added) => ({ message: withThread(added.message) })) }));
+        return Response.json({ historyId: String(Math.max(200, ...gmail.history.map((item) => Number(item.id) || 0))), history });
+      }
       if (url === `${GMAIL_API}/profile`) return Response.json({ historyId: '150', emailAddress: 'puja@out.example' });
+      if (url.startsWith(`${GMAIL_API}/messages?`)) {
+        gmail.searches.push(new URL(url).searchParams.get('q'));
+        return Response.json({ messages: gmail.inbox.map((id) => withThread({ id })) });
+      }
       const found = /\/messages\/([^?]+)/.exec(url);
+      if (found && gmail.readStatus[found[1]]) return Response.json({ error: { message: 'Backend error' } }, { status: gmail.readStatus[found[1]] });
       if (found && gmail.incoming[found[1]]) return Response.json(gmail.incoming[found[1]]);
       return new Response('not found', { status: 404 });
     },
@@ -82,6 +100,11 @@ function fakeGmail() {
 const modeEnv = (mode) => (typeof mode === 'string' ? { MAIL_MODE: mode } : mode);
 const run = (gmail, at, mode = 'live') => runMailJobs({ ...env, ...modeEnv(mode) }, { fetch: gmail.fetch, now: new Date(at) });
 const dueTime = async (id) => new Date(Date.parse((await message(id)).scheduled_for) + 60_000).toISOString();
+/** The same pretend Gmail, noting every URL asked for. */
+const watched = (gmail) => {
+  const calls = [];
+  return { calls, fetch: (input, init) => { calls.push(String(input)); return gmail.fetch(input, init); } };
+};
 
 describe('approving an email', () => {
   it('schedules it for the mailbox of the lead owner with the footer added, once', async () => {
@@ -129,7 +152,9 @@ describe('approving an email', () => {
     expect((await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.error).toBe('suppressed');
     expect((await post(rep, '/api/mail/messages', { ...draft, contactId: 'c4' })).body.error).toBe('not_email');
     await call('PATCH', '/api/mail/settings', { cookie: owner, body: { paused: true } });
-    await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: [] } }] });
+    // Emptying the list is a deliberate save on the current copy of the settings.
+    const { settingsVersion } = (await json(await call('GET', '/api/data', { cookie: owner }))).body;
+    await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: [] }, baseVersion: settingsVersion }] });
     expect((await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.error).toBe('paused');
   });
 
@@ -282,11 +307,7 @@ describe('approving a batch of emails', () => {
 describe('staging sends only to its allow-list', () => {
   // Lead c1 is asha@acme.example (on the list); c2 is ravi@bright.example (not on it).
   const STAGING = { APP_ENV: 'staging', MAIL_MODE: 'dry-run', STAGING_SEND_TO: 'acme.example' };
-  const watched = (gmail) => {
-    const calls = [];
-    return { calls, fetch: (input, init) => { calls.push(String(input)); return gmail.fetch(input, init); } };
-  };
-  const inboxCalls = (calls) => calls.filter((url) => url.startsWith(`${GMAIL_API}/history`) || url === `${GMAIL_API}/profile`).length;
+  const inboxCalls = (calls) => calls.filter((url) => url.startsWith(`${GMAIL_API}/history`) || url === `${GMAIL_API}/profile` || url.startsWith(`${GMAIL_API}/messages?`)).length;
 
   it('really sends to an allowed address and moves the lead on, and records the rest as a test', async () => {
     const { rep, repId } = await workspace();
@@ -766,6 +787,139 @@ describe('going live', () => {
   });
 });
 
+describe('reading replies and bounces', () => {
+  const bookmark = async () => (await env.DB.prepare("SELECT history_id FROM mailboxes WHERE id = 'mbx1'").first()).history_id;
+  const from = (value) => ({ headers: [{ name: 'From', value }] });
+  const replyIn = (id, threadId, sender, snippet = 'Thanks, tell me more') => ({ id, threadId, snippet, labelIds: ['INBOX'], payload: from(sender) });
+
+  /** Emails sent to c1 and c2 (threads t-g1 and t-g2), and the mailbox read up to date once. */
+  async function twoSent() {
+    const { rep, repId, tenantId } = await workspace();
+    const one = (await approve(rep, draft)).body.message.id;
+    const two = (await approve(rep, { ...draft, contactId: 'c2' })).body.message.id;
+    const gmail = fakeGmail();
+    const sentAt = await dueTime(two);
+    await run(gmail, sentAt);
+    expect(gmail.sent).toHaveLength(2);
+    expect(await bookmark()).toBe('200');
+    return { gmail, sentAt, repId, tenantId, threads: { c1: (await message(one)).gmail_thread_id, c2: (await message(two)).gmail_thread_id } };
+  }
+  const later = (at, minutes) => new Date(Date.parse(at) + minutes * 60_000).toISOString();
+
+  it('records a reply that comes after many other new inbox messages', async () => {
+    const { rep } = await workspace();
+    const id = (await approve(rep, draft)).body.message.id;
+    const gmail = fakeGmail();
+    await run(gmail, await dueTime(id));
+    expect((await message(id)).status).toBe('sent');
+    const noise = Array.from({ length: 30 }, (_, i) => `n${i}`);
+    gmail.history = [{ messagesAdded: [...noise, 'in1'].map((mid) => ({ message: { id: mid } })) }];
+    for (const mid of noise) {
+      gmail.incoming[mid] = { id: mid, threadId: `other-${mid}`, labelIds: ['INBOX'], payload: { headers: [{ name: 'From', value: 'news@x.example' }] } };
+    }
+    gmail.incoming.in1 = {
+      id: 'in1', threadId: 't-g1', snippet: 'Please stop', labelIds: ['INBOX'],
+      payload: { headers: [{ name: 'From', value: 'Asha <asha@acme.example>' }] },
+    };
+    const next = new Date(Date.now() + 2 * 86_400_000).toISOString();
+    await run(gmail, next);
+    gmail.history = []; // the next run sees nothing new
+    await run(gmail, new Date(Date.parse(next) + 5 * 60_000).toISOString());
+    expect((await record('contacts', 'c1')).leadStatus).toBe('replied');
+  });
+
+  it('skips a message Gmail says is gone and still records the ones after it', async () => {
+    const { gmail, sentAt, threads } = await twoSent();
+    gmail.history = [{ messagesAdded: [{ message: { id: 'gone', threadId: threads.c1 } }, { message: { id: 'in2' } }] }];
+    gmail.readStatus = { gone: 404 };
+    gmail.incoming.in2 = replyIn('in2', threads.c2, 'Ravi <ravi@bright.example>');
+    expect(await run(gmail, later(sentAt, 5))).toMatchObject({ replies: 1, errors: [] });
+    expect((await record('contacts', 'c2')).leadStatus).toBe('replied');
+    expect(await bookmark()).toBe('200');
+  });
+
+  it('carries on past a message Gmail fails to return, and reads it again next run without moving the bookmark past it', async () => {
+    const { gmail, sentAt, threads } = await twoSent();
+    gmail.history = [
+      { id: '210', messagesAdded: [{ message: { id: 'in1' } }] },
+      { id: '220', messagesAdded: [{ message: { id: 'in2' } }] },
+    ];
+    gmail.incoming.in1 = replyIn('in1', threads.c1, 'Asha <asha@acme.example>');
+    gmail.incoming.in2 = replyIn('in2', threads.c2, 'Ravi <ravi@bright.example>');
+    gmail.readStatus = { in1: 500 };
+    const summary = await run(gmail, later(sentAt, 5));
+    expect(summary).toMatchObject({ replies: 1 });
+    expect(summary.errors.join(' ')).toMatch(/in1 will be read again/);
+    expect((await record('contacts', 'c2')).leadStatus).toBe('replied');
+    expect((await record('contacts', 'c1')).leadStatus).not.toBe('replied');
+    expect(await bookmark()).toBe('200');
+
+    gmail.readStatus = {};
+    expect(await run(gmail, later(sentAt, 10))).toMatchObject({ replies: 1, errors: [] });
+    expect((await record('contacts', 'c1')).leadStatus).toBe('replied');
+    expect(await bookmark()).toBe('220');
+  });
+
+  it('reads at most 15 messages in our conversations a run and leaves the bookmark at the first one not read', async () => {
+    const { gmail, sentAt, threads } = await twoSent();
+    gmail.history = [];
+    for (let index = 0; index < 16; index += 1) {
+      const id = `ooo${index}`;
+      gmail.incoming[id] = { id, threadId: threads.c1, labelIds: ['INBOX'], payload: { headers: [{ name: 'From', value: 'asha@acme.example' }, { name: 'Auto-Submitted', value: 'auto-replied' }] } };
+      gmail.history.push({ id: String(201 + index), messagesAdded: [{ message: { id } }] });
+    }
+    gmail.incoming.in2 = replyIn('in2', threads.c2, 'Ravi <ravi@bright.example>');
+    gmail.history.push({ id: '217', messagesAdded: [{ message: { id: 'in2' } }] });
+    expect(await run(gmail, later(sentAt, 5))).toMatchObject({ replies: 0 });
+    expect(await bookmark()).toBe('215');
+    expect(await run(gmail, later(sentAt, 10))).toMatchObject({ replies: 1 });
+    expect((await record('contacts', 'c2')).leadStatus).toBe('replied');
+    expect(await bookmark()).toBe('217');
+  });
+
+  it('catches up after Gmail forgets the bookmark: replies and bounces in our conversations are recorded', async () => {
+    const { gmail, sentAt, threads } = await twoSent();
+    const lastRead = (await env.DB.prepare("SELECT last_polled_at FROM mailboxes WHERE id = 'mbx1'").first()).last_polled_at;
+    expect(lastRead).toBe(sentAt);
+    gmail.historyExpired = true;
+    gmail.inbox = ['in1', 'news', 'b2'];
+    gmail.incoming.in1 = replyIn('in1', threads.c1, 'Asha <asha@acme.example>', 'Please stop writing');
+    gmail.incoming.news = replyIn('news', 'someone-else', 'news@x.example');
+    gmail.incoming.b2 = { id: 'b2', threadId: threads.c2, labelIds: ['INBOX'], payload: from('Mail Delivery Subsystem <mailer-daemon@googlemail.com>') };
+    const reads = watched(gmail);
+    const at = later(sentAt, 9 * 24 * 60);
+    expect(await run(reads, at)).toMatchObject({ replies: 1, bounces: 1, errors: [] });
+    // From a day before the mailbox was last read, and the unrelated message is never fetched.
+    expect(gmail.searches).toEqual([`after:${Math.floor((Date.parse(lastRead) - 86_400_000) / 1000)}`]);
+    expect(reads.calls.some((url) => url.includes('/messages/news'))).toBe(false);
+    expect((await record('contacts', 'c1')).leadStatus).toBe('replied');
+    expect(await record('contacts', 'c2')).toMatchObject({ doNotContact: true });
+    // The bookmark starts again from now, and the next run reads history as usual.
+    expect(await bookmark()).toBe('150');
+    gmail.historyExpired = false;
+    gmail.history = [];
+    expect(await run(gmail, later(at, 5))).toMatchObject({ replies: 0, bounces: 0, errors: [] });
+    expect(gmail.searches).toHaveLength(1);
+  });
+
+  it('takes the stop off again when stopping the lead fails, so the next run records the reply', async () => {
+    const { gmail, sentAt, threads } = await twoSent();
+    gmail.history = [{ messagesAdded: [{ message: { id: 'in1' } }] }];
+    gmail.incoming.in1 = replyIn('in1', threads.c1, 'Asha <asha@acme.example>');
+    await env.DB.prepare(`CREATE TRIGGER fail_contact_writes BEFORE UPDATE ON records WHEN NEW.collection = 'contacts'
+      BEGIN SELECT RAISE(ABORT, 'contact writes fail'); END`).run();
+    const failed = await run(gmail, later(sentAt, 5));
+    expect(failed).toMatchObject({ replies: 0 });
+    expect(failed.errors.join(' ')).toMatch(/in1 will be read again/);
+    const sent = await env.DB.prepare('SELECT reply_at FROM mail_messages WHERE gmail_thread_id = ?1').bind(threads.c1).first();
+    expect(sent.reply_at).toBeNull();
+
+    await env.DB.prepare('DROP TRIGGER fail_contact_writes').run();
+    expect(await run(gmail, later(sentAt, 10))).toMatchObject({ replies: 1 });
+    expect((await record('contacts', 'c1')).outreach.camp1).toMatchObject({ state: 'stopped', stoppedReason: 'replied' });
+  });
+});
+
 describe('connecting a mailbox', () => {
   it('stores the Google token encrypted, for the signed-in member only', async () => {
     const { rep } = await workspace({ mailbox: false });
@@ -801,5 +955,146 @@ describe('connecting a mailbox', () => {
     const stale = await get(`/auth/mail/callback?code=x&state=wrong`, `${rep}; ${cookiesFrom(start).join('; ')}`);
     expect(stale.headers.get('location')).toContain('mail=expired');
     expect((await call('GET', '/auth/mail/connect')).status).toBe(401);
+  });
+
+  it('keeps the reply bookmark when a mailbox is connected again, so the gap is still read', async () => {
+    const { repId, tenantId } = await workspace();
+    await env.DB.prepare("UPDATE mailboxes SET status = 'disconnected', pause_reason = 'Connect it again' WHERE id = 'mbx1'").run();
+    const id = await connectMailbox(env.DB, { tenantId, userId: repId, email: 'puja@out.example', tokenEnc: 'v1.new', historyId: '4242', now: new Date() });
+    expect(id).toBe('mbx1');
+    expect(await env.DB.prepare("SELECT history_id, status, token_enc FROM mailboxes WHERE id = 'mbx1'").first())
+      .toEqual({ history_id: '100', status: 'active', token_enc: 'v1.new' });
+    // A mailbox with no bookmark yet takes the new one.
+    await env.DB.prepare("UPDATE mailboxes SET history_id = NULL WHERE id = 'mbx1'").run();
+    await connectMailbox(env.DB, { tenantId, userId: repId, email: 'puja@out.example', tokenEnc: 'v1.new', historyId: '4242', now: new Date() });
+    expect((await env.DB.prepare("SELECT history_id FROM mailboxes WHERE id = 'mbx1'").first()).history_id).toBe('4242');
+  });
+});
+
+describe('the never-contact list cannot be lost by a settings save', () => {
+  const settingsOf = async (cookie) => (await json(await call('GET', '/api/data', { cookie }))).body;
+
+  it('keeps every entry when a member saves other settings from an old copy', async () => {
+    const { owner, rep } = await workspace();
+    await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: ['bright.example'] } }] });
+    // The rep's browser saves settings it loaded earlier, without the list and without a version.
+    const saved = await post(rep, '/api/changes', { ops: [{ op: 'settings', data: { someOtherSetting: true } }] });
+    expect(saved.body.settingsMerged).toBe(true);
+    expect((await settingsOf(owner)).settings).toMatchObject({ someOtherSetting: true, suppression: ['bright.example'] });
+    expect((await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.error).toBe('suppressed');
+  });
+
+  it('keeps entries the sender had not seen, and lets a save on the current copy remove one', async () => {
+    const { owner } = await workspace();
+    await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: ['a@x.example'] } }] });
+    const seen = (await settingsOf(owner)).settingsVersion;
+    // Someone else adds an entry; a save made on the copy from before it cannot remove it.
+    await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: ['a@x.example', 'b@x.example'] }, baseVersion: seen }] });
+    const stale = await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: ['A@x.example'] }, baseVersion: seen }] });
+    expect(stale.body.settingsMerged).toBe(true);
+    expect((await settingsOf(owner)).settings.suppression).toEqual(['a@x.example', 'b@x.example']);
+    // A removal made on the current copy is a deliberate one, and is saved as sent.
+    const current = (await settingsOf(owner)).settingsVersion;
+    const removed = await post(owner, '/api/changes', { ops: [{ op: 'settings', data: { suppression: ['b@x.example'] }, baseVersion: current }] });
+    expect(removed.body.settingsMerged).toBe(false);
+    expect(removed.body.settingsVersion).toBe(current + 1);
+    expect((await settingsOf(owner)).settings.suppression).toEqual(['b@x.example']);
+  });
+
+  it('a server-side change to the settings is made again on top of a save that lands at the same moment', async () => {
+    const { tenantId } = await workspace();
+    const repo = tenantRepo(env.DB, tenantId);
+    await repo.write({ settings: { suppression: ['first@x.example'] }, userId: 'u', now: new Date() });
+    let calls = 0;
+    await repo.updateSettings({
+      userId: 'u', now: new Date(),
+      async change(current) {
+        calls += 1;
+        // The first time round, someone else saves in between this read and the write.
+        if (calls === 1) await repo.write({ settings: { ...current, theme: 'dark' }, userId: 'u', now: new Date() });
+        return { ...current, suppression: [...current.suppression, 'optout@x.example'] };
+      },
+    });
+    expect(calls).toBe(2);
+    expect((await repo.settings()).data).toMatchObject({ theme: 'dark', suppression: ['first@x.example', 'optout@x.example'] });
+  });
+});
+
+describe('a lead with a reply nobody has sorted is on hold in every campaign', () => {
+  /** One sent email to c1 (camp1); c1 is also active in camp2. Then one incoming message in that thread. */
+  async function sentThenIncoming(snippet) {
+    const ws = await workspace();
+    await post(ws.owner, '/api/changes', { ops: [
+      upsert('campaigns', { id: 'camp2', name: 'Second wave', status: 'active', steps }),
+      upsert('contacts', contact('c1', 'Asha Rao', { email: 'asha@acme.example', company: 'Acme Care', ownerId: ws.repId, outreach: { camp1: entry(), camp2: entry() } })),
+    ] });
+    const id = (await approve(ws.rep, draft)).body.message.id;
+    const gmail = fakeGmail();
+    await run(gmail, await dueTime(id));
+    expect((await message(id)).status).toBe('sent');
+    gmail.history = [{ messagesAdded: [{ message: { id: 'in1' } }] }];
+    gmail.incoming.in1 = { id: 'in1', threadId: 't-g1', snippet, labelIds: ['INBOX'], payload: { headers: [{ name: 'From', value: 'Asha <asha@acme.example>' }] } };
+    await run(gmail, new Date(Date.now() + 2 * 86_400_000).toISOString());
+    const reply = await env.DB.prepare('SELECT id FROM mail_replies WHERE contact_id = ?1').bind('c1').first();
+    return { ...ws, replyId: reply.id };
+  }
+  const patchReply = (cookie, id, body) => call('PATCH', `/api/mail/replies/${id}`, { cookie, body }).then(json);
+
+  it('refuses another campaign after "please unsubscribe me" until the reply is sorted', async () => {
+    const { rep, replyId } = await sentThenIncoming('Please unsubscribe me from all of this.');
+    const second = await post(rep, '/api/mail/messages', { ...draft, campaignId: 'camp2' });
+    expect(second.status).toBe(409);
+    expect(second.body).toMatchObject({ error: 'reply_waiting', message: 'This lead has a reply waiting to be sorted. Open it on the Replies tab first.' });
+    const state = (await json(await call('GET', '/api/mail', { cookie: rep }))).body;
+    expect(state.held).toEqual([{ contactId: 'c1', reason: 'reply_waiting' }]);
+
+    // The rep confirms it as asked to stop: the hold stays, now for good.
+    await patchReply(rep, replyId, { category: 'opt_out' });
+    expect((await post(rep, '/api/mail/messages', { ...draft, campaignId: 'camp2' })).body.error).toBe('asked_to_stop');
+    // Opt out marks them do not contact and stops every campaign, so nothing can be approved for them at all.
+    await call('POST', `/api/mail/replies/${replyId}/opt-out`, { cookie: rep });
+    expect((await record('contacts', 'c1')).doNotContact).toBe(true);
+    expect((await post(rep, '/api/mail/messages', { ...draft, campaignId: 'camp2' })).status).toBe(409);
+  });
+
+  it('releases the other campaigns once a rep sorts the reply as something else', async () => {
+    const { rep, replyId } = await sentThenIncoming('Who is this? What is the price?');
+    expect((await post(rep, '/api/mail/messages', { ...draft, campaignId: 'camp2' })).body.error).toBe('reply_waiting');
+    await patchReply(rep, replyId, { category: 'question' });
+    expect((await post(rep, '/api/mail/messages', { ...draft, campaignId: 'camp2' })).status).toBe(201);
+    expect((await json(await call('GET', '/api/mail', { cookie: rep }))).body.held).toEqual([]);
+  });
+
+  it('handling the reply or setting a reminder also releases the lead', async () => {
+    const { rep, replyId } = await sentThenIncoming('Thanks, will look.');
+    await patchReply(rep, replyId, { followUpOn: '2027-01-15' });
+    expect((await json(await call('GET', '/api/mail', { cookie: rep }))).body.held).toEqual([]);
+    await patchReply(rep, replyId, { followUpOn: null });
+    expect((await json(await call('GET', '/api/mail', { cookie: rep }))).body.held).toHaveLength(1);
+    await patchReply(rep, replyId, { status: 'handled' });
+    expect((await json(await call('GET', '/api/mail', { cookie: rep }))).body.held).toEqual([]);
+  });
+
+  it('cancels an email already scheduled in another campaign at the moment of sending', async () => {
+    const { rep, tenantId, repId } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.message.id;
+    // A reply from c2 to some earlier email arrives and nobody has sorted it yet.
+    await env.DB.prepare(`INSERT INTO mail_replies (id, tenant_id, mailbox_id, owner_id, contact_id, campaign_id, mail_message_id, gmail_id, gmail_thread_id, received_at)
+      VALUES ('rep1', ?1, 'mbx1', ?2, 'c2', 'camp-old', 'eml-old', 'g-old', 't-old', '2026-12-01T10:00:00.000Z')`).bind(tenantId, repId).run();
+    const gmail = fakeGmail();
+    await run(gmail, await dueTime(id));
+    expect(gmail.sent).toHaveLength(0);
+    expect(await message(id)).toMatchObject({ status: 'cancelled', error: 'The lead has a reply waiting to be sorted' });
+  });
+});
+
+describe('saving the sending settings', () => {
+  it('writes only the fields that were changed, so a save made at the same moment is not undone', async () => {
+    const { owner, tenantId } = await workspace();
+    const before = await mailSettings(env.DB, tenantId);
+    await call('PATCH', '/api/mail/settings', { cookie: owner, body: { paused: true } });
+    // Another admin's save, computed from the settings as they were before the pause, changes only the address.
+    await saveMailSettings(env.DB, tenantId, { ...before, postalAddress: '2 Side St, Austin, TX 78701' }, new Date(), ['postalAddress']);
+    expect(await mailSettings(env.DB, tenantId)).toMatchObject({ paused: true, postalAddress: '2 Side St, Austin, TX 78701' });
   });
 });

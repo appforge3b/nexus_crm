@@ -9,8 +9,8 @@ import { BATCH_LIMIT, approvalModeOf } from '../../js/campaigns.js';
 import { isSuppressed, lintEmail, scannerUrlProblem, withFooter } from './lint.js';
 import { DEFAULT_WINDOW, capFor, nextSlot, zoned } from './schedule.js';
 import {
-  HOLDS_SLOT, cancelScheduled, connectMailbox, getMailbox, getMessage, insertMessage, lastSent, leadAndCampaign, listMailboxes,
-  mailSettings, recentMessages, saveMailSettings, suppressionList, takenSlots,
+  HOLDS_SLOT, HOLD_MESSAGES, cancelScheduled, connectMailbox, getMailbox, getMessage, heldContacts, insertMessage, lastSent, leadAndCampaign,
+  listMailboxes, mailSettings, recentMessages, replyHold, saveMailSettings, suppressionList, takenSlots,
 } from './store.js';
 
 const OAUTH_TTL_MS = 10 * 60 * 1000;
@@ -33,7 +33,9 @@ function publicMessage(message) {
 export async function mailState(ctx) {
   const { db, now } = ctx;
   const tenantId = ctx.auth.tenantId;
-  const [settings, mailboxes, messages] = await Promise.all([mailSettings(db, tenantId), listMailboxes(db, tenantId), recentMessages(db, tenantId, now)]);
+  const [settings, mailboxes, messages, held] = await Promise.all([
+    mailSettings(db, tenantId), listMailboxes(db, tenantId), recentMessages(db, tenantId, now), heldContacts(db, tenantId),
+  ]);
   const today = zoned(now, DEFAULT_WINDOW.timeZone).day;
   const usedToday = new Map();
   for (const message of messages) {
@@ -53,6 +55,8 @@ export async function mailState(ctx) {
     // goesOut: whether this email really goes when its time comes (in production only when live, and only if it was
     // approved while live; on staging, only to the allow-list), so a recorded test send and a real one can be told apart.
     messages: messages.map((message) => ({ ...publicMessage(message), goesOut: approvedMayGo(ctx.env, message.to, message.approvedLive) })),
+    // Leads on hold because of a reply nobody has sorted yet (or one sorted as asked to stop): the Queue leaves them out.
+    held,
   });
 }
 
@@ -61,7 +65,7 @@ export async function updateMailSettings(ctx) {
   const problem = 'scannerUrl' in body ? scannerUrlProblem(body.scannerUrl) : '';
   if (problem) throw new HttpError(400, 'bad_scanner_url', problem);
   const current = await mailSettings(ctx.db, ctx.auth.tenantId);
-  return json({ settings: await saveMailSettings(ctx.db, ctx.auth.tenantId, { ...current, ...body }, ctx.now) });
+  return json({ settings: await saveMailSettings(ctx.db, ctx.auth.tenantId, { ...current, ...body }, ctx.now, Object.keys(body)) });
 }
 
 /** Sends the person to Google to let NEXUS send from, and read replies in, one of their mailboxes. */
@@ -203,6 +207,8 @@ async function approveOne(ctx, item, shared, { batch = false, onlyDay = null } =
   if (contact.doNotContact) return refused(409, 'do_not_contact', 'This lead is marked do not contact');
   const to = String(contact.email || '').trim().toLowerCase();
   if (isSuppressed(to, shared.suppression)) return refused(409, 'suppressed', 'This address is on the never-contact list');
+  const hold = await replyHold(db, tenantId, contact.id);
+  if (hold) return refused(409, hold, HOLD_MESSAGES[hold]);
 
   const { settings } = shared;
   if (settings.paused) return refused(409, 'paused', 'Sending is paused for the whole workspace');

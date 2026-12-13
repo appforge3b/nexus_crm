@@ -90,17 +90,33 @@ export async function sendMessage(fetchImpl, token, { mime, threadId = null }) {
 
 export const profile = (fetchImpl, token) => call(fetchImpl, token, '/profile');
 
-/** New inbox messages since `historyId`. Returns `{ historyId, messageIds, expired }`. */
-export async function newInboxMessages(fetchImpl, token, historyId) {
+/**
+ * One page of new inbox messages since `historyId`, in the order Gmail recorded them. Each history record carries its
+ * own id, which is a safe place to restart from once all its messages are dealt with, and each message its conversation.
+ * Returns `{ records: [{ id, messages: [{ id, threadId }] }], historyId, nextPageToken, expired }`. `expired` means
+ * Gmail no longer keeps history that far back.
+ */
+export async function inboxHistory(fetchImpl, token, historyId, pageToken = null) {
   try {
-    const result = await call(fetchImpl, token, `/history?startHistoryId=${encodeURIComponent(historyId)}&historyTypes=messageAdded&labelId=INBOX&maxResults=100`);
-    const ids = new Set();
-    for (const item of result.history || []) for (const added of item.messagesAdded || []) if (added.message?.id) ids.add(added.message.id);
-    return { historyId: result.historyId || historyId, messageIds: [...ids], expired: false };
+    const result = await call(fetchImpl, token, `/history?startHistoryId=${encodeURIComponent(historyId)}&historyTypes=messageAdded&labelId=INBOX&maxResults=500${
+      pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`);
+    const records = (result.history || []).map((item) => ({
+      id: item.id ? String(item.id) : null,
+      messages: (item.messagesAdded || []).map((added) => added.message).filter((message) => message?.id)
+        .map((message) => ({ id: message.id, threadId: message.threadId || null })),
+    }));
+    return { records, historyId: result.historyId ? String(result.historyId) : historyId, nextPageToken: result.nextPageToken || null, expired: false };
   } catch (error) {
-    if (error.status === 404) return { historyId: null, messageIds: [], expired: true };
+    if (error.status === 404) return { records: [], historyId: null, nextPageToken: null, expired: true };
     throw error;
   }
+}
+
+/** One page of inbox messages received after `after` (a Date), newest first: `{ messages: [{ id, threadId }], nextPageToken }`. */
+export async function inboxSince(fetchImpl, token, after, pageToken = null) {
+  const query = encodeURIComponent(`after:${Math.floor(after.getTime() / 1000)}`);
+  const result = await call(fetchImpl, token, `/messages?labelIds=INBOX&maxResults=500&q=${query}${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`);
+  return { messages: (result.messages || []).filter((message) => message?.id).map((message) => ({ id: message.id, threadId: message.threadId || null })), nextPageToken: result.nextPageToken || null };
 }
 
 /** The thread and the few headers needed to tell a reply from a bounce or an out-of-office note. */

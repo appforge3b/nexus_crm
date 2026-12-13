@@ -313,14 +313,15 @@ export async function optOutReply(ctx) {
   await cancelScheduled(db, tenantId, { contactId: reply.contactId, reason: 'The lead asked not to be contacted' });
 
   const addresses = [reply.fromEmail, String(changed?.email || '').trim().toLowerCase()].filter(Boolean);
-  const row = await db.prepare('SELECT data FROM tenant_settings WHERE tenant_id = ?1').bind(tenantId).first();
-  let settings = {};
-  try { settings = row ? JSON.parse(row.data) || {} : {}; } catch { settings = {}; }
-  const list = Array.isArray(settings.suppression) ? settings.suppression : [];
-  const missing = [...new Set(addresses)].filter((address) => !isSuppressed(address, list));
-  if (missing.length) {
-    await tenantRepo(db, tenantId).write({ settings: { ...settings, suppression: [...list, ...missing] }, userId: ctx.auth.user.id, now });
-  }
+  // Added with a version check, so a settings save landing at the same moment cannot drop the new entry (or be lost).
+  await tenantRepo(db, tenantId).updateSettings({
+    userId: ctx.auth.user.id, now,
+    change(settings) {
+      const list = Array.isArray(settings.suppression) ? settings.suppression : [];
+      const missing = [...new Set(addresses)].filter((address) => !isSuppressed(address, list));
+      return missing.length ? { ...settings, suppression: [...list, ...missing] } : null;
+    },
+  });
   await db.prepare(`UPDATE mail_replies SET category = 'opt_out', status = 'handled', handled_by = ?2, handled_at = ?3, handled_how = 'opt_out'
     WHERE id = ?1`).bind(reply.id, ctx.auth.user.id, iso(now)).run();
   return json({ reply: await viewOf(ctx, reply.id) });
