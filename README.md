@@ -304,24 +304,12 @@ npm run db:migrate:staging    # check, then apply migrations to nexus-scrm-stagi
    ```bash
    CLOUDFLARE_ACCOUNT_ID=<staging account id> npx wrangler pages project create nexus-scrm-staging --production-branch main
    ```
-3. **Set the site's secrets for the preview environment.** Staging is the branch `staging`, so its secrets go in `--env preview`:
+3. **Set the secrets from Infisical.** Staging's values live in Infisical's `staging` environment, together with `CLOUDFLARE_ACCOUNT_ID` (the staging account's id). One command copies them to the site (`nexus-scrm-staging`, preview environment, because staging is the branch `staging`) and to the job (`nexus-jobs-staging`):
    ```bash
-   npx wrangler pages secret put GOOGLE_CLIENT_ID --project-name nexus-scrm-staging --env preview
-   npx wrangler pages secret put GOOGLE_CLIENT_SECRET --project-name nexus-scrm-staging --env preview
-   npx wrangler pages secret put COOKIE_SECRET --project-name nexus-scrm-staging --env preview
-   npx wrangler pages secret put SUPER_ADMIN_EMAILS --project-name nexus-scrm-staging --env preview
-   npx wrangler pages secret put GMAIL_CLIENT_ID --project-name nexus-scrm-staging --env preview
-   npx wrangler pages secret put GMAIL_CLIENT_SECRET --project-name nexus-scrm-staging --env preview
-   npx wrangler pages secret put MAILBOX_KEY --project-name nexus-scrm-staging --env preview
+   npm run staging:push-secrets
    ```
-   (Each with `CLOUDFLARE_ACCOUNT_ID=<staging account id>` in front, as above.)
-4. **Set the job's secrets** on `nexus-jobs-staging` (the same values as step 3):
-   ```bash
-   npx wrangler secret put MAILBOX_KEY --config jobs/wrangler.toml --env staging
-   npx wrangler secret put GMAIL_CLIENT_ID --config jobs/wrangler.toml --env staging
-   npx wrangler secret put GMAIL_CLIENT_SECRET --config jobs/wrangler.toml --env staging
-   ```
-   If Wrangler says the Worker does not exist yet, run `npm run deploy:jobs:staging` first and then set the secrets.
+   It runs `scripts/push-staging-secrets.sh` under Infisical's staging environment. It refuses if a name is missing, or if the account is not the one holding the staging database. It passes each value to Wrangler without printing it, and can be run again after a value changes in Infisical. The site gets `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `COOKIE_SECRET`, `SUPER_ADMIN_EMAILS`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` and `MAILBOX_KEY`; the job gets `MAILBOX_KEY`, `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET`. If the job does not exist yet, Wrangler creates an empty one to hold them until the first deploy.
+4. **Redeploy after a secret changes**, so the site and the job pick it up (step 7).
 5. **Use a different `COOKIE_SECRET` and `MAILBOX_KEY` from production** (for example `openssl rand -base64 48` for each). `COOKIE_SECRET` signs the sign-in cookies, so a separate one means a staging session can never be accepted by production. `MAILBOX_KEY` encrypts the mailbox tokens, so a separate one means tokens stored in staging cannot be read with the production key, and a key leaked from staging does not open production's mailboxes.
 6. **Add the redirect URIs in Google Cloud.** On the sign-in OAuth client: `https://staging.nexus-scrm-staging.pages.dev/auth/callback`. On the Gmail OAuth client: `https://staging.nexus-scrm-staging.pages.dev/auth/mail/callback`.
 7. **Deploy:**
@@ -348,7 +336,7 @@ Staging was first set up (11 Dec 2026) as the branch `staging` of the production
    npm run staging:move-db -- --from <production account id> --to <staging account id> --apply
    ```
    It reads only the old staging database (it refuses any other, production's above all) and writes only to the new one, which must have no rows yet. It copies every table, rebuilds lead search, and compares the row counts at the end. D1's own export cannot be used: it does not support databases with a search table.
-5. **Do steps 3 to 7 of the one-time setup.** For `MAILBOX_KEY`, reuse the old staging value if you have it: connected mailboxes then keep working. With a new value, each mailbox shows that it must be connected again.
+5. **Do steps 3 to 7 of the one-time setup.** Keep Infisical's staging `MAILBOX_KEY` as it was (the old staging value), so the copied mailbox keeps working. With a new value, each mailbox shows that it must be connected again.
 6. **Check staging** at https://staging.nexus-scrm-staging.pages.dev: sign in, the leads and their search, the campaigns and the mailboxes. Then run the [end-to-end test on staging](docs/OPERATOR_GUIDE.md#end-to-end-test-on-staging).
 7. **Afterwards, clear the old staging out of the production account** (the owner's call, once the new staging is checked): delete the database `nexus-scrm-staging` there (`CLOUDFLARE_ACCOUNT_ID=<production account id> npx wrangler d1 delete nexus-scrm-staging`), the `nexus-scrm` project's preview secrets (`npx wrangler pages secret delete <NAME> --project-name nexus-scrm --env preview`, same account), and the old staging deployments of `nexus-scrm` in the dashboard. Remove the old redirect URIs from both Google OAuth clients.
 
@@ -430,6 +418,8 @@ Local commands can fetch secrets and execute with:
 ```bash
 infisical run --env=prod -- <command>
 ```
+
+The `staging` environment holds staging's own values (its own `COOKIE_SECRET` and `MAILBOX_KEY`, never production's) and `CLOUDFLARE_ACCOUNT_ID` set to the staging Cloudflare account. `npm run staging:push-secrets` copies them to the staging site and job; see [Staging](#staging).
 
 ---
 
