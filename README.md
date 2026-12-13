@@ -259,7 +259,7 @@ Both instances are managed under the `snilld.in` zone on Cloudflare:
    npx wrangler pages secret put SUPER_ADMIN_EMAILS --project-name nexus-scrm   # comma-separated Google account emails
    ```
    Never set `DEV_LOGIN` in production. It is also ignored on any host other than `localhost`.
-4. **Deploy** with `npm run deploy:scrm`. It builds `dist/`, applies any new D1 migrations remotely, and deploys `dist/` with the Functions in `functions/`.
+4. **Deploy** with `npm run deploy:scrm`. It first runs `npm run check:production` (see [Test mode and going live](#test-mode-and-going-live)), then builds `dist/`, applies any new D1 migrations remotely, and deploys `dist/` with the Functions in `functions/`.
 
 ### Staging
 
@@ -269,6 +269,7 @@ Staging is a second copy of the business app: the same Pages project deployed to
   - **What matches.** A listed domain matches every address on it, plus-addresses included (`name+lead0042@getnext.website`), but not its subdomains unless those are listed too. A listed full address matches itself and its plus-addresses. Case does not matter.
   - **What never matches.** An empty or missing list sends nothing. A wildcard (`*`), an empty entry, a bare top-level domain (`com`) and a whole free mail domain (`gmail.com`, `outlook.com`, `yahoo.com` and the like) are ignored at send time, and `npm run check:staging` refuses them before a deploy. A single full address at a free mail service is allowed (`test.nexus2027@gmail.com`): it matches only that address and its plus-addresses, compared exactly, with no Gmail dot or `googlemail.com` aliases. `STAGING_SEND_TO` in a production block is refused by the check, and ignored by production even if it got there.
   - **Unchanged.** Every check at sending time still applies to a real staging send: do not contact, the never-contact list, a paused campaign, workspace or mailbox, the daily cap and the footer. A real send moves the lead on and keeps the Gmail ids, as in production. The job reads a mailbox's replies only once it has really sent something, so test sends never start inbox reads.
+  - **The warm-up on staging.** A real send to an allowed address starts that mailbox's warm-up on staging, as a first real send does in production. A recorded test send does not. Staging has its own database, so this never changes a production mailbox.
   - **Who may do what** still treats staging as test mode: the person who approved an email (or an admin) can press **Run now**.
 - **It says so on every page.** `/api/me` returns `environment: "staging"` and `stagingSendTo` there. The app shows a banner above everything ("Staging: test data. Email is only really sent to getnext.website addresses."; "Staging: test data, nothing is sent" when the list is empty) and puts "Staging" in the tab title. The Queue marks each waiting email "will really be sent" or "test only, not sent", and the **Recently gone** list says "sent" or "recorded as a test, not sent". Production does not return the fields and shows no banner.
 - **Changing the list.** Edit `STAGING_SEND_TO` in **both** `wrangler.toml` (`[env.preview.vars]`) and `jobs/wrangler.toml` (`[env.staging.vars]`), comma-separated, the same in both. Run `npm run check:staging`, then redeploy **both** the site (`npm run deploy:staging`) and the job (`npm run deploy:jobs:staging`): the site decides what the screen says, the job decides what is sent.
@@ -323,8 +324,10 @@ Email steps of a campaign can be sent by NEXUS itself, from each person's own Go
 **How it works**
 - In the Queue, the person who owns a lead reads and edits the email, then clicks **Approve and schedule**. Nothing is sent without that click.
 - The server checks the text (plain text, one link at most, no unfilled `{fields}`, none of the words we never promise), adds the opt-out line and postal address, and gives the email the mailbox's next free time: weekdays, 8am to 1pm Eastern, spread across the window.
-- Each mailbox has a daily cap (40 at most). A newly connected mailbox starts at 10 a day and grows by 10 each week.
+- Each mailbox has a daily cap (40 at most). A mailbox starts at 10 a day and grows by 10 each week, counted from its first real send (`mailboxes.first_sent_at`, migration `0009_mail_go_live.sql`). Test sends do not start it, so a mailbox connected weeks before sending went live still starts at 10.
 - A scheduled job (`jobs/worker.js`, the `nexus-jobs` Worker) runs every five minutes. It reads replies and bounces first, then sends what is due. Each email is checked again at that moment: do-not-contact, the never-contact list, a paused campaign or a lead that has moved on all cancel it.
+- In production an email goes only if sending was already live when it was approved (`mail_messages.approved_live`, migration `0009_mail_go_live.sql`). An email approved in test mode is recorded as a test send at its time, even after `MAIL_MODE` becomes `"live"`, and **Send now** refuses it. Staging ignores this and keeps its allow-list.
+- A setup fault stops a run of the job before it claims any email: a `MAILBOX_KEY` that reads none of the saved mailbox tokens, `GMAIL_CLIENT_ID` or `GMAIL_CLIENT_SECRET` missing while sending can really happen, or Google refusing those client settings (`invalid_client`). No mailbox and no email is changed, and the run's log line (`"job": "mail"`) says what is wrong in `stopped`. Only Google refusing a mailbox (`invalid_grant`, or 401 from Gmail) disconnects it. If one token alone cannot be read while others can, that mailbox is paused with "NEXUS could not read the saved Google access for this mailbox. Connect it again."
 - A reply stops the lead's campaign and marks the lead as replied. A bounce marks the lead do not contact. A mailbox with repeated bounces pauses itself.
 - Admins can pause all sending from the Queue.
 - **What we saw on their site.** On email steps the Queue offers one plain sentence per finding in the lead's imported `Site signals` field (`js/findings.js`: overlay widget, PDF forms, unlabelled fields, images without a text description, missing page language). A rep can add one only after ticking that they checked the site today. Approving records the findings still in the text in `mail_messages.findings` (migration `0008_mail_findings.sql`).
@@ -335,18 +338,27 @@ Email steps of a campaign can be sent by NEXUS itself, from each person's own Go
 2. Set these secrets on the Pages project **and** on the jobs Worker (same values on both):
    - `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`: the OAuth client above.
    - `MAILBOX_KEY`: a long random string. It encrypts the mailbox tokens in the database; if it is lost, every mailbox must be connected again.
-3. Apply migrations `0006_mail.sql`, `0007_mail_replies.sql` and `0008_mail_findings.sql` (done by `npm run deploy:scrm`).
+3. Apply migrations `0006_mail.sql`, `0007_mail_replies.sql`, `0008_mail_findings.sql` and `0009_mail_go_live.sql` (done by `npm run deploy:scrm`).
 4. Deploy the job: `npm run deploy:jobs`. Cron triggers need the Workers Paid plan to have enough run time.
 5. Each person connects their mailbox from the Queue (**Connect a mailbox**), and an admin enters the business postal address there.
 
 **Replies.** Every reply to a campaign email is kept (table `mail_replies`, migration `0007_mail_replies.sql`) and shown on **Outreach → Replies**, oldest first, to the person whose mailbox received it; admins see everyone's.
 - The job stores a reply as soon as it sees it and fetches its text (`text/plain`, or the HTML part as text, with the quoted original trimmed) within a budget of 10 per run; the rest follow on later runs, showing the Gmail preview meanwhile.
 - `server/mail/triage.js` sorts each reply with plain word rules (no AI): interested, question, not now, not interested, wrong person, asked to stop, other. Anything ambiguous is "other". The rep can change it, and "asked to stop" changes nothing until the rep presses **Never contact again**, which marks the lead do not contact, adds the address to the never-contact list and cancels anything waiting.
-- **Send answer** replies at once in the same Gmail conversation from the mailbox that received it. It passes the same word, plain-text and one-link checks, gets no opt-out footer, and is not limited by the sending window or the daily cap. In test mode it is recorded and not sent.
+- **Send answer** replies at once in the same Gmail conversation from the mailbox that received it. It passes the same word, plain-text and one-link checks, gets no opt-out footer, and is not limited by the sending window or the daily cap. In test mode it is recorded and not sent, and the reply stays open: a test answer does not count as answered, so the real answer can still be sent later. Only a really sent answer closes the reply and locks it.
 - **Remind me on** hides a "not now" reply until a date. Routes: `GET /api/mail/replies` (`?status=handled` for history), `PATCH /api/mail/replies/:id`, `POST /api/mail/replies/:id/answer`, `POST /api/mail/replies/:id/opt-out`.
-- Replies are only collected while `MAIL_MODE` is `"live"` for the jobs Worker, because in test mode nothing is sent for anyone to reply to. **Send answer** runs in the web app, so it also needs `MAIL_MODE = "live"` set on the Pages project (the same variable makes the Queue stop showing test mode); without it answers are recorded and not sent.
+- Replies are only collected while `MAIL_MODE` is `"live"` for the jobs Worker, because in test mode nothing is sent for anyone to reply to. **Send answer** runs in the web app, so it also needs `MAIL_MODE = "live"` on the Pages project, set in the root `wrangler.toml` `[vars]` (the same variable makes the Queue stop showing test mode); without it answers are recorded and not sent.
 
-**Test mode.** The job only records what it would have sent unless `MAIL_MODE` is `"live"` in `jobs/wrangler.toml`. Leave it in test mode until a send to your own addresses has been checked end to end.
+### Test mode and going live
+
+The job only records what it would have sent unless `MAIL_MODE` is `"live"`. Production sets it in two places, and both must agree: the root `wrangler.toml` `[vars]` (the site: answers to replies, and what the screen says) and `jobs/wrangler.toml` `[vars]` (the job: campaign emails). Both say `"dry-run"` today. `npm run check:production` refuses `deploy:scrm` and `deploy:jobs` when the two differ, when either is missing, or when either is not `"live"` or `"dry-run"`. Leave both in test mode until a send to your own addresses has been checked end to end on staging.
+
+To go live:
+1. Apply the migrations, including `0009_mail_go_live.sql`: `npx wrangler d1 migrations apply nexus-scrm --remote` (also done by `npm run deploy:scrm`). Without it nothing approved is ever really sent, and each live run says the migration is missing.
+2. Check the job's secrets: the same `MAILBOX_KEY` as the site, and `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET`. If one is wrong or missing, each run stops and says so in `stopped` in its log line, and changes nothing.
+3. Decide what to do with emails still waiting from test mode. They will not be sent for real: each is recorded as a test send at its time. To send one for real, cancel it in the Queue and approve it again after the switch.
+4. Set `MAIL_MODE = "live"` in both files, run `npm run check:production`, then deploy both: `npm run deploy:scrm` and `npm run deploy:jobs`.
+5. Expect 10 emails a day per mailbox in the first week after each mailbox's first real send, then 20, 30 and 40.
 
 ---
 
@@ -423,8 +435,14 @@ Deploy directly to Cloudflare Pages using Wrangler:
 # Deploy the demo (crm.snilld.in): static files only, no Functions
 npm run deploy
 
-# Deploy the business app (scrm.snilld.in): applies D1 migrations, then deploys with Functions
+# Deploy the business app (scrm.snilld.in): checks MAIL_MODE, applies D1 migrations, then deploys with Functions
 npm run deploy:scrm
+
+# Deploy the production sending job (nexus-jobs): checks MAIL_MODE first
+npm run deploy:jobs
+
+# The production check on its own: the site and the job must set the same MAIL_MODE
+npm run check:production
 
 # Deploy to staging first (staging.nexus-scrm.pages.dev, its own database, emails only the STAGING_SEND_TO test addresses)
 npm run deploy:staging

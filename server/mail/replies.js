@@ -4,7 +4,7 @@ import { decryptText, newId } from '../crypto.js';
 import { tenantRepo } from '../repo.js';
 import { doNotContactPatch } from '../../js/campaigns.js';
 import { parseAddress, replyText } from './body.js';
-import { GmailError, accessToken, buildMime, fullMessage, sendMessage } from './gmail.js';
+import { GmailError, accessToken, buildMime, fullMessage, mailClient, sendMessage } from './gmail.js';
 import { isSuppressed, lintEmail } from './lint.js';
 import { cancelScheduled, changeLead, getMailbox, leadAndCampaign, mailSettings, suppressionList } from './store.js';
 import { REPLY_CATEGORIES, triageReply } from './triage.js';
@@ -204,7 +204,8 @@ export async function updateReply(ctx) {
 /**
  * Answers a reply now, in the same Gmail conversation, from the mailbox that received it. A conversation the lead
  * started is not cold email: it skips the sending window and the daily cap and carries no opt-out footer, but the
- * same words are never allowed. Outside live mode it is recorded and not sent.
+ * same words are never allowed. Outside live mode it is recorded and not sent: such a test answer leaves the reply
+ * open and unlocked, so the real answer can still be sent later (answer_status 'dry_run' is not "answered").
  */
 export async function answerReply(ctx) {
   const { db, now, env } = ctx;
@@ -215,7 +216,8 @@ export async function answerReply(ctx) {
   if (reply.ownerId !== ctx.auth.user.id) {
     throw new HttpError(403, 'not_mailbox_owner', 'Only the person whose mailbox received this reply can answer it. Ask them to send the answer.');
   }
-  if (reply.answerStatus) throw new HttpError(409, 'already_answered', 'This reply has already been answered');
+  const tested = reply.answerStatus === 'dry_run';
+  if (reply.answerStatus && !tested) throw new HttpError(409, 'already_answered', 'This reply has already been answered');
   const mailbox = await getMailbox(db, ctx.auth.tenantId, reply.mailboxId);
   if (!mailbox || !mailbox.hasToken || mailbox.status === 'disconnected') {
     throw new HttpError(409, 'mailbox_disconnected', 'The mailbox that received this reply is disconnected. Connect it again from the Queue first.');
@@ -230,18 +232,26 @@ export async function answerReply(ctx) {
   const problems = lintEmail({ subject, body: text, to: reply.fromEmail, footer: false });
   if (problems.length) return json({ error: 'needs_changes', message: 'This answer cannot be sent yet.', problems }, { status: 422 });
 
-  // Claim the reply first, so a double click or two tabs can never send two answers.
-  const claimed = await db.prepare("UPDATE mail_replies SET answer_status = 'sending' WHERE id = ?1 AND answer_status IS NULL").bind(reply.id).run();
-  if (!claimed.meta.changes) throw new HttpError(409, 'already_answered', 'This reply has already been answered');
-
   // Live in production; on staging only when the person who wrote in is on the allow-list.
   const live = mailMayGo(env, reply.fromEmail);
+  const client = mailClient(env);
+  if (live && (!env.MAILBOX_KEY || !client.id || !client.secret)) {
+    throw new HttpError(503, 'not_configured', 'Sending is not set up on the server (MAILBOX_KEY or the Gmail client settings are missing). Nothing was sent. Tell an admin.');
+  }
+
+  // Claim the reply first, so a double click or two tabs can never send two answers. A test answer does not lock it.
+  const claimed = await db.prepare("UPDATE mail_replies SET answer_status = 'sending' WHERE id = ?1 AND (answer_status IS NULL OR answer_status = 'dry_run')")
+    .bind(reply.id).run();
+  if (!claimed.meta.changes) throw new HttpError(409, 'already_answered', 'This reply has already been answered');
+
   let gmailId = null;
   if (live) {
     try {
       const row = await db.prepare('SELECT token_enc FROM mailboxes WHERE id = ?1').bind(mailbox.id).first();
-      const refresh = row?.token_enc ? await decryptText(env.MAILBOX_KEY, row.token_enc) : null;
-      if (!refresh) throw new GmailError(401, 'The mailbox is not connected', { revoked: true });
+      if (!row?.token_enc) throw new GmailError(401, 'The mailbox is not connected', { revoked: true });
+      const refresh = await decryptText(env.MAILBOX_KEY, row.token_enc);
+      // Most likely the site's MAILBOX_KEY is not the one the token was saved with: a setup fault, not Google refusing.
+      if (!refresh) throw new HttpError(503, 'mailbox_key', 'The saved Google access for this mailbox could not be read. Nothing was sent. Tell an admin to check MAILBOX_KEY.');
       const token = await accessToken(ctx.fetch, env, refresh);
       const user = await db.prepare('SELECT name FROM users WHERE id = ?1').bind(mailbox.userId).first();
       const references = [original?.rfc_message_id, reply.rfcMessageId].filter(Boolean).join(' ');
@@ -251,7 +261,11 @@ export async function answerReply(ctx) {
       });
       gmailId = (await sendMessage(ctx.fetch, token, { mime, threadId: reply.threadId })).id || null;
     } catch (error) {
-      await db.prepare('UPDATE mail_replies SET answer_status = NULL WHERE id = ?1').bind(reply.id).run();
+      await db.prepare('UPDATE mail_replies SET answer_status = ?2 WHERE id = ?1').bind(reply.id, tested ? 'dry_run' : null).run();
+      if (error instanceof HttpError) throw error;
+      if (error instanceof GmailError && error.clientFault) {
+        throw new HttpError(503, 'not_configured', 'Google refused the Gmail client settings on the server. Nothing was sent. Tell an admin.');
+      }
       if (error instanceof GmailError && error.revoked) {
         await db.prepare("UPDATE mailboxes SET status = 'disconnected', pause_reason = ?2 WHERE id = ?1")
           .bind(mailbox.id, 'Google no longer lets NEXUS use this mailbox. Connect it again.').run();
@@ -261,9 +275,14 @@ export async function answerReply(ctx) {
     }
   }
 
-  await db.prepare(`UPDATE mail_replies SET answer_status = ?2, answer_body = ?3, answer_gmail_id = ?4,
-      status = 'handled', handled_by = ?5, handled_at = ?6, handled_how = 'answered' WHERE id = ?1`)
-    .bind(reply.id, live ? 'sent' : 'dry_run', text, gmailId, ctx.auth.user.id, iso(now)).run();
+  if (live) {
+    await db.prepare(`UPDATE mail_replies SET answer_status = 'sent', answer_body = ?2, answer_gmail_id = ?3,
+        status = 'handled', handled_by = ?4, handled_at = ?5, handled_how = 'answered' WHERE id = ?1`)
+      .bind(reply.id, text, gmailId, ctx.auth.user.id, iso(now)).run();
+  } else {
+    // A test answer is kept for the record, but the reply stays open and can still be really answered later.
+    await db.prepare("UPDATE mail_replies SET answer_status = 'dry_run', answer_body = ?2 WHERE id = ?1").bind(reply.id, text).run();
+  }
   const activityId = newId('act');
   const stamp = iso(now);
   await tenantRepo(db, ctx.auth.tenantId).write({

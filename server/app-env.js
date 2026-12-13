@@ -29,5 +29,12 @@ export const sendToLabel = (env) => {
  */
 export const mailMayGo = (env, to) => (isStaging(env) ? onSendToList(env.STAGING_SEND_TO, to) : mailIsLive(env));
 
+/**
+ * Whether one approved email really goes when its time comes. Staging: exactly mailMayGo (the allow-list).
+ * Production: only when sending is live now and was already live when the person approved it (`approvedLive`).
+ * An email approved in test mode stays a test: it is recorded, not sent, even after MAIL_MODE becomes "live".
+ */
+export const approvedMayGo = (env, to, approvedLive) => (isStaging(env) ? mailMayGo(env, to) : mailIsLive(env) && approvedLive === true);
+
 /** True when staging may really send to someone (the allow-list is not empty). */
 export const stagingSends = (env) => sendToLabel(env).length > 0;

@@ -68,6 +68,7 @@ function card(reply, view) {
     ${reply.subject ? `<p class="reply-subject"><span class="muted">Subject</span> ${esc(reply.subject)}</p>` : ''}
     <div class="reply-text" data-reply-text>${esc(reply.body)}</div>
     ${reply.bodyPending ? '<p class="muted small">This is the preview. The full text arrives within a few minutes.</p>' : ''}
+    ${reply.answerStatus === 'dry_run' ? '<p class="muted small" data-reply-tested>An answer was recorded in test mode. It was not sent, so this reply is still open and does not count as sorted.</p>' : ''}
     ${reply.categorySource === 'auto' && reply.status === 'open' && !reply.followUpOn ? `<p class="muted small" data-reply-hold>Until you sort this reply, ${esc(who)} is on hold in every campaign: no email can be approved or sent to them. Choose its category, answer it, set a reminder or mark it handled to release them.${reply.category === 'opt_out' ? ' If they asked to stop, press Never contact again.' : ''}</p>` : ''}
     ${reply.original ? `<details class="reply-original"><summary>The email they answered: ${esc(reply.original.subject)}</summary><div class="reply-text">${esc(reply.original.body)}</div></details>` : ''}
     ${actions(reply, view)}
@@ -92,7 +93,7 @@ function handled(view, now) {
     : !view.handled.length ? '<p class="muted">Nothing handled yet.</p>'
       : `<ul class="mail-list" data-region="reply-handled">${view.handled.map((reply) => `<li>
       <span><strong>${esc(reply.lead?.name || reply.fromEmail)}</strong><small class="muted">${esc(HANDLED_LABELS[reply.handledHow] || 'Handled')}${reply.answerStatus === 'dry_run' ? ' (test mode, not sent)' : ''} · ${esc(reply.handledAt ? formatRelativeTime(reply.handledAt, now) : '')}</small></span>
-      <span>${reply.handledHow === 'opt_out' || reply.answerStatus ? '' : `<button type="button" class="link-btn" data-action="reply-reopen" data-id="${esc(reply.id)}">Reopen</button>`}</span>
+      <span>${reply.handledHow === 'opt_out' || (reply.answerStatus && reply.answerStatus !== 'dry_run') ? '' : `<button type="button" class="link-btn" data-action="reply-reopen" data-id="${esc(reply.id)}">Reopen</button>`}</span>
     </li>`).join('')}</ul>`;
   return `<section class="panel glass"><h2>Handled</h2>${list}<p class="reply-history-toggle">${toggle}</p></section>`;
 }

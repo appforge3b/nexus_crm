@@ -13,6 +13,10 @@ beforeEach(() => {
 });
 
 const post = async (cookie, path, body) => json(await call('POST', path, { cookie, body }));
+/** Approves an email while sending is live: only those are really sent in production. */
+const approveLive = async (cookie, body) => json(await handleRequest(new Request(`${ORIGIN}/api/mail/messages`, {
+  method: 'POST', headers: { cookie, origin: ORIGIN, 'x-nexus': '1', 'content-type': 'application/json' }, body: JSON.stringify(body),
+}), { ...env, MAIL_MODE: 'live' }));
 const patch = async (cookie, path, body) => json(await call('PATCH', path, { cookie, body }));
 const get = async (cookie, path) => json(await call('GET', path, { cookie }));
 const upsert = (collection, data) => ({ op: 'upsert', collection, id: data.id, data });
@@ -105,8 +109,8 @@ async function workspace() {
       .bind(id, tenant.id, idOf(user), email, await encryptText(env.MAILBOX_KEY, 'refresh-1')).run();
   }
   const gmail = fakeGmail();
-  const first = (await post(rep, '/api/mail/messages', draft('c1'))).body.message.id;
-  const second = (await post(other, '/api/mail/messages', draft('c2'))).body.message.id;
+  const first = (await approveLive(rep, draft('c1'))).body.message.id;
+  const second = (await approveLive(other, draft('c2'))).body.message.id;
   const due = async (id) => new Date(Date.parse((await env.DB.prepare('SELECT scheduled_for FROM mail_messages WHERE id = ?1').bind(id).first()).scheduled_for) + 60_000).toISOString();
   await run(gmail, await due(first));
   await run(gmail, await due(second));
@@ -393,9 +397,25 @@ describe('working a reply', () => {
     const { rep, reply, gmail } = await withReply();
     const sentBefore = gmail.sent.length;
     const response = await answer(rep, reply.id, 'Thanks Asha. Tuesday?', gmail, 'dry-run');
-    expect(response.body).toMatchObject({ sent: false, reply: { answerStatus: 'dry_run', status: 'handled' } });
+    expect(response.body).toMatchObject({ sent: false, reply: { answerStatus: 'dry_run', answerBody: 'Thanks Asha. Tuesday?', status: 'open', handledHow: null } });
     expect(gmail.sent).toHaveLength(sentBefore);
     expect((await activities()).find((item) => item.mailReplyId === reply.id).title).toContain('test mode');
+  });
+
+  it('does not lock a reply answered in test mode: the real answer can still be sent once the site is live', async () => {
+    const { rep, reply, gmail } = await withReply();
+    const sentBefore = gmail.sent.length;
+    await answer(rep, reply.id, 'Thanks Asha. Tuesday?', gmail, 'dry-run');
+    // Still on the desk, and a second test answer is allowed too.
+    expect((await get(rep, '/api/mail/replies')).body.replies.map((item) => item.id)).toEqual([reply.id]);
+    expect((await answer(rep, reply.id, 'Thanks Asha. Wednesday?', gmail, 'dry-run')).body.reply).toMatchObject({ answerStatus: 'dry_run', answerBody: 'Thanks Asha. Wednesday?' });
+    const real = await answer(rep, reply.id, 'Thanks Asha. Tuesday at 10?', gmail);
+    expect(real.body).toMatchObject({ sent: true, reply: { answerStatus: 'sent', status: 'handled', handledHow: 'answered' } });
+    expect(gmail.sent).toHaveLength(sentBefore + 1);
+    expect(gmail.sent.at(-1).mime).toContain('To: asha@acme.example');
+    // A real answer does lock it.
+    expect((await answer(rep, reply.id, 'Again', gmail)).body.error).toBe('already_answered');
+    expect(gmail.sent).toHaveLength(sentBefore + 1);
   });
 
   it('on staging, really sends an answer to an allowed address only, and says which list is in force', async () => {
@@ -421,7 +441,7 @@ describe('working a reply', () => {
     const { rep, reply, gmail } = await withReply();
     const sentBefore = gmail.sent.length;
     const response = await answer(rep, reply.id, 'Thanks Asha. Tuesday?', gmail, { MAIL_MODE: 'live', APP_ENV: 'staging' });
-    expect(response.body).toMatchObject({ sent: false, reply: { answerStatus: 'dry_run', status: 'handled' } });
+    expect(response.body).toMatchObject({ sent: false, reply: { answerStatus: 'dry_run', status: 'open' } });
     expect(gmail.sent).toHaveLength(sentBefore);
   });
 
@@ -450,9 +470,18 @@ describe('working a reply', () => {
     await env.DB.prepare("UPDATE mailboxes SET status = 'disconnected', token_enc = NULL WHERE id = 'mbx1'").run();
     gmail.sendStatus = 200;
     expect((await answer(rep, reply.id, 'Tuesday?', gmail)).body.error).toBe('mailbox_disconnected');
-    gmail.tokenStatus = 400;
+    // A token this MAILBOX_KEY cannot read is a setup fault: nothing is sent and the mailbox is left as it is.
     await env.DB.prepare("UPDATE mailboxes SET status = 'active', token_enc = 'x' WHERE id = 'mbx1'").run();
+    const unreadable = await answer(rep, reply.id, 'Tuesday?', gmail);
+    expect(unreadable.status).toBe(503);
+    expect(unreadable.body.error).toBe('mailbox_key');
+    expect(await env.DB.prepare("SELECT status FROM mailboxes WHERE id = 'mbx1'").first()).toEqual({ status: 'active' });
+    expect(await replyRow(reply.id)).toMatchObject({ status: 'open', answer_status: null });
+    // Google refusing the mailbox (invalid_grant) does disconnect it.
+    await env.DB.prepare("UPDATE mailboxes SET token_enc = ?1 WHERE id = 'mbx1'").bind(await encryptText(env.MAILBOX_KEY, 'refresh-1')).run();
+    gmail.tokenStatus = 400;
     expect((await answer(rep, reply.id, 'Tuesday?', gmail)).status).toBe(409);
+    expect(await env.DB.prepare("SELECT status FROM mailboxes WHERE id = 'mbx1'").first()).toEqual({ status: 'disconnected' });
   });
 
   it('opts the lead out for good: do not contact, never-contact list, waiting emails cancelled, reply closed', async () => {

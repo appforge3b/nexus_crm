@@ -118,8 +118,9 @@ export function createReplies({ cloud = null, render, toast, confirm, openDeal, 
   }
 
   const patch = (id, body) => api.patch(`/api/mail/replies/${encodeURIComponent(id)}`, body);
+  // After a test answer the reply stays open with that text, ready to be really sent once sending is live.
   const answerFor = (reply) => (reply.id in state.drafts ? state.drafts[reply.id]
-    : suggestedAnswer(reply.category, { leadName: reply.lead?.name || reply.fromName, myName: cloud?.firstName?.() || '' }));
+    : reply.answerStatus === 'dry_run' && reply.answerBody ? reply.answerBody : suggestedAnswer(reply.category, { leadName: reply.lead?.name || reply.fromName, myName: cloud?.firstName?.() || '' }));
 
   return {
     state,
@@ -157,7 +158,7 @@ export function createReplies({ cloud = null, render, toast, confirm, openDeal, 
           delete state.problems[id];
           act(id, () => api.post(`/api/mail/replies/${encodeURIComponent(id)}/answer`, { body: answerFor(reply) }), (result) => {
             delete state.drafts[id];
-            toast('success', result.sent ? `Answer sent to ${reply.fromEmail}.` : 'Test mode: the answer was recorded, not sent.');
+            toast('success', result.sent ? `Answer sent to ${reply.fromEmail}.` : 'Test mode: the answer was recorded, not sent. The reply stays open.');
           });
           return true;
         }
