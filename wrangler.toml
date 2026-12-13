@@ -42,5 +42,5 @@ database_name = "nexus-scrm-staging"
 # The id of nexus-scrm-staging in the staging account, as `npx wrangler d1 create nexus-scrm-staging` prints it there.
 # jobs/wrangler.toml must hold the same one. scripts/check-staging-config.mjs refuses every staging deploy if this is
 # missing, differs, is production's, or is the old staging database in the production account.
-database_id = "PASTE-NEXUS-SCRM-STAGING-DATABASE-ID-HERE"
+database_id = "ccbce58a-28a8-49c5-8f52-9c7fa7e96960"
 migrations_dir = "migrations"

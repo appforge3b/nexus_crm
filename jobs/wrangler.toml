@@ -42,4 +42,4 @@ STAGING_SEND_TO = "getnext.website,test.nexus2027@gmail.com"
 binding = "DB"
 database_name = "nexus-scrm-staging"
 # The same id as in the root wrangler.toml [env.preview] block.
-database_id = "PASTE-NEXUS-SCRM-STAGING-DATABASE-ID-HERE"
+database_id = "ccbce58a-28a8-49c5-8f52-9c7fa7e96960"
