@@ -10,7 +10,8 @@ workers_dev = false
 crons = ["*/5 * * * *"]
 
 [vars]
-# "live" sends real email. Anything else only records what would have been sent.
+# "live" sends real email. Anything else only records what would have been sent. Keep the same value as the root
+# wrangler.toml [vars]; `npm run check:production` refuses a deploy when they differ.
 MAIL_MODE = "dry-run"
 
 [[d1_databases]]

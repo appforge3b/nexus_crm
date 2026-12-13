@@ -70,7 +70,9 @@ describe('the Replies tab', () => {
           error.problems = ['Remove the word “guaranteed”. We never promise that.'];
           throw error;
         }
-        return { ...update(replies.find((entry) => entry.id === item.id), { status: 'handled', handledHow: 'answered', answerBody: body.body, answerStatus: live ? 'sent' : 'dry_run' }), sent: live };
+        // As the server does: a test answer is recorded but leaves the reply open, so it can still be really answered.
+        const changes = live ? { status: 'handled', handledHow: 'answered', answerBody: body.body, answerStatus: 'sent' } : { answerBody: body.body, answerStatus: 'dry_run' };
+        return { ...update(replies.find((entry) => entry.id === item.id), changes), sent: live };
       };
       server.routes[`POST /api/mail/replies/${item.id}/opt-out`] = () => update(replies.find((entry) => entry.id === item.id), { status: 'handled', handledHow: 'opt_out' });
     }
@@ -122,7 +124,7 @@ describe('the Replies tab', () => {
     expect(window.__pwned).toBeUndefined();
   });
 
-  it('suggests an editable answer, sends it, and closes the reply', async () => {
+  it('suggests an editable answer and sends it; in test mode the reply stays open with that answer', async () => {
     await boot([reply('r1'), reply('r2', { contactId: 'office', category: 'question', lead: { name: 'Bright Dental (office)', company: 'Bright Dental', email: '', doNotContact: false } })]);
     const answer = cardOf('r1').querySelector('[data-reply-answer]');
     expect(answer.value).toMatch(/^Hi Asha,\n\nThank you for getting back to me\./);
@@ -138,9 +140,11 @@ describe('the Replies tab', () => {
     click(cardOf('r1').querySelector('[data-action="reply-send"]'));
     await settle();
     expect(calls('POST', '/api/mail/replies/r1/answer').at(-1).body).toEqual({ body: 'Hi Asha,\n\nDoes Tuesday at 10am Eastern work?\n\nPuja' });
-    expect(cardOf('r1')).toBeNull();
-    expect(text('.toasts')).toContain('Test mode: the answer was recorded, not sent.');
-    expect(text('[data-tab-count="replies"]')).toBe('1');
+    expect(text('.toasts')).toContain('Test mode: the answer was recorded, not sent. The reply stays open.');
+    // Not locked: still on the desk, with the answer ready to be really sent once sending is live.
+    expect(cardOf('r1').querySelector('[data-reply-tested]')).not.toBeNull();
+    expect(cardOf('r1').querySelector('[data-reply-answer]').value).toBe('Hi Asha,\n\nDoes Tuesday at 10am Eastern work?\n\nPuja');
+    expect(text('[data-tab-count="replies"]')).toBe('2');
   });
 
   it('lets the rep change the category, which changes the actions offered', async () => {

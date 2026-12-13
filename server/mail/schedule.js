@@ -52,7 +52,11 @@ const toMinutes = (clock) => {
   return hours * 60 + (minutes || 0);
 };
 
-/** How many emails a mailbox may send on a day: 10 a day in its first week, 20 in its second, up to its own cap. */
+/**
+ * How many emails a mailbox may send on a day: 10 a day in its first week, 20 in its second, up to its own cap.
+ * Weeks count from `mailbox.rampStart`, the day of its first real send (see mailboxRow). A mailbox that has never
+ * really sent has no rampStart and is in its first week, however long ago it was connected.
+ */
 export function capFor(mailbox, day) {
   const ceiling = Math.max(1, Math.min(MAX_DAILY_CAP, Number(mailbox.dailyCap) || MAX_DAILY_CAP));
   const started = Date.parse(`${mailbox.rampStart}T00:00:00Z`);

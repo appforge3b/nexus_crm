@@ -7,10 +7,13 @@ export const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 export const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
 export class GmailError extends Error {
-  constructor(status, message, { revoked = false } = {}) {
+  constructor(status, message, { revoked = false, clientFault = false } = {}) {
     super(message);
     this.status = status;
+    /** Google refused this mailbox (invalid_grant, or 401 from Gmail): it must be connected again. */
     this.revoked = revoked;
+    /** Google refused our OAuth client (wrong or unknown GMAIL_CLIENT_ID or GMAIL_CLIENT_SECRET): a setup fault, not the mailbox. */
+    this.clientFault = clientFault;
     /** Worth trying again later: Google was busy or asked us to slow down. */
     this.temporary = status === 429 || status >= 500;
   }
@@ -30,7 +33,9 @@ export async function accessToken(fetchImpl, env, refreshToken) {
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
-    throw new GmailError(response.status, detail.error_description || detail.error || 'Google would not renew access to the mailbox', { revoked: detail.error === 'invalid_grant' });
+    throw new GmailError(response.status, detail.error_description || detail.error || 'Google would not renew access to the mailbox', {
+      revoked: detail.error === 'invalid_grant', clientFault: ['invalid_client', 'unauthorized_client'].includes(detail.error),
+    });
   }
   return (await response.json()).access_token;
 }

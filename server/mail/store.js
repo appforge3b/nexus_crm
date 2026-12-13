@@ -2,6 +2,7 @@ import { newId } from '../crypto.js';
 import { tenantRepo } from '../repo.js';
 import { cleanFindingKinds } from '../../js/findings.js';
 import { cleanMailSettings, defaultMailSettings } from './lint.js';
+import { DEFAULT_WINDOW, zoned } from './schedule.js';
 
 /** Database access for mailboxes, approved emails and sending settings, plus the one way the sender changes a lead. */
 
@@ -10,9 +11,15 @@ const iso = (date) => date.toISOString();
 export const HOLDS_SLOT = ['scheduled', 'sending', 'sent', 'dry_run'];
 export const PENDING = ['scheduled', 'sending'];
 
+/**
+ * The day (in the sending time zone) the warm-up counts from: the mailbox's first real send. Null when it has never
+ * really sent, or before migration 0009 added the column: either way it is in its first week (10 a day).
+ */
+const rampStartOf = (row) => (row.first_sent_at ? zoned(new Date(row.first_sent_at), DEFAULT_WINDOW.timeZone).day : null);
+
 export function mailboxRow(row) {
   return row && {
-    id: row.id, tenantId: row.tenant_id, userId: row.user_id, email: row.email, dailyCap: row.daily_cap, rampStart: row.ramp_start,
+    id: row.id, tenantId: row.tenant_id, userId: row.user_id, email: row.email, dailyCap: row.daily_cap, rampStart: rampStartOf(row),
     status: row.status, pauseReason: row.pause_reason || '', historyId: row.history_id, lastPolledAt: row.last_polled_at, hasToken: Boolean(row.token_enc),
   };
 }
@@ -31,6 +38,8 @@ export function messageRow(row) {
     to: row.to_email, subject: row.subject, body: row.body, status: row.status, approvedBy: row.approved_by, approvedAt: row.approved_at,
     scheduledFor: row.scheduled_for, sentAt: row.sent_at, threadId: row.gmail_thread_id, rfcMessageId: row.rfc_message_id,
     attempts: row.attempts, error: row.error || '', replyAt: row.reply_at, bouncedAt: row.bounced_at, findings: findingsOf(row.findings),
+    // Approved while sending was live. False for test-mode approvals, and for every row before migration 0009.
+    approvedLive: row.approved_live === 1,
   };
 }
 
@@ -92,13 +101,33 @@ export async function takenSlots(db, mailboxId, since) {
   return results.map((row) => row.scheduled_for);
 }
 
+/** `approvedLive`: whether sending was live at approval. Only such an email can really go in production. */
 export async function insertMessage(db, message) {
   const id = newId('eml');
-  await db.prepare(`INSERT INTO mail_messages (id, tenant_id, mailbox_id, contact_id, campaign_id, step_index, to_email, subject, body, status,
-      approved_by, approved_at, scheduled_for, findings) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'scheduled', ?10, ?11, ?12, ?13)`)
-    .bind(id, message.tenantId, message.mailboxId, message.contactId, message.campaignId, message.stepIndex, message.to, message.subject, message.body,
-      message.approvedBy, iso(message.now), iso(message.scheduledFor), message.findings?.length ? JSON.stringify(message.findings) : null).run();
+  const values = [id, message.tenantId, message.mailboxId, message.contactId, message.campaignId, message.stepIndex, message.to, message.subject, message.body,
+    message.approvedBy, iso(message.now), iso(message.scheduledFor), message.findings?.length ? JSON.stringify(message.findings) : null];
+  const insert = (withLive) => db.prepare(`INSERT INTO mail_messages (id, tenant_id, mailbox_id, contact_id, campaign_id, step_index, to_email, subject, body, status,
+      approved_by, approved_at, scheduled_for, findings${withLive ? ', approved_live' : ''})
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'scheduled', ?10, ?11, ?12, ?13${withLive ? ', ?14' : ''})`)
+    .bind(...values, ...(withLive ? [message.approvedLive ? 1 : 0] : [])).run();
+  try {
+    await insert(true);
+  } catch (error) {
+    // Before migration 0009 there is no approved_live column. The row is then kept as a test-mode approval,
+    // which never really goes in production. That is the safe side.
+    if (!/approved_live/.test(String(error?.message))) throw error;
+    await insert(false);
+  }
   return id;
+}
+
+/** Notes a mailbox's first real send, which starts its warm-up. Does nothing before migration 0009. */
+export async function markFirstSend(db, mailboxId, now) {
+  try {
+    await db.prepare('UPDATE mailboxes SET first_sent_at = ?2 WHERE id = ?1 AND first_sent_at IS NULL').bind(mailboxId, iso(now)).run();
+  } catch (error) {
+    if (!/first_sent_at/.test(String(error?.message))) throw error;
+  }
 }
 
 export async function getMessage(db, tenantId, id) {

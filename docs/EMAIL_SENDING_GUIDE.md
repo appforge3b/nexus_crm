@@ -49,8 +49,8 @@ Check the result by sending one email to a Gmail address, opening **Show origina
 - Use it by hand for a few days before connecting it: send and receive some ordinary email.
 - One mailbox per person where possible, so replies reach the person who wrote.
 
-### Connect mailboxes early
-Each mailbox has its own three-week ramp (see the next section). Connect a mailbox as soon as it exists, even if its campaign starts later, so it is at full volume when needed.
+### Plan for the ramp
+Each mailbox has its own three-week ramp (see the next section). It starts on the day the mailbox first really sends an email, not on the day it was connected, and test sends do not count. Connecting early does not shorten it, so plan the first three weeks of each new mailbox at lower volume.
 
 ---
 
@@ -60,7 +60,7 @@ These limits are built in. They are not settings, and they are not a target to w
 
 | Rule | Value |
 | --- | --- |
-| Daily limit per mailbox, first week | 10 emails |
+| Daily limit per mailbox, first week (from its first real send) | 10 emails |
 | Second week | 20 |
 | Third week | 30 |
 | From the fourth week | 40 (the ceiling) |
@@ -200,5 +200,7 @@ Use the staging site. Emails approved in NEXUS there are really sent only to the
 - [ ] The list was cleaned, and a small first wave is chosen.
 - [ ] The first email and each follow-up were read aloud by someone other than the writer.
 - [ ] A test send on staging arrived in the inbox, and a reply came back into NEXUS.
+- [ ] Emails approved while sending was in test mode are cancelled and approved again after the switch. If left, they are recorded as test sends and never sent for real.
+- [ ] Whoever runs NEXUS has set sending to live on both the site and the sending job (the README has the steps).
 - [ ] Someone is named to answer replies each working day.
 - [ ] For a Canadian campaign: counsel has signed off.

@@ -221,10 +221,11 @@ describe('approving campaign emails in the Queue', () => {
   });
 
   it('when live, offers Send now to admins only, behind a confirmation', async () => {
-    await boot({ messages: waiting, live: true, role: 'member' });
+    const live = waiting.map((message) => ({ ...message, goesOut: true }));
+    await boot({ messages: live, live: true, role: 'member' });
     expect(document.querySelector('[data-action="mail-send-now"]')).toBeNull();
     booted?.sync?.stop();
-    await boot({ messages: waiting, live: true, role: 'admin' });
+    await boot({ messages: live, live: true, role: 'admin' });
     expect(text('[data-action="mail-send-now"]')).toBe('Send now');
     click('[data-action="mail-send-now"]');
     expect(text('[role="alertdialog"]')).toContain('Send this email to Asha Rao now, outside the usual sending hours?');
@@ -233,6 +234,13 @@ describe('approving campaign emails in the Queue', () => {
     await settle();
     expect(server.calls.some((call) => call.method === 'POST' && call.path === '/api/mail/messages/eml1/send-now')).toBe(true);
     expect(text('.toast')).toContain('It will go within about five minutes.');
+  });
+
+  it('when live, marks an email approved in test mode as recorded, not sent, and offers no Send now for it', async () => {
+    await boot({ messages: waiting.map((message) => ({ ...message, goesOut: false })), live: true, role: 'admin' });
+    expect(text('[data-region="mail-waiting"] [data-goes="no"]')).toBe('approved in test mode: recorded, not sent');
+    expect(document.querySelector('[data-action="mail-send-now"]')).toBeNull();
+    expect(document.querySelector('[data-region="mail-waiting"] [data-action="mail-cancel"]')).not.toBeNull();
   });
 
   it('says why the Queue is empty: leads not due yet, emails waiting to send, and work that belongs to others', async () => {

@@ -10,6 +10,13 @@ database_name = "nexus-scrm"
 database_id = "ccc3289e-2943-4021-a611-7beb94122321"
 migrations_dir = "migrations"
 
+[vars]
+# Production. "live" sends real email; anything else only records what would have been sent. Keep the same value as
+# jobs/wrangler.toml [vars] and deploy both: the job sends campaign emails, the site sends answers to replies and
+# decides what the screen says. `npm run check:production` (run first by deploy:scrm and deploy:jobs) refuses a
+# deploy when the two differ or one is missing.
+MAIL_MODE = "dry-run"
+
 # ── Staging ────────────────────────────────────────────────────────────────────────────────────────────
 # Every deploy to a branch other than the production branch (main) is a Pages "preview" deployment and uses this
 # block instead of the one above. `npm run deploy:staging` deploys the branch "staging": https://staging.nexus-scrm.pages.dev

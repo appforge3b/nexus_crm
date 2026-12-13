@@ -1,18 +1,21 @@
-import { mailIsLive, mailMayGo, stagingSends } from '../app-env.js';
+import { approvedMayGo, mailIsLive, mailMayGo, stagingSends } from '../app-env.js';
 import { decryptText } from '../crypto.js';
 import { logTouch } from '../../js/campaigns.js';
-import { GmailError, accessToken, buildMime, classifyIncoming, messageSummary, newInboxMessages, profile, sendMessage } from './gmail.js';
+import { GmailError, accessToken, buildMime, classifyIncoming, mailClient, messageSummary, newInboxMessages, profile, sendMessage } from './gmail.js';
 import { isSuppressed } from './lint.js';
 import { nextSlot } from './schedule.js';
 import { fillReplyBodies, storeReply } from './replies.js';
-import { cancelScheduled, changeLead, lastSent, leadAndCampaign, mailboxRow, messageRow, suppressionList, takenSlots } from './store.js';
+import { cancelScheduled, changeLead, lastSent, leadAndCampaign, mailboxRow, markFirstSend, messageRow, suppressionList, takenSlots } from './store.js';
 
 /**
  * The sending job, run every few minutes by the nexus-jobs Worker.
  * It reads replies and bounces first, so nothing is sent to someone who has just answered, then sends what is due.
  * Nothing goes out unless a person approved it, and each email is re-checked at the moment of sending.
- * Unless MAIL_MODE is "live" it only records what it would have sent. Staging ignores MAIL_MODE: there it sends only
- * to the addresses and domains in STAGING_SEND_TO (see mailMayGo in server/app-env.js) and records the rest.
+ * Unless MAIL_MODE is "live" it only records what it would have sent, and an email approved while it was not live is
+ * only recorded too (see approvedMayGo in server/app-env.js). Staging ignores MAIL_MODE: there it sends only to the
+ * addresses and domains in STAGING_SEND_TO (see mailMayGo) and records the rest.
+ * A setup fault (a wrong MAILBOX_KEY, missing or refused Gmail client settings) stops the run before anything is
+ * claimed: no mailbox and no email is changed, and the summary says what is wrong in `stopped`.
  */
 
 const SENDS_PER_RUN = 5;
@@ -29,14 +32,55 @@ const MAX_ATTEMPTS = 3;
 const BOUNCE_LIMIT = 3;
 const iso = (date) => date.toISOString();
 
+/** A saved mailbox token that this MAILBOX_KEY cannot read, while others can. Not a refusal from Google. */
+class UnreadableToken extends Error {}
+
+const KEY_FAULT = 'Sending stopped: MAILBOX_KEY on the sending job cannot read any saved mailbox token, so it is not the key the site uses. '
+  + 'No mailbox and no email was changed. Set the same MAILBOX_KEY as on the site; the next run carries on.';
+const CLIENT_REFUSED = 'Sending stopped: Google refused the Gmail client settings (GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET) on the sending job. '
+  + 'No mailbox was disconnected and no email was marked failed. Check both settings; the next run carries on.';
+const clientMissing = (names) => `Sending stopped: ${names.join(' and ')} is not set on the sending job. `
+  + 'No mailbox and no email was changed. Set it as a secret on the job; the next run carries on.';
+
 async function tokenFor(run, mailbox) {
   if (!run.tokens.has(mailbox.id)) {
     const row = await run.db.prepare('SELECT token_enc FROM mailboxes WHERE id = ?1').bind(mailbox.id).first();
-    const refresh = row?.token_enc ? await decryptText(run.env.MAILBOX_KEY, row.token_enc) : null;
-    if (!refresh) throw new GmailError(401, 'The mailbox is not connected', { revoked: true });
-    run.tokens.set(mailbox.id, await accessToken(run.fetch, run.env, refresh));
+    if (!row?.token_enc) throw new GmailError(401, 'The mailbox is not connected', { revoked: true });
+    const refresh = await decryptText(run.env.MAILBOX_KEY, row.token_enc);
+    if (!refresh) throw new UnreadableToken('The saved Google access for this mailbox could not be read');
+    try {
+      run.tokens.set(mailbox.id, await accessToken(run.fetch, run.env, refresh));
+    } catch (error) {
+      if (error instanceof GmailError && error.clientFault) run.fault ??= CLIENT_REFUSED;
+      throw error;
+    }
   }
   return run.tokens.get(mailbox.id);
+}
+
+/**
+ * A setup fault that would make every real send fail, found before anything is claimed, or null.
+ * Only checked when something can really go (live, or staging with an allow-list): test runs need no Google access.
+ * The key rule: decrypt the saved tokens of active mailboxes one by one and stop at the first that reads. If none
+ * reads, the key is wrong for the whole run. If one reads, the key is right, and a token that later fails to read is
+ * that mailbox's own problem (it is paused, see sendOne).
+ */
+async function setupFault(run) {
+  const { env, db } = run;
+  if (!run.live && !stagingSends(env)) return null;
+  const client = mailClient(env);
+  const missing = [!client.id && 'GMAIL_CLIENT_ID', !client.secret && 'GMAIL_CLIENT_SECRET'].filter(Boolean);
+  if (missing.length) return clientMissing(missing);
+  const { results } = await db.prepare("SELECT token_enc FROM mailboxes WHERE status = 'active' AND token_enc IS NOT NULL").all();
+  for (const row of results) if (await decryptText(env.MAILBOX_KEY, row.token_enc)) return null;
+  return results.length ? KEY_FAULT : null;
+}
+
+/** Ends the run for a setup fault, saying so in the summary. */
+function stop(run, reason) {
+  run.summary.stopped = reason;
+  run.summary.errors.push(reason);
+  return run.summary;
 }
 
 async function disconnect(run, mailbox, reason) {
@@ -152,9 +196,10 @@ async function sendOne(run, message, mailbox) {
     summary.cancelled += 1;
     return;
   }
-  // Production: every email when live, none otherwise. Staging: only to the allow-list (STAGING_SEND_TO).
-  if (!mailMayGo(run.env, message.to)) {
-    await finish(run, message, 'dry_run', { sent_at: iso(now), error: 'Dry run: nothing was sent' });
+  // Production: only when live, and only emails approved while live. Staging: only to the allow-list (STAGING_SEND_TO).
+  if (!approvedMayGo(run.env, message.to, message.approvedLive)) {
+    const testApproval = mailMayGo(run.env, message.to);
+    await finish(run, message, 'dry_run', { sent_at: iso(now), error: testApproval ? 'Approved in test mode, so recorded and not sent' : 'Dry run: nothing was sent' });
     summary.dryRun += 1;
     return;
   }
@@ -171,6 +216,19 @@ async function sendOne(run, message, mailbox) {
     sent = await sendMessage(run.fetch, token, { mime, threadId: earlier?.threadId || null });
   } catch (error) {
     const text = String(error?.message || error).slice(0, 300);
+    if (error instanceof GmailError && error.clientFault) {
+      // A setup fault, not this email or this mailbox: put it back untouched. The run stops (see run.fault).
+      await finish(run, message, 'scheduled', { attempts: message.attempts - 1 });
+      return;
+    }
+    if (error instanceof UnreadableToken) {
+      // The key reads other tokens (see setupFault), so this one is damaged. Pause the mailbox, do not disconnect it.
+      await run.db.prepare("UPDATE mailboxes SET status = 'paused', pause_reason = ?2 WHERE id = ?1 AND status = 'active'")
+        .bind(mailbox.id, 'NEXUS could not read the saved Google access for this mailbox. Connect it again.').run();
+      await finish(run, message, 'scheduled', { attempts: message.attempts - 1 });
+      summary.errors.push(`${mailbox.email}: ${text}`);
+      return;
+    }
     if (error instanceof GmailError && error.revoked) {
       await disconnect(run, mailbox, 'Google no longer lets NEXUS use this mailbox. Connect it again.');
       await finish(run, message, 'scheduled', { attempts: message.attempts - 1 });
@@ -184,6 +242,8 @@ async function sendOne(run, message, mailbox) {
   }
   await finish(run, message, 'sent', { sent_at: iso(now), gmail_id: sent.id || null, gmail_thread_id: sent.threadId || null, rfc_message_id: rfcId, error: null });
   summary.sent += 1;
+  // The first real send starts the mailbox's warm-up. Test sends never reach this line.
+  if (!mailbox.rampStart) await markFirstSend(db, mailbox.id, now).catch((error) => summary.errors.push(`${mailbox.email}: ${String(error?.message || error).slice(0, 200)}`));
   try {
     await changeLead(db, {
       tenantId: message.tenantId, contactId: message.contactId, campaignId: message.campaignId, userId: message.approvedBy, now,
@@ -204,10 +264,12 @@ export async function runMailJobs(env, { fetch: fetchImpl = globalThis.fetch.bin
   const run = {
     db, env, now, fetch: fetchImpl, live: mailIsLive(env), tokens: new Map(), bodyBudget: REPLY_BODIES_PER_RUN,
     summary: {
-      sent: 0, dryRun: 0, cancelled: 0, failed: 0, rescheduled: 0, replies: 0, repliesStored: 0, replyBodies: 0, bounces: 0, paused: 0, interrupted: 0, errors: [],
+      sent: 0, dryRun: 0, cancelled: 0, failed: 0, rescheduled: 0, replies: 0, repliesStored: 0, replyBodies: 0, bounces: 0, paused: 0, interrupted: 0, stopped: null, errors: [],
     },
   };
   if (!db || !env.MAILBOX_KEY) return { ...run.summary, errors: ['Sending is not configured'] };
+  const fault = await setupFault(run);
+  if (fault) return stop(run, fault);
 
   // An email left half-sent by a crashed run may or may not have gone. Never guess: stop it and let a person check.
   const stuck = await db.prepare(`UPDATE mail_messages SET status = 'failed', error = 'Sending was interrupted. Check the mailbox’s Sent folder before sending again.'
@@ -239,6 +301,9 @@ export async function runMailJobs(env, { fetch: fetchImpl = globalThis.fetch.bin
     }
   }
 
+  // Google refused our client settings while reading replies: claim nothing.
+  if (run.fault) return stop(run, run.fault);
+
   // Claim what is due in one statement, so two overlapping runs can never both take the same email.
   // A mailbox whose owner has left the workspace sends nothing.
   const { results: due } = await db.prepare(`UPDATE mail_messages SET status = 'sending', claimed_at = ?1, attempts = attempts + 1
@@ -250,8 +315,17 @@ export async function runMailJobs(env, { fetch: fetchImpl = globalThis.fetch.bin
         AND EXISTS (SELECT 1 FROM memberships x WHERE x.tenant_id = m.tenant_id AND x.user_id = b.user_id)
       ORDER BY m.scheduled_for LIMIT ?2)
     RETURNING *`).bind(iso(now), SENDS_PER_RUN).all();
+  // Before migration 0009 the claimed rows have no approved_live, so in production they are all recorded, not sent.
+  if (run.live && due.length && !('approved_live' in due[0])) {
+    run.summary.errors.push('The database is missing migration 0009, so every email is recorded and not sent. Apply the migrations.');
+  }
   for (const row of due) {
     const message = messageRow(row);
+    if (run.fault) {
+      // A setup fault found during this run: put the rest back as they were.
+      await finish(run, message, 'scheduled', { attempts: message.attempts - 1 });
+      continue;
+    }
     const mailbox = mailboxes.get(message.mailboxId) || mailboxRow(await db.prepare('SELECT * FROM mailboxes WHERE id = ?1').bind(message.mailboxId).first());
     try {
       if (!mailbox || mailbox.status !== 'active') await finish(run, message, 'scheduled', { attempts: message.attempts - 1 });
@@ -260,6 +334,7 @@ export async function runMailJobs(env, { fetch: fetchImpl = globalThis.fetch.bin
       run.summary.errors.push(`${message.id}: ${String(error?.message || error).slice(0, 200)}`);
     }
   }
+  if (run.fault) return stop(run, run.fault);
   return run.summary;
 }
 

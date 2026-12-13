@@ -135,7 +135,7 @@
 
 <div class="box warn">
   <strong class="tag">Test mode for now</strong>
-  When sending first starts, it runs in <strong>test mode</strong>. Approved emails are recorded but not actually sent, so a test email will not arrive anywhere. The app says so: <span class="msg">Test mode: approved emails are recorded at their scheduled time but not sent.</span> Your admin will tell you when real sending is switched on.
+  When sending first starts, it runs in <strong>test mode</strong>. Approved emails are recorded but not actually sent, so a test email will not arrive anywhere. The app says so: <span class="msg">Test mode: approved emails are recorded at their scheduled time but not sent.</span> Your admin will tell you when real sending is switched on. An email you approve in test mode stays a test even after that: it is recorded, never sent. To send it for real, cancel it and approve it again once sending is live.
 </div>
 
 <!-- ───────────────────────────── 2 ───────────────────────────── -->
@@ -225,7 +225,7 @@
 
 <div class="box note">
   <strong class="tag">Two different daily numbers</strong>
-  The top line (<span class="msg">… of 50 touches done today</span>) counts all your touches: emails, calls and LinkedIn. Your <strong>mailbox</strong> has its own, smaller limit on emails, shown under the button as <span class="msg">… of 10 used today</span>. A new mailbox may send 10 emails a day in its first week, 20 in its second, and so on up to 40. When today is full, new approvals simply go on the next working day.
+  The top line (<span class="msg">… of 50 touches done today</span>) counts all your touches: emails, calls and LinkedIn. Your <strong>mailbox</strong> has its own, smaller limit on emails, shown under the button as <span class="msg">… of 10 used today</span>. A mailbox may send 10 emails a day in the week of its first real send, 20 in the next week, and so on up to 40. Test sends do not count, so a mailbox connected during test mode still starts at 10. When today is full, new approvals simply go on the next working day.
 </div>
 
 <p>Keyboard shortcut: <kbd>Alt</kbd> + <kbd>1</kbd>, <kbd>2</kbd>, … picks the outcome buttons in the order shown.</p>
@@ -345,6 +345,7 @@
 <ul>
   <li>In test mode you see <span class="ui">Run now</span>. Press it to bring the email forward; within about five minutes it shows as a test send and leaves <span class="ui">Waiting to go</span> (nothing is sent), so you can check the flow without waiting for Monday. In test mode the lead does not move to its next step, so it comes back to your Queue.</li>
   <li>When sending is live, only admins and owners see <span class="ui">Send now</span>. It asks <span class="msg">Send this email to … now, outside the usual sending hours?</span> first, then the email goes within about five minutes.</li>
+  <li>An email approved in test mode shows <span class="msg">approved in test mode: recorded, not sent</span> once sending is live, and has no <span class="ui">Send now</span>. It will not be sent for real. <span class="ui">Cancel</span> it and approve it again to send it.</li>
   <li>Neither works while sending or your mailbox is paused, or when your mailbox has used up today's sends. NEXUS still checks the lead just before it goes, as usual.</li>
 </ul>
 
@@ -379,7 +380,7 @@
 <ul>
   <li><strong>The same rules apply to answers</strong> as to campaign emails: plain text, one link at most, none of the banned words. If something breaks a rule, a red list says what to change and nothing is sent.</li>
   <li>Answers don't wait for the 8am&ndash;1pm window and don't count against your mailbox's daily limit. No opt-out line is added, because they wrote to you.</li>
-  <li>In test mode you see <span class="msg">Test mode is on: it will be recorded, not sent.</span> next to <span class="ui">Send answer</span>. The answer is saved on the lead but not sent.</li>
+  <li>In test mode you see <span class="msg">Test mode is on: it will be recorded, not sent.</span> next to <span class="ui">Send answer</span>. The answer is saved on the lead but not sent, and the reply stays on your list with your answer in it, so you can send it for real once sending is live.</li>
   <li>If your mailbox is disconnected, the reply says so and you can't answer from NEXUS until you connect it again in the Queue.</li>
   <li>A long reply may first show only a preview with <span class="msg">This is the preview. The full text arrives within a few minutes.</span></li>
 </ul>
@@ -524,7 +525,7 @@
   <h3>Undo</h3>
   <p>Approved by mistake? <span class="ui">Waiting to go</span> &rarr; <span class="ui">Cancel</span> (before it says <span class="msg">sending now</span>).</p>
   <h3>Test mode</h3>
-  <p>Until your admin says otherwise, approved emails are recorded, not sent.</p>
+  <p>Until your admin says otherwise, approved emails are recorded, not sent. Emails approved in test mode are never sent later: approve them again once sending is live.</p>
 </div>
 </div>
 

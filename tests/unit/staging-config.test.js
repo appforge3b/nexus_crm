@@ -84,16 +84,16 @@ describe('staging deploy check', () => {
     expect(checkStagingConfig(different)).toEqual(['STAGING_SEND_TO differs between the staging site and the staging job. Use the same list in both files.']);
   });
 
-  it('leaves production exactly as it was', () => {
+  it('leaves production as it was, apart from its MAIL_MODE and the production check', () => {
     const site = tomlBlocks(pages);
     expect(site.get('')[0]).toMatchObject({ name: 'nexus-scrm' });
     expect(site.get('d1_databases')).toEqual([{ binding: 'DB', database_name: 'nexus-scrm', database_id: PRODUCTION_ID, migrations_dir: 'migrations' }]);
-    expect(site.has('vars')).toBe(false);
+    expect(site.get('vars')).toEqual([{ MAIL_MODE: 'dry-run' }]);
     const job = tomlBlocks(jobs);
     expect(job.get('')[0]).toMatchObject({ name: 'nexus-jobs', main: 'worker.js' });
     expect(job.get('vars')).toEqual([{ MAIL_MODE: 'dry-run' }]);
     expect(job.get('d1_databases')).toEqual([{ binding: 'DB', database_name: 'nexus-scrm', database_id: PRODUCTION_ID }]);
-    expect(scripts['deploy:scrm']).toBe('npm run build:scrm && wrangler d1 migrations apply nexus-scrm --remote && wrangler pages deploy --project-name nexus-scrm --branch main --commit-dirty=true');
+    expect(scripts['deploy:scrm']).toBe('npm run check:production && npm run build:scrm && wrangler d1 migrations apply nexus-scrm --remote && wrangler pages deploy --project-name nexus-scrm --branch main --commit-dirty=true');
   });
 
   it('checks first, then touches only the staging database and the staging branch', () => {

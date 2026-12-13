@@ -1,4 +1,4 @@
-import { isStaging, mailIsLive, mailMayGo, sendToLabel } from '../app-env.js';
+import { approvedMayGo, isStaging, mailIsLive, sendToLabel } from '../app-env.js';
 import { HttpError, json, parseCookies, readJson, redirect, serializeCookie } from '../http.js';
 import { encryptText, randomToken, sha256, signValue, verifyValue } from '../crypto.js';
 import { GOOGLE_AUTH_URL, verifyIdToken } from '../google.js';
@@ -50,9 +50,9 @@ export async function mailState(ctx) {
     mailboxes: mailboxes.map(({ historyId, lastPolledAt, hasToken, tenantId: _tenant, ...mailbox }) => ({
       ...mailbox, mine: mailbox.userId === ctx.auth.user.id, capToday: capFor(mailbox, today), usedToday: usedToday.get(mailbox.id) || 0,
     })),
-    // goesOut: whether this email really goes when its time comes (always in production when live; on staging,
-    // only to the allow-list), so a recorded test send and a real one can be told apart on screen.
-    messages: messages.map((message) => ({ ...publicMessage(message), goesOut: mailMayGo(ctx.env, message.to) })),
+    // goesOut: whether this email really goes when its time comes (in production only when live, and only if it was
+    // approved while live; on staging, only to the allow-list), so a recorded test send and a real one can be told apart.
+    messages: messages.map((message) => ({ ...publicMessage(message), goesOut: approvedMayGo(ctx.env, message.to, message.approvedLive) })),
   });
 }
 
@@ -234,6 +234,8 @@ async function approveOne(ctx, item, shared, { batch = false, onlyDay = null } =
     id = await insertMessage(db, {
       tenantId, mailboxId: best.mailbox.id, contactId: contact.id, campaignId: campaign.id, stepIndex: entry.step, to, subject,
       body: withFooter(text, settings), approvedBy: ctx.auth.user.id, now, scheduledFor: best.slot,
+      // Whether sending is live now. In production an email approved in test mode is never really sent later.
+      approvedLive: mailIsLive(ctx.env),
       // Which site findings the rep kept in the email, for a later look at whether they get more replies. Unknown kinds are dropped.
       findings: cleanFindingKinds(item.findings),
     });
@@ -299,6 +301,9 @@ export async function sendNow(ctx) {
     throw new HttpError(403, 'forbidden', live ? 'Only admins and owners can send an email now' : 'Only the person who approved it or an admin can run it now');
   }
   if (message.status !== 'scheduled') throw new HttpError(409, 'too_late', 'That email is already being sent or has gone');
+  if (live && !message.approvedLive) {
+    throw new HttpError(409, 'approved_in_test_mode', 'This email was approved in test mode, so it will be recorded, not sent. Cancel it and approve it again to send it.');
+  }
   if ((await mailSettings(db, tenantId)).paused) throw new HttpError(409, 'paused', 'Sending is paused for the whole workspace. Resume it first.');
   const mailbox = await getMailbox(db, tenantId, message.mailboxId);
   if (!mailbox || mailbox.status !== 'active' || !mailbox.hasToken) throw new HttpError(409, 'mailbox_paused', 'The mailbox it goes from is paused or disconnected. Resume it first.');
