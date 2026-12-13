@@ -30,7 +30,7 @@ NEXUS runs as two separate sites so that demos and real work never mix:
                                                     └───────────────────────────────┘
 ```
 
-A staging copy of the business app also exists for trying changes before production; see the README.
+A staging copy of the business app also exists for trying changes before production, in its own Cloudflare account (`agent-office-staging`); see the README. Staging commands (`npm run deploy:staging`, `npm run staging:rewrite-emails` and the like) run against that account: put `CLOUDFLARE_ACCOUNT_ID=<staging account id>` in front of them, or pick `agent-office-staging` when Wrangler asks.
 
 **Email on staging.** Staging really sends an approved email only when its address is on the staging allow-list, `STAGING_SEND_TO` (today `getnext.website`, where the staging test leads live as `name+leadNNNN@getnext.website`). Every other email is recorded as a test send and nothing goes out. Everything else about sending is the same as production: the opt-out footer, the daily cap, do not contact and the never-contact list, pausing, Run now and Cancel. A real send to an allowed address starts that mailbox's warm-up (10 a day in its first week) on staging; recorded test sends do not. Replies to emails that were really sent show up on the Replies tab, and answers to allowed addresses are really sent too.
 
@@ -128,7 +128,7 @@ The normal path is: **merge to main → test on staging → press Run workflow f
 - **Every merge to main.** When the **Tests** run for that push passes, the **Staging** job:
   1. checks the staging config
   2. applies new migrations to `nexus-scrm-staging`
-  3. deploys the site to https://staging.nexus-scrm.pages.dev
+  3. deploys the site to https://staging.nexus-scrm-staging.pages.dev (the project `nexus-scrm-staging`, in the staging account `agent-office-staging`)
   4. deploys the staging sending job (`nexus-jobs-staging`)
   5. checks both
 
@@ -168,26 +168,28 @@ npx wrangler d1 time-travel restore nexus-scrm --bookmark=<bookmark from the run
 
 ### One-time setup (the owner)
 
-Until these exist, the workflow stops at its first check ("…is missing the secret(s): …" or "Cloudflare does not accept…") and deploys nothing.
+Until these exist, the workflow stops at its first check ("…is missing the secret(s): …" or "Cloudflare does not accept…") and deploys nothing. Staging must also be in its own account first: the README's [Moving staging to its own account](../README.md#moving-staging-to-its-own-account).
+
+Staging and production are in two Cloudflare accounts: production in `snilld`, staging in `agent-office-staging` (shared with the-office's staging). Each token below is limited to its own account.
 
 1. **Two Cloudflare API tokens.** Create them in the Cloudflare dashboard: My Profile ➔ API Tokens ➔ Create Token ➔ Create Custom Token. Make one named `nexus-deploy-staging` and one named `nexus-deploy-production`, each with:
    - **Permissions:**
      - Account ➔ D1 ➔ Edit (migrations and the restore point)
      - Account ➔ Cloudflare Pages ➔ Edit (the site)
      - Account ➔ Workers Scripts ➔ Edit (the sending job and its schedule)
-   - **Account Resources:** Include ➔ the one account that holds `nexus-scrm`. No zone resources are needed.
+   - **Account Resources:** Include ➔ one account only: `agent-office-staging` for `nexus-deploy-staging`, `snilld` for `nexus-deploy-production`. No zone resources are needed.
    - Optionally limit the token to GitHub's IP ranges and set an expiry date.
 
-   Cloudflare cannot limit these permissions to one database, one Pages project or one Worker: they apply to the whole account. So **both tokens can technically reach both staging and production.** Two tokens still help: each can be revoked or rotated on its own, and the production one is only usable from the approved production environment.
+   Cloudflare cannot limit these permissions to one database, one Pages project or one Worker, only to accounts. With staging in its own account, **the staging token cannot reach production at all.** It can reach everything else in `agent-office-staging`, the-office's staging included, and a token for the-office's staging can reach NEXUS staging. The production token is only usable from the approved production environment.
 
    If a run reports an authentication error on a step, that step needs a permission not listed here. Add it and say so in this guide.
 2. **Two GitHub environments.** In the repository: Settings ➔ Environments ➔ New environment.
    - Create `staging`:
      - Under Deployment branches and tags, choose **Selected branches and tags** and add `main`.
-     - Add the environment secrets `CLOUDFLARE_API_TOKEN` (the staging token) and `CLOUDFLARE_ACCOUNT_ID` (the account id, from the dashboard's account home).
+     - Add the environment secrets `CLOUDFLARE_API_TOKEN` (the staging token) and `CLOUDFLARE_ACCOUNT_ID` (the id of `agent-office-staging`, from that account's home in the dashboard).
    - Create `production`:
      - The same branch rule (`main` only).
-     - The same two secret names, with the production token.
+     - The same two secret names, with the production token and the id of `snilld`.
      - Under **Required reviewers**, add the owner. Optionally tick "Prevent self-review" if another person merges.
    - Use environment secrets, not repository secrets, so each job only sees its own environment's token.
 3. **Check the Pages dashboard once.** `wrangler.toml` now sets the production site's plain variables (`MAIL_MODE`), and for a Pages project the file then wins over the dashboard. Open nexus-scrm ➔ Settings ➔ Variables and Secrets ➔ Production:

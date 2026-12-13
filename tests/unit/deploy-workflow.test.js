@@ -67,7 +67,7 @@ describe('the deploy workflow (a public repository)', () => {
     expect(production.indexOf('d1 time-travel info nexus-scrm')).toBeGreaterThan(0);
     expect(production.indexOf('d1 time-travel info nexus-scrm')).toBeLessThan(production.indexOf('npm run deploy:scrm'));
     expect(production).toContain('sh scripts/smoke.sh https://scrm.snilld.in');
-    expect(job('staging')).toContain('sh scripts/smoke.sh https://staging.nexus-scrm.pages.dev');
+    expect(job('staging')).toContain('sh scripts/smoke.sh https://staging.nexus-scrm-staging.pages.dev');
     expect(deploy.match(/sh scripts\/deploy-preflight.sh (staging|production)/g)).toEqual(['sh scripts/deploy-preflight.sh staging', 'sh scripts/deploy-preflight.sh production']);
   });
 

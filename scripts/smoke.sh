@@ -2,7 +2,7 @@
 # The checks after every deploy of the NEXUS business app (nexus-scrm), against one address. Reads only, signs in as
 # nobody and needs no secret. Exits 1 if any check fails. .github/workflows/deploy.yml runs it after each deploy.
 #
-#   sh scripts/smoke.sh https://staging.nexus-scrm.pages.dev [expected short commit]
+#   sh scripts/smoke.sh https://staging.nexus-scrm-staging.pages.dev [expected short commit]
 #   sh scripts/smoke.sh https://scrm.snilld.in 1a2b3c4
 #   sh scripts/smoke.sh http://localhost:8788
 #

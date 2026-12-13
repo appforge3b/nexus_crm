@@ -231,14 +231,16 @@ NEXUS CRM is deployed on Cloudflare Pages across two projects. The business app 
 |---|---|---|---|---|---|
 | **Demo Instance** | Showcase (seeded, static only) | [https://crm.snilld.in](https://crm.snilld.in) | `nexus-crm` | none (browser only) | none |
 | **Business App** | Multi-tenant production (Google sign-in, D1) | [https://scrm.snilld.in](https://scrm.snilld.in) | `nexus-scrm` (branch `main`) | `nexus-scrm` | `nexus-jobs` |
-| **Staging** | Try changes and migrations before production. Test data; email goes only to our own test addresses | [https://staging.nexus-scrm.pages.dev](https://staging.nexus-scrm.pages.dev) | `nexus-scrm` (branch `staging`) | `nexus-scrm-staging` | `nexus-jobs-staging` |
+| **Staging** | Try changes and migrations before production. Test data; email goes only to our own test addresses | [https://staging.nexus-scrm-staging.pages.dev](https://staging.nexus-scrm-staging.pages.dev) | `nexus-scrm-staging` (branch `staging`), in the staging account | `nexus-scrm-staging` | `nexus-jobs-staging` |
 
 `https://nexus-scrm.pages.dev` is the same production deployment as `scrm.snilld.in`, on the same database. It is not a staging copy.
+
+**Two Cloudflare accounts.** Production (and the demo) are in the `snilld` account. Staging is in its own account, `agent-office-staging`, which it shares with the-office's staging. A staging token or a staging command run against the wrong account cannot reach production's database, project or job.
 
 **Working rule: staging first, then production.** The normal path is GitHub Actions (`.github/workflows/deploy.yml`):
 
 1. **Merge to main.** When the Tests pass, the change is deployed to staging (site, migrations and sending job) and checked there automatically. Migration files merged to main reach the staging database this way, so get them right before merging.
-2. **Test on staging** at https://staging.nexus-scrm.pages.dev.
+2. **Test on staging** at https://staging.nexus-scrm-staging.pages.dev.
 3. **Release to production.** Press **Run workflow** on Actions ➔ Deploy. It deploys and checks staging again with the same commit, waits for the owner to approve, records the database's restore point, then migrates and deploys production and checks it.
 
 The [Operator Guide, section 6](docs/OPERATOR_GUIDE.md#6-deploying) has the details, how to restore, and the one-time setup the owner does (two Cloudflare tokens and two GitHub environments). The local commands under [Deployments](#4-deployments) still work and are the fallback.
@@ -269,7 +271,7 @@ Both instances are managed under the `snilld.in` zone on Cloudflare:
 
 ### Staging
 
-Staging is a second copy of the business app: the same Pages project deployed to the branch `staging`, bound to its own database `nexus-scrm-staging`, with its own copy of the sending job, `nexus-jobs-staging`.
+Staging is a second copy of the business app in its own Cloudflare account, `agent-office-staging`: the Pages project `nexus-scrm-staging` deployed to the branch `staging`, bound to its own database `nexus-scrm-staging`, with its own copy of the sending job, `nexus-jobs-staging`. Until 13 Dec 2026 it was the branch `staging` of the production project, in the production account; [Moving staging to its own account](#moving-staging-to-its-own-account) says how it moved.
 
 - **It only emails our own test addresses.** Both the site and the job set `APP_ENV = "staging"` and `STAGING_SEND_TO = "getnext.website"` in their staging blocks. On staging, `MAIL_MODE` is not used: each email is really sent only when its address is on that list (`mailMayGo` in `server/app-env.js`, matching in `js/send-to.js`), and every other email is recorded as a test send, as before. Answers to replies follow the same rule.
   - **What matches.** A listed domain matches every address on it, plus-addresses included (`name+lead0042@getnext.website`), but not its subdomains unless those are listed too. A listed full address matches itself and its plus-addresses. Case does not matter.
@@ -279,47 +281,76 @@ Staging is a second copy of the business app: the same Pages project deployed to
   - **Who may do what** still treats staging as test mode: the person who approved an email (or an admin) can press **Run now**.
 - **It says so on every page.** `/api/me` returns `environment: "staging"` and `stagingSendTo` there. The app shows a banner above everything ("Staging: test data. Email is only really sent to getnext.website addresses."; "Staging: test data, nothing is sent" when the list is empty) and puts "Staging" in the tab title. The Queue marks each waiting email "will really be sent" or "test only, not sent", and the **Recently gone** list says "sent" or "recorded as a test, not sent". Production does not return the fields and shows no banner.
 - **Changing the list.** Edit `STAGING_SEND_TO` in **both** `wrangler.toml` (`[env.preview.vars]`) and `jobs/wrangler.toml` (`[env.staging.vars]`), comma-separated, the same in both. Run `npm run check:staging`, then redeploy **both** the site (`npm run deploy:staging`) and the job (`npm run deploy:jobs:staging`): the site decides what the screen says, the job decides what is sent.
-- **It cannot reach the production database by mistake.** `wrangler.toml` binds the database for every non-production branch deploy (Pages calls these "preview" deployments) in `[env.preview]`, and `jobs/wrangler.toml` does the same in `[env.staging]`. `npm run check:staging` (run first by every staging command) refuses to go on if either id is missing or not a D1 id, is the production id, differs between the two files, or if `APP_ENV` is missing.
-- **Every preview deploy uses staging.** Pages has no per-branch settings, so any deploy to a branch other than `main` gets the `[env.preview]` block, the staging database and the banner. Before this setup, such a deploy would have used the production database.
+- **It cannot reach the production database by mistake.** It is in another Cloudflare account. Within it, `wrangler.toml` binds the database for every non-production branch deploy (Pages calls these "preview" deployments) in `[env.preview]`, and `jobs/wrangler.toml` does the same in `[env.staging]`. `npm run check:staging` (run first by every staging command) refuses to go on if either id is missing or not a D1 id, is the production id or the old staging database's, differs between the two files, or if `APP_ENV` is missing.
+- **Every preview deploy reads `[env.preview]`.** Pages has no per-branch settings, so any deploy to a branch other than the project's production branch gets the `[env.preview]` block and the banner. In `nexus-scrm-staging` that is staging. A preview deploy of the production project `nexus-scrm` gets the staging database's id too, but the production account has no database with that id, so it cannot reach staging's data, and never production's.
 
 **Commands**
+
+Wrangler signed in as the owner sees both accounts. Tell it which one: put the staging account's id in front of every staging command (`CLOUDFLARE_ACCOUNT_ID=<staging account id> npm run deploy:staging`), or pick `agent-office-staging` when it asks. Picking the wrong account fails: the production account has no `nexus-scrm-staging` project and no database with the staging id.
 ```bash
-npm run deploy:staging        # check, build, apply migrations to nexus-scrm-staging only, deploy the "staging" branch
+npm run deploy:staging        # check, build, apply migrations to nexus-scrm-staging only, deploy the "staging" branch of nexus-scrm-staging
 npm run deploy:jobs:staging   # check, then deploy nexus-jobs-staging (same five-minute timer, staging database)
 npm run db:migrate:staging    # check, then apply migrations to nexus-scrm-staging only
 ```
 
-**One-time setup (run once by the owner, signed in to Wrangler)**
-1. **Create the database** (done on 11 Dec 2026; its id is already in both files). If it is ever recreated, paste the new `database_id` into **both** `wrangler.toml` (`[[env.preview.d1_databases]]`) and `jobs/wrangler.toml` (`[[env.staging.d1_databases]]`). Then check it:
+**One-time setup (run once by the owner, signed in to Wrangler, every command against the staging account)**
+1. **Create the database** in `agent-office-staging` and paste the `database_id` it prints into **both** `wrangler.toml` (`[[env.preview.d1_databases]]`) and `jobs/wrangler.toml` (`[[env.staging.d1_databases]]`), then check and migrate it:
    ```bash
-   npx wrangler d1 create nexus-scrm-staging
+   CLOUDFLARE_ACCOUNT_ID=<staging account id> npx wrangler d1 create nexus-scrm-staging
    npm run check:staging
+   CLOUDFLARE_ACCOUNT_ID=<staging account id> npm run db:migrate:staging
    ```
-2. **Set the site's secrets for the preview environment.** `--env preview` is what makes them apply to the staging branch and not to production:
+2. **Create the Pages project.** Its address should be `nexus-scrm-staging.pages.dev`. If Cloudflare gives it another one (the name is taken), use that address everywhere this guide and `.github/workflows/deploy.yml` say `nexus-scrm-staging.pages.dev`.
    ```bash
-   npx wrangler pages secret put GOOGLE_CLIENT_ID --project-name nexus-scrm --env preview
-   npx wrangler pages secret put GOOGLE_CLIENT_SECRET --project-name nexus-scrm --env preview
-   npx wrangler pages secret put COOKIE_SECRET --project-name nexus-scrm --env preview
-   npx wrangler pages secret put SUPER_ADMIN_EMAILS --project-name nexus-scrm --env preview
-   npx wrangler pages secret put GMAIL_CLIENT_ID --project-name nexus-scrm --env preview
-   npx wrangler pages secret put GMAIL_CLIENT_SECRET --project-name nexus-scrm --env preview
-   npx wrangler pages secret put MAILBOX_KEY --project-name nexus-scrm --env preview
+   CLOUDFLARE_ACCOUNT_ID=<staging account id> npx wrangler pages project create nexus-scrm-staging --production-branch main
    ```
-3. **Set the job's secrets** on `nexus-jobs-staging` (the same values as step 2):
+3. **Set the site's secrets for the preview environment.** Staging is the branch `staging`, so its secrets go in `--env preview`:
+   ```bash
+   npx wrangler pages secret put GOOGLE_CLIENT_ID --project-name nexus-scrm-staging --env preview
+   npx wrangler pages secret put GOOGLE_CLIENT_SECRET --project-name nexus-scrm-staging --env preview
+   npx wrangler pages secret put COOKIE_SECRET --project-name nexus-scrm-staging --env preview
+   npx wrangler pages secret put SUPER_ADMIN_EMAILS --project-name nexus-scrm-staging --env preview
+   npx wrangler pages secret put GMAIL_CLIENT_ID --project-name nexus-scrm-staging --env preview
+   npx wrangler pages secret put GMAIL_CLIENT_SECRET --project-name nexus-scrm-staging --env preview
+   npx wrangler pages secret put MAILBOX_KEY --project-name nexus-scrm-staging --env preview
+   ```
+   (Each with `CLOUDFLARE_ACCOUNT_ID=<staging account id>` in front, as above.)
+4. **Set the job's secrets** on `nexus-jobs-staging` (the same values as step 3):
    ```bash
    npx wrangler secret put MAILBOX_KEY --config jobs/wrangler.toml --env staging
    npx wrangler secret put GMAIL_CLIENT_ID --config jobs/wrangler.toml --env staging
    npx wrangler secret put GMAIL_CLIENT_SECRET --config jobs/wrangler.toml --env staging
    ```
    If Wrangler says the Worker does not exist yet, run `npm run deploy:jobs:staging` first and then set the secrets.
-4. **Use a different `COOKIE_SECRET` and `MAILBOX_KEY` from production** (for example `openssl rand -base64 48` for each). `COOKIE_SECRET` signs the sign-in cookies, so a separate one means a staging session can never be accepted by production. `MAILBOX_KEY` encrypts the mailbox tokens, so a separate one means tokens stored in staging cannot be read with the production key, and a key leaked from staging does not open production's mailboxes.
-5. **Add the redirect URIs in Google Cloud.** On the sign-in OAuth client: `https://staging.nexus-scrm.pages.dev/auth/callback`. On the Gmail OAuth client: `https://staging.nexus-scrm.pages.dev/auth/mail/callback`.
-6. **Deploy:**
+5. **Use a different `COOKIE_SECRET` and `MAILBOX_KEY` from production** (for example `openssl rand -base64 48` for each). `COOKIE_SECRET` signs the sign-in cookies, so a separate one means a staging session can never be accepted by production. `MAILBOX_KEY` encrypts the mailbox tokens, so a separate one means tokens stored in staging cannot be read with the production key, and a key leaked from staging does not open production's mailboxes.
+6. **Add the redirect URIs in Google Cloud.** On the sign-in OAuth client: `https://staging.nexus-scrm-staging.pages.dev/auth/callback`. On the Gmail OAuth client: `https://staging.nexus-scrm-staging.pages.dev/auth/mail/callback`.
+7. **Deploy:**
    ```bash
    npm run deploy:staging
    npm run deploy:jobs:staging
    ```
-7. **Create the first tenant.** The staging database starts empty. A super admin (an address in the staging `SUPER_ADMIN_EMAILS`) signs in at `https://staging.nexus-scrm.pages.dev/admin` and creates a test company, then imports test data only.
+8. **Create the first tenant**, unless the old staging data was copied in (below). A super admin (an address in the staging `SUPER_ADMIN_EMAILS`) signs in at `https://staging.nexus-scrm-staging.pages.dev/admin` and creates a test company, then imports test data only.
+
+### Moving staging to its own account
+
+Staging was first set up (11 Dec 2026) as the branch `staging` of the production project, with its database `nexus-scrm-staging` and its job `nexus-jobs-staging` in the production account. To move it, with its data, to `agent-office-staging`, in this order:
+
+1. **Tell testers to stop using** https://staging.nexus-scrm.pages.dev. Anything they change there after the copy is lost.
+2. **Stop the old staging job**, so it cannot send from the old copy while the new one runs. In the production account:
+   ```bash
+   CLOUDFLARE_ACCOUNT_ID=<production account id> npx wrangler delete --config jobs/wrangler.toml --env staging
+   ```
+   This deletes only the Worker `nexus-jobs-staging` there (its code is in this repository). The old database is not touched.
+3. **Do steps 1 and 2 of the one-time setup above**: the new database, migrated, and the Pages project.
+4. **Copy the data.** A dry run first: it checks both accounts and databases and prints each table's row count, nothing else. Then the copy:
+   ```bash
+   npm run staging:move-db -- --from <production account id> --to <staging account id>
+   npm run staging:move-db -- --from <production account id> --to <staging account id> --apply
+   ```
+   It reads only the old staging database (it refuses any other, production's above all) and writes only to the new one, which must have no rows yet. It copies every table, rebuilds lead search, and compares the row counts at the end. D1's own export cannot be used: it does not support databases with a search table.
+5. **Do steps 3 to 7 of the one-time setup.** For `MAILBOX_KEY`, reuse the old staging value if you have it: connected mailboxes then keep working. With a new value, each mailbox shows that it must be connected again.
+6. **Check staging** at https://staging.nexus-scrm-staging.pages.dev: sign in, the leads and their search, the campaigns and the mailboxes. Then run the [end-to-end test on staging](docs/OPERATOR_GUIDE.md#end-to-end-test-on-staging).
+7. **Afterwards, clear the old staging out of the production account** (the owner's call, once the new staging is checked): delete the database `nexus-scrm-staging` there (`CLOUDFLARE_ACCOUNT_ID=<production account id> npx wrangler d1 delete nexus-scrm-staging`), the `nexus-scrm` project's preview secrets (`npx wrangler pages secret delete <NAME> --project-name nexus-scrm --env preview`, same account), and the old staging deployments of `nexus-scrm` in the dashboard. Remove the old redirect URIs from both Google OAuth clients.
 
 ---
 
@@ -452,7 +483,7 @@ npm run deploy:jobs
 # The production check on its own: the site and the job must set the same MAIL_MODE
 npm run check:production
 
-# Deploy to staging first (staging.nexus-scrm.pages.dev, its own database, emails only the STAGING_SEND_TO test addresses)
+# Deploy to staging first (staging.nexus-scrm-staging.pages.dev in the staging account, its own database, emails only the STAGING_SEND_TO test addresses)
 npm run deploy:staging
 npm run deploy:jobs:staging
 
