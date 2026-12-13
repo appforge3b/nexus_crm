@@ -14,6 +14,12 @@
 # its standard input: nothing is printed, nothing is written to a file. Existing secrets with these names are replaced.
 set -eu
 
+# Wrangler remembers the last Pages account in its cache, and for Pages secrets that cached account wins over
+# CLOUDFLARE_ACCOUNT_ID. An empty cache of our own makes every call use the account from the environment.
+WRANGLER_CACHE_DIR=$(mktemp -d)
+export WRANGLER_CACHE_DIR
+trap 'rm -rf "$WRANGLER_CACHE_DIR"' EXIT
+
 PROJECT=nexus-scrm
 SITE="GMAIL_CLIENT_ID GMAIL_CLIENT_SECRET MAILBOX_KEY"
 JOB="MAILBOX_KEY GMAIL_CLIENT_ID GMAIL_CLIENT_SECRET"
