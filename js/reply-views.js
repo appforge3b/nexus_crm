@@ -68,6 +68,7 @@ function card(reply, view) {
     ${reply.subject ? `<p class="reply-subject"><span class="muted">Subject</span> ${esc(reply.subject)}</p>` : ''}
     <div class="reply-text" data-reply-text>${esc(reply.body)}</div>
     ${reply.bodyPending ? '<p class="muted small">This is the preview. The full text arrives within a few minutes.</p>' : ''}
+    ${reply.categorySource === 'auto' && reply.status === 'open' && !reply.followUpOn ? `<p class="muted small" data-reply-hold>Until you sort this reply, ${esc(who)} is on hold in every campaign: no email can be approved or sent to them. Choose its category, answer it, set a reminder or mark it handled to release them.${reply.category === 'opt_out' ? ' If they asked to stop, press Never contact again.' : ''}</p>` : ''}
     ${reply.original ? `<details class="reply-original"><summary>The email they answered: ${esc(reply.original.subject)}</summary><div class="reply-text">${esc(reply.original.body)}</div></details>` : ''}
     ${actions(reply, view)}
   </article>`;

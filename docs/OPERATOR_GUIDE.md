@@ -47,7 +47,7 @@ To change the list, edit `STAGING_SEND_TO` in both `wrangler.toml` (`[env.previe
 5. **Reply.** From that inbox, reply to the email (as `name@getnext.website`; that is fine, replies are matched by conversation, not by address).
 6. **See it in Replies.** Within about five minutes it is on Outreach ➔ **Replies**, sorted (for example "Interested"), and the lead's campaign has stopped.
 7. **Answer it.** Write an answer and press **Send answer**. It arrives in the same conversation in that inbox.
-8. **Opt out.** On a second test lead, repeat steps 2 to 5 and reply "Please remove me from your list." It shows on Replies as **Asked to stop**. Press **Never contact again** and confirm: the lead is marked do not contact, and both `name@getnext.website` and the lead's own address go on the never-contact list (Settings). A new email to that lead can no longer be approved.
+8. **Opt out.** On a second test lead, repeat steps 2 to 5 and reply "Please remove me from your list." It shows on Replies as **Asked to stop**. Before you press anything, check the hold: in the Queue that lead is left out, and approving any email to them (in any campaign) says "This lead has a reply waiting to be sorted". Press **Never contact again** and confirm: the lead is marked do not contact, and both `name@getnext.website` and the lead's own address go on the never-contact list (Settings). A new email to that lead can no longer be approved.
 
 Emails to anyone not on the list are only recorded at each step ("test only, not sent"; "recorded as a test, not sent"), and NEXUS reads no inbox for them.
 
