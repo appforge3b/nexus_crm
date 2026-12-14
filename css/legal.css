@@ -1,0 +1,28 @@
+/* The privacy policy and terms pages: plain reading pages in the app's colours, no script. */
+@import url('tokens.css');
+
+body {
+  margin: 0;
+  background: var(--bg-void);
+  color: var(--text-primary);
+  font: 16px/1.65 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+.legal {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 48px 24px 64px;
+}
+
+.legal h1 { font-size: 2rem; margin: 0 0 8px; }
+.legal h2 { font-size: 1.2rem; margin: 36px 0 8px; }
+.legal p, .legal li { color: var(--text-secondary); }
+.legal strong { color: var(--text-primary); }
+.legal ul { padding-left: 1.25em; }
+.legal li { margin: 6px 0; }
+.legal a { color: #a5b4fc; }
+
+.legal-brand { margin: 0 0 32px; font-weight: 700; letter-spacing: 0.08em; }
+.legal-brand a { color: var(--text-primary); text-decoration: none; }
+.legal-meta { font-size: 0.9rem; color: var(--text-muted); }
+.legal-links { margin-top: 48px; font-size: 0.9rem; }
