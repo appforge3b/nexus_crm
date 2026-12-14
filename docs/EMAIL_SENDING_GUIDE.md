@@ -60,10 +60,11 @@ These limits are built in. They are not settings, and they are not a target to w
 
 | Rule | Value |
 | --- | --- |
-| Daily limit per mailbox, first week (from its first real send) | 10 emails |
-| Second week | 20 |
-| Third week | 30 |
-| From the fourth week | 40 (the ceiling) |
+| Daily limit per mailbox, first seven days (from its first real send) | 10 emails |
+| Days 8 to 14 | 20 |
+| Days 15 to 21 | 30 |
+| From day 22 | 40 (the ceiling) |
+| Lower cap set by an admin | Each step stops at that mailbox's own daily cap (1 to 40) |
 | Sending hours | Weekdays, 8am to 1pm US Eastern |
 | Spacing | Emails are spread evenly across the window, not sent in a burst |
 | Per run of the sending job | At most 5 emails every 5 minutes in total, shared by every workspace on the server |
@@ -145,8 +146,8 @@ An email cannot be approved until all of these pass:
 ## 8. Replies and opt-outs
 
 - **Answer the same working day.** A reply is the best signal a mailbox can earn, and a fast answer is how leads turn into meetings.
-- **A reply stops that lead's campaign** automatically, so they do not get the next step while you are talking. NEXUS reads each mailbox every few minutes. A paused or disconnected mailbox is not read; once it is resumed or connected again, NEXUS reads the replies and bounces that came in meanwhile for emails it sent in the last 30 days. Anything older has to be checked in the inbox by hand.
-- **A reply nobody has sorted puts the lead on hold in every campaign.** Nothing more can be approved or sent to them, in any campaign, until someone reads the reply and sorts it (chooses its category, answers it, sets a reminder or marks it handled; an answer recorded in test mode does not count). The category NEXUS guesses does not release the hold. A reply sorted as **Asked to stop** keeps the lead on hold for good. This is why opt-outs worded in ways NEXUS does not recognise still stop all email until a person has read them.
+- **A reply stops that lead's campaign** automatically, so they do not get the next step while you are talking. NEXUS reads each mailbox every few minutes. A paused or disconnected mailbox is not read; once it is resumed or connected again, NEXUS reads the replies and bounces that came in meanwhile for emails it sent in the last 30 days. Anything older has to be checked in the inbox by hand. After a long gap or a reconnect, NEXUS reads only a limited number of messages in one go (up to 1,000 inbox messages listed and 15 read); anything beyond that is not read later, and the run's log says so. So after a long pause also look through the inbox yourself.
+- **A reply nobody has sorted puts the lead on hold in every campaign.** Nothing more can be approved or sent to them, in any campaign, until someone reads the reply and sorts it (chooses its category, answers it, sets a reminder or marks it handled; an answer recorded in test mode does not count). The category NEXUS guesses does not release the hold. A reply sorted as **Asked to stop** keeps the lead on hold for good. If NEXUS itself guessed **Asked to stop**, the lead is on hold from the start: a reminder does not release them, and answering the reply or marking it handled keeps them on hold for good. If they did not ask to stop, change the category first. This is why opt-outs worded in ways NEXUS does not recognise still stop all email until a person has read them.
 - **"No", "remove me", "stop", or anything like it:** press **Never contact again**. Do not argue, do not send a last email. This is a legal requirement as well as good practice.
 - **Out-of-office and automatic replies** are not answers. NEXUS ignores the ones that mark themselves as automatic (most mail systems do this), so the campaign carries on. It does not read the text, so one that is not marked is treated as a reply and stops the campaign. NEXUS cannot put a stopped lead back into the same campaign. If you see one in Replies and the person is simply away, change the reply's category to **Not now**, pick a date after today under **Remind me on**, and press **Remind me**. The reply moves to **Coming back later** and returns to your list on that day, when you follow up by hand. The reminder control only shows for the **Not now** category.
 - **An angry reply** is handled the same as an opt-out. Tell an admin if it mentions a complaint or a regulator.

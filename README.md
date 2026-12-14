@@ -319,7 +319,7 @@ Email steps of a campaign can be sent by NEXUS itself, from each person's own Go
 **How it works**
 - In the Queue, the person who owns a lead reads and edits the email, then clicks **Approve and schedule**. Nothing is sent without that click.
 - The server checks the text (plain text, one link at most, no unfilled `{fields}`, none of the words we never promise), adds the opt-out line and postal address, and gives the email the mailbox's next free time: weekdays, 8am to 1pm Eastern, spread across the window.
-- Each mailbox has a daily cap (40 at most). A mailbox starts at 10 a day and grows by 10 each week, counted from its first real send (`mailboxes.first_sent_at`, migration `0009_mail_go_live.sql`). Test sends do not start it, so a mailbox connected weeks before sending went live still starts at 10.
+- Each mailbox has a daily cap (40 at most). A mailbox starts at 10 a day and grows by 10 every seven days (up to its own cap), counted from its first real send (`mailboxes.first_sent_at`, migration `0009_mail_go_live.sql`). Test sends do not start it, so a mailbox connected weeks before sending went live still starts at 10.
 - A scheduled job (`jobs/worker.js`, the `nexus-jobs` Worker) runs every five minutes. It reads replies and bounces first, then sends what is due. Each email is checked again at that moment: do-not-contact, the never-contact list, a paused campaign or a lead that has moved on all cancel it.
 - In production an email goes only if sending was already live when it was approved (`mail_messages.approved_live`, migration `0009_mail_go_live.sql`). An email approved in test mode is recorded as a test send at its time, even after `MAIL_MODE` becomes `"live"`, and **Send now** refuses it. Staging ignores this and keeps its allow-list.
 - A setup fault stops a run of the job before it claims any email: a `MAILBOX_KEY` that reads none of the saved mailbox tokens, `GMAIL_CLIENT_ID` or `GMAIL_CLIENT_SECRET` missing while sending can really happen, or Google refusing those client settings (`invalid_client`). No mailbox and no email is changed, and the run's log line (`"job": "mail"`) says what is wrong in `stopped`. Only Google refusing a mailbox (`invalid_grant`, or 401 from Gmail) disconnects it. If one token alone cannot be read while others can, that mailbox is paused with "NEXUS could not read the saved Google access for this mailbox. Connect it again."
@@ -353,7 +353,7 @@ To go live:
 2. Check the job's secrets: the same `MAILBOX_KEY` as the site, and `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET`. If one is wrong or missing, each run stops and says so in `stopped` in its log line, and changes nothing.
 3. Decide what to do with emails still waiting from test mode. They will not be sent for real: each is recorded as a test send at its time. To send one for real, cancel it in the Queue and approve it again after the switch.
 4. Set `MAIL_MODE = "live"` in both files, run `npm run check:production`, then deploy both: `npm run deploy:scrm` and `npm run deploy:jobs`.
-5. Expect 10 emails a day per mailbox in the first week after each mailbox's first real send, then 20, 30 and 40.
+5. Expect 10 emails a day per mailbox in the first seven days after each mailbox's first real send, then 20, 30 and 40 (or less if a mailbox has a lower daily cap).
 
 ---
 
