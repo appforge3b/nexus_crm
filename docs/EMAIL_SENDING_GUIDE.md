@@ -81,7 +81,7 @@ The limit is per mailbox, so total volume is the number of warmed-up mailboxes t
 | 5 | 200 | 1,000 |
 | 10 | 400 | 2,000 |
 
-One person can connect more than one mailbox; NEXUS then uses whichever has the earliest free time. Each address can be connected once per workspace.
+One person can connect more than one mailbox. A first email goes from whichever of that person's mailboxes has the earliest free time, so a batch spreads across them within each one's daily limit. A follow-up goes from the mailbox that sent that lead the earlier email in the campaign (see Follow-ups). Each address can be connected once per workspace.
 
 Only add volume as fast as the team can answer replies the same day. Unanswered replies waste the leads that cost the most to get.
 
@@ -127,7 +127,7 @@ An email cannot be approved until all of these pass:
 - **Vary the wording.** Hundreds of identical emails from one mailbox are a spam signal. Use the fields, and edit the opening line when you have something specific.
 
 ### Follow-ups
-- A follow-up goes into the same conversation as the earlier email when that email was really sent from the same mailbox. You can leave its subject blank: NEXUS then uses "Re:" and the subject of the last email really sent to that lead in that campaign from that mailbox (it does not add a second "Re:" if that subject already starts with one). If no earlier email was sent from that mailbox, a blank subject is refused and you need to write one.
+- A follow-up goes from the same mailbox as the earlier email to that lead in the campaign, even if another of your mailboxes is free sooner, so it lands in the same conversation from the same address. Only if that mailbox is paused, disconnected or no longer yours does it go from another of your mailboxes, as a new conversation. You can leave its subject blank: NEXUS then uses "Re:" and the subject of the last email really sent to that lead in that campaign from that mailbox (it does not add a second "Re:" if that subject already starts with one). If no earlier email was sent from that mailbox, a blank subject is refused and you need to write one.
 - Two or three follow-ups, several working days apart, is enough. Stop after that.
 - Make each follow-up shorter than the one before, and add something new rather than "just checking in".
 

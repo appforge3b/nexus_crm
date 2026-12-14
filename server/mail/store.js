@@ -184,10 +184,13 @@ export async function recentMessages(db, tenantId, now) {
   return results.map(messageRow);
 }
 
-/** The last email that actually went to this lead in this campaign, so a follow-up joins the same conversation. */
-export async function lastSent(db, { tenantId, contactId, campaignId, mailboxId }) {
-  return messageRow(await db.prepare(`SELECT * FROM mail_messages WHERE tenant_id = ?1 AND contact_id = ?2 AND campaign_id = ?3 AND mailbox_id = ?4
-    AND status = 'sent' ORDER BY sent_at DESC LIMIT 1`).bind(tenantId, contactId, campaignId, mailboxId).first());
+/**
+ * The last email that actually went to this lead in this campaign, so a follow-up joins the same conversation.
+ * With a mailbox, only that mailbox's emails count; without one, any mailbox's.
+ */
+export async function lastSent(db, { tenantId, contactId, campaignId, mailboxId = null }) {
+  return messageRow(await db.prepare(`SELECT * FROM mail_messages WHERE tenant_id = ?1 AND contact_id = ?2 AND campaign_id = ?3
+    AND (?4 IS NULL OR mailbox_id = ?4) AND status = 'sent' ORDER BY sent_at DESC LIMIT 1`).bind(tenantId, contactId, campaignId, mailboxId).first());
 }
 
 export async function cancelScheduled(db, tenantId, { id = null, contactId = null, mailboxId = null, reason }) {
