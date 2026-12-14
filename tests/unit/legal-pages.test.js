@@ -31,6 +31,8 @@ describe('the privacy policy and terms pages (needed for Google sign-in and Gmai
     for (const page of [privacy, terms]) {
       expect(page).not.toMatch(/—/);
       expect(page).not.toMatch(/\b(compliant|certified|guaranteed|lawsuit-proof)\b/i);
+      expect(page).not.toMatch(/\[(BUSINESS NAME|CONTACT EMAIL|DATE)\]/);
+      expect(page).toContain('Snilld AI Pvt Ltd');
     }
   });
 });
