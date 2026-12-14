@@ -10,8 +10,8 @@ NEXUS runs as two separate sites so that demos and real work never mix:
 
 | Site | Address | Purpose | Sign-in | Where data lives |
 |---|---|---|---|---|
-| **Demo** | [https://crm.snilld.in](https://crm.snilld.in) | Walkthroughs, onboarding, practice | None | Only in the visitor's browser, filled with sample data |
-| **Business app** | [https://scrm.snilld.in](https://scrm.snilld.in) | Each company's real work, shared by its team | Google, invite only | In the company's workspace on the server, with a copy on each device for speed and offline use |
+| **Demo** | [https://demo.nexus.snilld.in](https://demo.nexus.snilld.in) | Walkthroughs, onboarding, practice | None | Only in the visitor's browser, filled with sample data |
+| **Business app** | [https://nexus.snilld.in](https://nexus.snilld.in) | Each company's real work, shared by its team | Google, invite only | In the company's workspace on the server, with a copy on each device for speed and offline use |
 
 ```
                               ┌─────────────────────────────┐
@@ -20,7 +20,7 @@ NEXUS runs as two separate sites so that demos and real work never mix:
                                              │
                      ┌───────────────────────┴───────────────────────┐
                      ▼                                               ▼
-         DEMO: crm.snilld.in                            BUSINESS: scrm.snilld.in
+    DEMO: demo.nexus.snilld.in                         BUSINESS: nexus.snilld.in
     ┌───────────────────────────┐                   ┌───────────────────────────────┐
     │ • Sample data on arrival  │                   │ • Sign in with Google         │
     │ • For demos and practice  │                   │ • One workspace per company   │
@@ -89,7 +89,7 @@ Members can see their workspace's ID in **Settings ➔ Workspace**, with a copy 
 
 ## 3. Creating Company Workspaces (Super Admins)
 
-Super admins are the Google accounts listed in the server's `SUPER_ADMIN_EMAILS` setting. They open **[scrm.snilld.in/admin](https://scrm.snilld.in/admin)**.
+Super admins are the Google accounts listed in the server's `SUPER_ADMIN_EMAILS` setting. They open **[nexus.snilld.in/admin](https://nexus.snilld.in/admin)**.
 
 To onboard a company:
 1. Enter the **Company name**.
@@ -102,7 +102,7 @@ The owner can sign in straight away and invite the rest of their team. Each tena
 
 ## 4. Bringing Over Data Saved Before Sign-In
 
-Before sign-in was added, everything on `scrm.snilld.in` was saved only in the browser that used it. When a workspace owner signs in **in that same browser** and the workspace is still empty, NEXUS offers **Bring your existing data into [workspace]** with a count of what it found:
+Before sign-in was added, everything on `scrm.snilld.in` (the business app's earlier address) was saved only in the browser that used it. Browser storage belongs to the address, so this works only on `scrm.snilld.in`. When a workspace owner signs in **in that same browser, at `scrm.snilld.in`,** and the workspace is still empty, NEXUS offers **Bring your existing data into [workspace]** with a count of what it found:
 - **Import into workspace** uploads it for the whole team. The old copy stays in the browser as a backup and the offer doesn't appear again.
 - **Not now** leaves everything as it is. **Settings ➔ Data Management** keeps a tip with **Import it** and **Download a copy** until the owner decides.
 - If the data is in a different browser, export it there first and use **Import Data** in the new workspace.
@@ -128,7 +128,7 @@ The normal path is: **merge to main → test on staging → press Run workflow f
 - **Every merge to main.** When the **Tests** run for that push passes, the **Staging** job:
   1. checks the staging config
   2. applies new migrations to `nexus-scrm-staging`
-  3. deploys the site to https://staging.nexus-scrm-staging.pages.dev (the project `nexus-scrm-staging`, in the staging account `agent-office-staging`)
+  3. deploys the site to https://staging.nexus.snilld.in (the project `nexus-scrm-staging`, in the staging account `agent-office-staging`)
   4. deploys the staging sending job (`nexus-jobs-staging`)
   5. checks both
 
@@ -140,7 +140,7 @@ The normal path is: **merge to main → test on staging → press Run workflow f
   4. records the production database's restore point (below)
   5. checks the production config
   6. applies new migrations to `nexus-scrm`
-  7. deploys the site to https://scrm.snilld.in
+  7. deploys the site to https://nexus.snilld.in
   8. deploys the production sending job (`nexus-jobs`)
   9. checks both
 - **What is checked after each deploy** (`scripts/smoke.sh`, read-only, no secrets):

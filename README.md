@@ -31,7 +31,7 @@ NEXUS is designed for speed and clarity:
 - **Zero Runtime Dependencies:** Pure modern ES modules, native Canvas 2D charts, and CSS variables. Loads instantly with a negligible footprint.
 - **Tactical Daily Focus:** Opens directly to **The Briefing**, a morning mission control highlighting high-probability deals, immediate follow-ups, and pipeline velocity.
 - **Works Offline, Syncs Online:** Every screen reads from a validated local copy, so it stays instant and keeps working without signal. In the business app, changes queue up and sync to the server when you reconnect. Full JSON export and import are always available.
-- **One App, Many Companies:** The business app at `scrm.snilld.in` is multi-tenant. Each company is a private workspace (a *tenant*, identified by its `tenant_id`), people sign in with their Google account, and workspaces are invite-only. The public demo at `crm.snilld.in` stays a sign-in-free sandbox with sample data.
+- **One App, Many Companies:** The business app at `nexus.snilld.in` is multi-tenant. Each company is a private workspace (a *tenant*, identified by its `tenant_id`), people sign in with their Google account, and workspaces are invite-only. The public demo at `demo.nexus.snilld.in` stays a sign-in-free sandbox with sample data.
 
 ---
 
@@ -179,11 +179,11 @@ The application employs an isolated, reactive client-side store backed by browse
 - **Excel:** **Settings ➔ Data Management ➔ Excel** downloads a blank template or the current records as `.xlsx`, and imports an edited workbook. The import is previewed, then merged: a row with an ID updates that record, a row without one matches by email, name, or title, or else is added, and nothing is deleted. The workbook is written and read in the browser (`js/xlsx.js`, `js/spreadsheet.js`) with no libraries. In the business app, changes are sent in batches of 200 through `/api/changes`. See the [User Guide](docs/USER_GUIDE.md#55-adding-and-updating-records-in-bulk-with-excel) for the column reference and the bulk-load steps. `npm run template` regenerates [`docs/templates/nexus-import-template.xlsx`](docs/templates/nexus-import-template.xlsx) and the filled-in [`nexus-sample-data.xlsx`](docs/templates/nexus-sample-data.xlsx).
 
 ### Demo vs. Business App
-1. **Demo Site (`crm.snilld.in`):**
+1. **Demo Site (`demo.nexus.snilld.in`):**
    - Automatically bootstrapped with rich sample data on initial visit (`seed: true`).
    - Storage Key: `nexus_data`. Nothing leaves the browser and there is no sign-in.
-2. **Business App (`scrm.snilld.in`):**
-   - Detected by hostname (`scrm.*`). On any other host, add `?mode=cloud` once to switch that browser to the business app, and `?mode=local` to switch back.
+2. **Business App (`nexus.snilld.in`):**
+   - Chosen by the build, not the address: `npm run build:scrm` marks the page `<meta name="nexus-mode" content="business">`, and the demo build keeps `demo`. So the business app works on any address (`nexus.snilld.in`, `staging.nexus.snilld.in`, `localhost:8788`). `?mode=cloud` still switches one browser to the business app on a demo copy, and `?mode=local` switches it back.
    - The server (D1) is the source of truth. Each browser keeps a cache per workspace under `nexus:t:<tenant_id>`, plus an outbox of changes not yet sent (`nexus:t:<tenant_id>:outbox`).
    - Before this app was multi-tenant, scrm kept everything in this browser under `nexus_scrm_data`. That key is now only read once, to offer importing it into the owner's workspace (see [Migrating the Original scrm Data](#migrating-the-original-scrm-data)).
    - `?empty=1` on the local dev server still opens a clean, browser-only copy for quick testing.
@@ -229,26 +229,39 @@ NEXUS CRM is deployed on Cloudflare Pages across two projects. The business app 
 
 | Environment | Purpose | URL | Cloudflare Project | Database | Sending job |
 |---|---|---|---|---|---|
-| **Demo Instance** | Showcase (seeded, static only) | [https://crm.snilld.in](https://crm.snilld.in) | `nexus-crm` | none (browser only) | none |
-| **Business App** | Multi-tenant production (Google sign-in, D1) | [https://scrm.snilld.in](https://scrm.snilld.in) | `nexus-scrm` (branch `main`) | `nexus-scrm` | `nexus-jobs` |
-| **Staging** | Try changes and migrations before production. Test data; email goes only to our own test addresses | [https://staging.nexus-scrm-staging.pages.dev](https://staging.nexus-scrm-staging.pages.dev) | `nexus-scrm-staging` (branch `staging`), in the staging account | `nexus-scrm-staging` | `nexus-jobs-staging` |
+| **Demo Instance** | Showcase (seeded, static only) | [https://demo.nexus.snilld.in](https://demo.nexus.snilld.in) | `nexus-crm` | none (browser only) | none |
+| **Business App** | Multi-tenant production (Google sign-in, D1) | [https://nexus.snilld.in](https://nexus.snilld.in) | `nexus-scrm` (branch `main`) | `nexus-scrm` | `nexus-jobs` |
+| **Staging** | Try changes and migrations before production. Test data; email goes only to our own test addresses | [https://staging.nexus.snilld.in](https://staging.nexus.snilld.in) | `nexus-scrm-staging` (branch `staging`), in the staging account | `nexus-scrm-staging` | `nexus-jobs-staging` |
 
-`https://nexus-scrm.pages.dev` is the same production deployment as `scrm.snilld.in`, on the same database. It is not a staging copy.
+`https://nexus-scrm.pages.dev` is the same production deployment as `nexus.snilld.in`, on the same database. It is not a staging copy. The earlier addresses `scrm.snilld.in` (business app) and `crm.snilld.in` (demo) still serve the same sites until they are retired (see [Changing an address](#changing-an-address)).
 
 **Two Cloudflare accounts.** Production (and the demo) are in the `snilld` account. Staging is in its own account, `agent-office-staging`, which it shares with the-office's staging. A staging token or a staging command run against the wrong account cannot reach production's database, project or job.
 
 **Working rule: staging first, then production.** The normal path is GitHub Actions (`.github/workflows/deploy.yml`):
 
 1. **Merge to main.** When the Tests pass, the change is deployed to staging (site, migrations and sending job) and checked there automatically. Migration files merged to main reach the staging database this way, so get them right before merging.
-2. **Test on staging** at https://staging.nexus-scrm-staging.pages.dev.
+2. **Test on staging** at https://staging.nexus.snilld.in.
 3. **Release to production.** Press **Run workflow** on Actions ➔ Deploy. It deploys and checks staging again with the same commit, waits for the owner to approve, records the database's restore point, then migrates and deploys production and checks it.
 
 The [Operator Guide, section 6](docs/OPERATOR_GUIDE.md#6-deploying) has the details, how to restore, and the one-time setup the owner does (two Cloudflare tokens and two GitHub environments). The local commands under [Deployments](#4-deployments) still work and are the fallback.
 
 ### Cloudflare DNS Configuration
-Both instances are managed under the `snilld.in` zone on Cloudflare:
-- `crm` ➔ CNAME ➔ `nexus-crm-4yg.pages.dev` (Proxied)
-- `scrm` ➔ CNAME ➔ `nexus-scrm.pages.dev` (Proxied)
+All three addresses are in the `snilld.in` zone, in the `snilld` account:
+- `nexus` ➔ CNAME ➔ `nexus-scrm.pages.dev` (Proxied). Custom domain of the Pages project `nexus-scrm`.
+- `demo.nexus` ➔ CNAME ➔ `nexus-crm-4yg.pages.dev` (Proxied). Custom domain of `nexus-crm`.
+- `staging.nexus` ➔ CNAME ➔ **`staging.nexus-scrm-staging.pages.dev`** (Proxied). Custom domain of `nexus-scrm-staging`, which is in the staging account. The target is the `staging` branch's address on purpose: staging is that branch, and the project's main address (`nexus-scrm-staging.pages.dev`, which Cloudflare suggests) serves nothing.
+- `scrm` and `crm`: the earlier addresses, until they are retired.
+
+Pages creates the record itself for a domain in the same account (`nexus`, `demo.nexus`). For `staging.nexus` you add the custom domain in the staging account, then the record here by hand.
+
+### Changing an address
+The site builds its Google sign-in links and cookies from the address it is opened on, and the build (not the address) decides business app or demo, so an address can change without a code change:
+1. Add the new custom domain to the Pages project (and the DNS record, as above).
+2. Add `https://<new address>/auth/callback` and `https://<new address>/auth/mail/callback` to the Google OAuth client's redirect URIs.
+3. Change the address in `.github/workflows/deploy.yml` (environment `url` and smoke check) and in the guides.
+4. People sign in once more on the new address: the sign-in cookie belongs to the address.
+5. **Retire the old address last, with a redirect rule** (Rules ➔ Redirect Rules in the zone, 301 to the new address). Before that, have everyone open the old address once while online, so changes their browser still holds are sent. Browser storage belongs to the address: after the redirect, the old address's browser copy can no longer be opened. On `scrm.snilld.in` this includes any data from before sign-in that was never imported (see [Migrating the Original scrm Data](#migrating-the-original-scrm-data)).
+6. Then remove the old redirect URIs from the OAuth client.
 
 ### One-time setup for the business app
 1. **Create the database** and copy the printed `database_id` into `wrangler.toml`, replacing the zero placeholder:
@@ -256,7 +269,8 @@ Both instances are managed under the `snilld.in` zone on Cloudflare:
    npx wrangler d1 create nexus-scrm
    ```
 2. **Create a Google OAuth client** in Google Cloud Console (APIs & Services ➔ Credentials ➔ OAuth client ID ➔ Web application). Configure the consent screen with the `openid`, `email`, and `profile` scopes only. Add these authorized redirect URIs:
-   - `https://scrm.snilld.in/auth/callback`
+   - `https://nexus.snilld.in/auth/callback`
+   - `https://scrm.snilld.in/auth/callback` (the earlier address, until it is retired)
    - `https://nexus-scrm.pages.dev/auth/callback` (optional, for the preview URL)
    - `http://localhost:8788/auth/callback` (local development)
 3. **Set the secrets** on the Pages project (or keep them in Infisical and pipe them in):
@@ -311,13 +325,13 @@ npm run db:migrate:staging    # check, then apply migrations to nexus-scrm-stagi
    It runs `scripts/push-staging-secrets.sh` under Infisical's staging environment. It refuses if a name is missing, or if the account is not the one holding the staging database. It passes each value to Wrangler without printing it, and can be run again after a value changes in Infisical. The site gets `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `COOKIE_SECRET`, `SUPER_ADMIN_EMAILS`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` and `MAILBOX_KEY`; the job gets `MAILBOX_KEY`, `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET`. If the job does not exist yet, Wrangler creates an empty one to hold them until the first deploy.
 4. **Redeploy after a secret changes**, so the site and the job pick it up (step 7).
 5. **Use a different `COOKIE_SECRET` and `MAILBOX_KEY` from production** (for example `openssl rand -base64 48` for each). `COOKIE_SECRET` signs the sign-in cookies, so a separate one means a staging session can never be accepted by production. `MAILBOX_KEY` encrypts the mailbox tokens, so a separate one means tokens stored in staging cannot be read with the production key, and a key leaked from staging does not open production's mailboxes.
-6. **Add the redirect URIs in Google Cloud.** On the sign-in OAuth client: `https://staging.nexus-scrm-staging.pages.dev/auth/callback`. On the Gmail OAuth client: `https://staging.nexus-scrm-staging.pages.dev/auth/mail/callback`.
+6. **Give staging its address and add the redirect URIs.** In the staging account, add the custom domain `staging.nexus.snilld.in` to `nexus-scrm-staging`; in the `snilld.in` zone, add the CNAME `staging.nexus` ➔ `staging.nexus-scrm-staging.pages.dev` (see [Cloudflare DNS Configuration](#cloudflare-dns-configuration)). In Google Cloud, on the sign-in OAuth client: `https://staging.nexus.snilld.in/auth/callback`. On the Gmail OAuth client: `https://staging.nexus.snilld.in/auth/mail/callback`.
 7. **Deploy:**
    ```bash
    npm run deploy:staging
    npm run deploy:jobs:staging
    ```
-8. **Create the first tenant**, unless the old staging data was copied in (below). A super admin (an address in the staging `SUPER_ADMIN_EMAILS`) signs in at `https://staging.nexus-scrm-staging.pages.dev/admin` and creates a test company, then imports test data only.
+8. **Create the first tenant**, unless the old staging data was copied in (below). A super admin (an address in the staging `SUPER_ADMIN_EMAILS`) signs in at `https://staging.nexus.snilld.in/admin` and creates a test company, then imports test data only.
 
 ### Moving staging to its own account
 
@@ -337,7 +351,7 @@ Staging was first set up (11 Dec 2026) as the branch `staging` of the production
    ```
    It reads only the old staging database (it refuses any other, production's above all) and writes only to the new one, which must have no rows yet. It copies every table, rebuilds lead search, and compares the row counts at the end. D1's own export cannot be used: it does not support databases with a search table.
 5. **Do steps 3 to 7 of the one-time setup.** Keep Infisical's staging `MAILBOX_KEY` as it was (the old staging value), so the copied mailbox keeps working. With a new value, each mailbox shows that it must be connected again.
-6. **Check staging** at https://staging.nexus-scrm-staging.pages.dev: sign in, the leads and their search, the campaigns and the mailboxes. Then run the [end-to-end test on staging](docs/OPERATOR_GUIDE.md#end-to-end-test-on-staging).
+6. **Check staging** at https://staging.nexus.snilld.in: sign in, the leads and their search, the campaigns and the mailboxes. Then run the [end-to-end test on staging](docs/OPERATOR_GUIDE.md#end-to-end-test-on-staging).
 7. **Afterwards, clear the old staging out of the production account** (the owner's call, once the new staging is checked): delete the database `nexus-scrm-staging` there (`CLOUDFLARE_ACCOUNT_ID=<production account id> npx wrangler d1 delete nexus-scrm-staging`), the `nexus-scrm` project's preview secrets (`npx wrangler pages secret delete <NAME> --project-name nexus-scrm --env preview`, same account), and the old staging deployments of `nexus-scrm` in the dashboard. Remove the old redirect URIs from both Google OAuth clients.
 
 ---
@@ -359,7 +373,7 @@ Email steps of a campaign can be sent by NEXUS itself, from each person's own Go
 - Admins can set an optional **Scanner link** (https only, `{website}` is replaced by the lead's site) in the sending rules; it appears beside **Open their website**.
 
 **One-time setup**
-1. In Google Cloud, in a project owned by the same Google Workspace organisation as the outreach mailboxes, create an OAuth client (type: Web application, user type: Internal) with the redirect URI `https://scrm.snilld.in/auth/mail/callback`, and enable the Gmail API. Internal apps do not need Google's verification for the Gmail scopes.
+1. In Google Cloud, in a project owned by the same Google Workspace organisation as the outreach mailboxes, create an OAuth client (type: Web application, user type: Internal) with the redirect URI `https://nexus.snilld.in/auth/mail/callback`, and enable the Gmail API. Internal apps do not need Google's verification for the Gmail scopes.
 2. Set these secrets on the Pages project **and** on the jobs Worker (same values on both):
    - `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`: the OAuth client above.
    - `MAILBOX_KEY`: a long random string. It encrypts the mailbox tokens in the database; if it is lost, every mailbox must be connected again.
@@ -389,14 +403,14 @@ To go live:
 
 ## 🧳 Migrating the Original scrm Data
 
-Before multi-tenancy, everything on `scrm.snilld.in` lived only in the browser that used it, under the `nexus_scrm_data` key. Browser storage can only be read by pages from the same site, which is why the business app stays on `scrm.snilld.in`: the owner's browser can hand that data straight to their new workspace.
+Before multi-tenancy, everything on `scrm.snilld.in` (the business app's earlier address) lived only in the browser that used it, under the `nexus_scrm_data` key. Browser storage can only be read by pages from the same address, so this import works only on `scrm.snilld.in`, not on `nexus.snilld.in`. Keep `scrm.snilld.in` serving the business app (not redirected) until nobody has such data left.
 
 ![Importing data saved before sign-in](docs/screenshots/cloud-legacy-import.png)
 
 1. **Back up first.** In the browser that holds the data, open `scrm.snilld.in` ➔ **Settings** ➔ **Export All Data**, *before* deploying the new version. Keep the JSON file somewhere safe.
 2. **Deploy** the business app (see [One-time setup](#one-time-setup-for-the-business-app)). Deploying doesn't touch the data in the browser.
-3. **Create the tenant.** A super admin signs in, opens `scrm.snilld.in/admin`, and creates the company (for example "Snilld" with tenant ID `tnt_snilld`) with the email of the owner's Google account.
-4. **The owner signs in in the same browser** as before. NEXUS finds the old data and, because the new workspace is empty, offers **Bring your existing data into Snilld** with a count of what it found. Choosing **Import into workspace** uploads it in one step. The server checks and upgrades it with the same rules as a normal import.
+3. **Create the tenant.** A super admin signs in, opens `nexus.snilld.in/admin`, and creates the company (for example "Snilld" with tenant ID `tnt_snilld`) with the email of the owner's Google account.
+4. **The owner signs in in the same browser, at `scrm.snilld.in`,** as before. NEXUS finds the old data and, because the new workspace is empty, offers **Bring your existing data into Snilld** with a count of what it found. Choosing **Import into workspace** uploads it in one step. The server checks and upgrades it with the same rules as a normal import.
 5. **Nothing is deleted.** After the import, the old copy is moved to `nexus_scrm_data:backup:pre-tenant` in that browser, so the prompt doesn't come back. Until then (for example after choosing **Not now**), **Settings ➔ Data Management** shows a tip to import it or download a copy.
 6. **Fallback:** if the data is on another computer or browser, the owner opens **Settings** ➔ **Import Data** in the new workspace and picks the file exported in step 1. This uses the same import.
 7. **More than one copy?** If several people kept separate data on scrm in their own browsers, only one copy can become the workspace's starting data, because import only works on an empty workspace. Everyone else sees a tip in Settings to download their copy and send it to the owner for review.
@@ -409,9 +423,9 @@ Deployment configurations and cloud project identifiers are managed centrally th
 
 - `CLOUDFLARE_ACCOUNT_ID`: Cloudflare Account Identifier
 - `CLOUDFLARE_PAGES_PROJECT`: `nexus-crm` (Demo project)
-- `CUSTOM_DOMAIN`: `crm.snilld.in`
+- `CUSTOM_DOMAIN`: `demo.nexus.snilld.in`
 - `CLOUDFLARE_PAGES_PROJECT_SCRM`: `nexus-scrm` (Business project)
-- `CUSTOM_DOMAIN_SCRM`: `scrm.snilld.in`
+- `CUSTOM_DOMAIN_SCRM`: `nexus.snilld.in`
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `COOKIE_SECRET`, `SUPER_ADMIN_EMAILS`: business app sign-in. They must also be set as Pages secrets on `nexus-scrm` (see [One-time setup](#one-time-setup-for-the-business-app)), because Functions read them at runtime.
 
 Local commands can fetch secrets and execute with:
@@ -454,7 +468,7 @@ This runs the Functions and a local D1 database with Wrangler:
 cp .dev.vars.example .dev.vars   # then fill it in; .dev.vars is git-ignored
 npm run dev                      # http://localhost:8788
 ```
-- Open `http://localhost:8788/?mode=cloud` once to switch that browser to the business app.
+- `npm run dev` serves the business build, so `http://localhost:8788` opens the business app directly. (Serving the unbuilt files, for example with `npm start`, gives the demo; add `?mode=cloud` there to switch that browser.)
 - With `DEV_LOGIN=true` in `.dev.vars`, you can sign in without Google at `http://localhost:8788/auth/dev?email=you@gmail.com&name=Your%20Name`. This only works on `localhost`. Put your address in `SUPER_ADMIN_EMAILS` to reach `/admin` and create a tenant.
 - With a real Google client in `.dev.vars`, **Continue with Google** works too, through the `http://localhost:8788/auth/callback` redirect URI.
 
@@ -471,10 +485,10 @@ The normal path is the GitHub Actions workflow (merge to main for staging, **Run
 
 The local commands below are the fallback. They deploy whatever is in your checkout, so run them from an up-to-date `main`. Every build now carries the commit it was built from (`<meta name="nexus-build">` in the page and `/version.json`), and `sh scripts/smoke.sh <address> [short commit]` runs the same checks the workflow runs:
 ```bash
-# Deploy the demo (crm.snilld.in): static files only, no Functions
+# Deploy the demo (demo.nexus.snilld.in): static files only, no Functions
 npm run deploy
 
-# Deploy the business app (scrm.snilld.in): checks MAIL_MODE, applies D1 migrations, then deploys with Functions
+# Deploy the business app (nexus.snilld.in): checks MAIL_MODE, applies D1 migrations, then deploys with Functions
 npm run deploy:scrm
 
 # Deploy the production sending job (nexus-jobs): checks MAIL_MODE first
@@ -483,7 +497,7 @@ npm run deploy:jobs
 # The production check on its own: the site and the job must set the same MAIL_MODE
 npm run check:production
 
-# Deploy to staging first (staging.nexus-scrm-staging.pages.dev in the staging account, its own database, emails only the STAGING_SEND_TO test addresses)
+# Deploy to staging first (staging.nexus.snilld.in in the staging account, its own database, emails only the STAGING_SEND_TO test addresses)
 npm run deploy:staging
 npm run deploy:jobs:staging
 

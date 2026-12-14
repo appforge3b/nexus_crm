@@ -1,4 +1,4 @@
-# Multi-tenant NEXUS (scrm.snilld.in). The demo (crm.snilld.in) is deployed separately, from dist/, without Functions.
+# Multi-tenant NEXUS (nexus.snilld.in). The demo (demo.nexus.snilld.in) is deployed separately, from dist/, without Functions.
 name = "nexus-scrm"
 pages_build_output_dir = "dist"
 compatibility_date = "2026-03-01"
@@ -19,7 +19,7 @@ MAIL_MODE = "dry-run"
 
 # ── Staging ────────────────────────────────────────────────────────────────────────────────────────────
 # Staging lives in its own Cloudflare account (agent-office-staging), in its own Pages project, nexus-scrm-staging.
-# `npm run deploy:staging` deploys this config there to the branch "staging": https://staging.nexus-scrm-staging.pages.dev
+# `npm run deploy:staging` deploys this config there to the branch "staging": https://staging.nexus.snilld.in
 # A branch other than the project's production branch is a Pages "preview" deployment, so it uses this block instead
 # of the one above. Pages does not inherit bindings or vars into an environment, so both are repeated here in full.
 # A preview deploy of nexus-scrm in the production account also reads this block, but that account has no database

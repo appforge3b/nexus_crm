@@ -23,15 +23,15 @@ Setting up workspaces, moving data from before sign-in, and how the two sites ar
 
 | Site | Address | What it is for | Sign-in | Where data lives |
 |---|---|---|---|---|
-| **Demo** | **[https://crm.snilld.in](https://crm.snilld.in)** | Trying NEXUS out and practising | None | Only in your browser, filled with sample data |
-| **Business app** | **[https://scrm.snilld.in](https://scrm.snilld.in)** | Your company's real work, shared with your team | Google, invite only | In your company's private workspace on the server, with a copy on each device for speed and offline use |
+| **Demo** | **[https://demo.nexus.snilld.in](https://demo.nexus.snilld.in)** | Trying NEXUS out and practising | None | Only in your browser, filled with sample data |
+| **Business app** | **[https://nexus.snilld.in](https://nexus.snilld.in)** | Your company's real work, shared with your team | Google, invite only | In your company's private workspace on the server, with a copy on each device for speed and offline use |
 
 Use the business app for real work. Your workspace is private to your company: nobody outside it can see its records.
 
 ### 1.1 Signing In (Business App)
 ![Google sign-in](./screenshots/cloud-signin.png)
 
-1. Open **[scrm.snilld.in](https://scrm.snilld.in)** and choose **Continue with Google**.
+1. Open **[nexus.snilld.in](https://nexus.snilld.in)** and choose **Continue with Google**.
 2. Use the Google account whose email address your workspace invited. On your first sign-in you join that workspace automatically.
 3. Not invited yet? You'll see **You're not in a workspace yet**. Ask your workspace owner or admin to invite your address, then choose **Check again**.
 4. Invited by more than one company? Pick the workspace to open. You can switch at any time from the account menu.
@@ -506,7 +506,7 @@ It's safe to import the same file again after fixing the problem rows. Rows that
 ## ❓ 6. Frequently Asked Questions
 
 #### Q: How do I invite colleagues or share data?
-**A:** Use the business app at **scrm.snilld.in**. An owner or admin invites the email of each colleague's Google account in **Settings ➔ Team** (see [1.3](#13-your-team-roles-and-invitations)). Everyone then works in the same workspace, and changes sync between them automatically.
+**A:** Use the business app at **nexus.snilld.in**. An owner or admin invites the email of each colleague's Google account in **Settings ➔ Team** (see [1.3](#13-your-team-roles-and-invitations)). Everyone then works in the same workspace, and changes sync between them automatically.
 
 #### Q: Will clearing my browser cache delete my CRM data?
 **A:** In the business app, no: your workspace is stored on the server. Clearing site data only removes this device's copy and signs you out. Any changes made offline that haven't synced yet would be lost, so reconnect first. On the demo, clearing "Cookies and other site data" removes everything, so export a backup first.
