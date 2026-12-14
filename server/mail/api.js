@@ -212,7 +212,11 @@ async function approveOne(ctx, item, shared, { batch = false, onlyDay = null } =
 
   const { settings } = shared;
   if (settings.paused) return refused(409, 'paused', 'Sending is paused for the whole workspace');
-  const wanted = item.mailboxId ? shared.mine.filter((mailbox) => mailbox.id === item.mailboxId) : shared.mine;
+  // A follow-up goes from the mailbox that sent this lead the earlier email, so it stays in the same conversation and
+  // comes from the same address. Only if that mailbox is no longer one of this rep's active ones does it go from another.
+  const earlier = item.mailboxId ? null : await lastSent(db, { tenantId, contactId: contact.id, campaignId: campaign.id });
+  const same = earlier ? shared.mine.filter((mailbox) => mailbox.id === earlier.mailboxId) : [];
+  const wanted = item.mailboxId ? shared.mine.filter((mailbox) => mailbox.id === item.mailboxId) : same.length ? same : shared.mine;
   if (!wanted.length) return refused(409, 'no_mailbox', 'Connect your outreach mailbox before approving emails');
 
   // A follow-up continues the conversation started by the earlier email, so it may leave the subject blank.
@@ -229,8 +233,8 @@ async function approveOne(ctx, item, shared, { batch = false, onlyDay = null } =
     return refused(409, 'no_room', 'No room today: the mailbox has reached its daily limit. It stays in your Queue.');
   }
   if (!subject) {
-    const earlier = await lastSent(db, { tenantId, contactId: contact.id, campaignId: campaign.id, mailboxId: best.mailbox.id });
-    if (earlier) subject = /^re:/i.test(earlier.subject) ? earlier.subject : `Re: ${earlier.subject}`;
+    const inThread = await lastSent(db, { tenantId, contactId: contact.id, campaignId: campaign.id, mailboxId: best.mailbox.id });
+    if (inThread) subject = /^re:/i.test(inThread.subject) ? inThread.subject : `Re: ${inThread.subject}`;
   }
   const problems = lintEmail({ subject, body: text, to, settings });
   if (problems.length) return refused(422, 'needs_changes', 'This email cannot be approved yet.', { problems });

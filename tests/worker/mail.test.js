@@ -548,6 +548,44 @@ describe('the sending job', () => {
     expect((await record('contacts', 'c1')).outreach.camp1.step).toBe(2);
   });
 
+  it('sends a follow-up from the mailbox that sent the first email, even when another has an earlier free time', async () => {
+    const { rep, repId, tenantId } = await workspace();
+    const first = (await approve(rep, draft)).body.message.id;
+    const gmail = fakeGmail();
+    await run(gmail, await dueTime(first));
+    // A second mailbox for the same rep, free today, while the first has used its one send today.
+    await env.DB.prepare(`INSERT INTO mailboxes (id, tenant_id, user_id, email, token_enc, ramp_start, history_id, created_at)
+      VALUES ('mbx2', ?1, ?2, 'puja@second.example', ?3, '2026-01-01', '100', '2026-01-01T00:00:00.000Z')`)
+      .bind(tenantId, repId, await encryptText(env.MAILBOX_KEY, 'refresh-2')).run();
+    await env.DB.prepare("UPDATE mailboxes SET daily_cap = 1 WHERE id = 'mbx1'").run();
+    const other = (await approve(rep, { ...draft, contactId: 'c2' })).body.message;
+    expect(other.mailboxId).toBe('mbx2');
+
+    const second = await approve(rep, { ...draft, subject: '', body: 'Hi Asha, following up on my note.' });
+    expect(second.body.message).toMatchObject({ stepIndex: 1, mailboxId: 'mbx1', subject: 'Re: A question about Acme Care' });
+    await run(gmail, await dueTime(second.body.message.id));
+    const followUp = gmail.sent.find((sent) => sent.mime.includes(`In-Reply-To: <${first}@out.example>`));
+    expect(followUp.threadId).toBe('t-g1');
+    expect(followUp.mime).toMatch(/^From: .*puja@out\.example/m);
+  });
+
+  it('sends a follow-up from another of the rep\'s mailboxes only when the first one is paused, and then needs a subject', async () => {
+    const { rep, repId, tenantId } = await workspace();
+    const first = (await approve(rep, draft)).body.message.id;
+    await run(fakeGmail(), await dueTime(first));
+    await env.DB.prepare(`INSERT INTO mailboxes (id, tenant_id, user_id, email, token_enc, ramp_start, history_id, created_at)
+      VALUES ('mbx2', ?1, ?2, 'puja@second.example', ?3, '2026-01-01', '100', '2026-01-01T00:00:00.000Z')`)
+      .bind(tenantId, repId, await encryptText(env.MAILBOX_KEY, 'refresh-2')).run();
+    await call('PATCH', '/api/mail/mailboxes/mbx1', { cookie: rep, body: { status: 'paused' } });
+
+    // A new conversation from another address cannot borrow the first email's subject.
+    const blank = await approve(rep, { ...draft, subject: '', body: 'Hi Asha, following up on my note.' });
+    expect(blank.status).toBe(422);
+    expect(blank.body.problems).toContain('Add a subject line.');
+    const titled = await approve(rep, { ...draft, subject: 'One more idea for Acme Care', body: 'Hi Asha, following up on my note.' });
+    expect(titled.body.message).toMatchObject({ stepIndex: 1, mailboxId: 'mbx2' });
+  });
+
   it('re-checks the lead at the moment of sending', async () => {
     const { owner, rep } = await workspace();
     const one = (await approve(rep, draft)).body.message.id;
