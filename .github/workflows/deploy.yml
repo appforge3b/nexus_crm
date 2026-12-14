@@ -3,7 +3,7 @@ name: Deploy
 # Releases of the NEXUS business app (docs/OPERATOR_GUIDE.md, "Deploying").
 # - Every push to main whose Tests run passes is deployed to staging and checked there: the site
 #   (https://staging.nexus.snilld.in, database nexus-scrm-staging) and the staging sending job, all in the
-#   staging Cloudflare account (agent-office-staging). Production is in its own account.
+#   staging Cloudflare account (named "staging" in the dashboard). Production is in its own account.
 # - Production goes out only from "Run workflow" on main: staging is deployed and checked again for that same commit in
 #   the same run, then the production job waits for a reviewer to approve the "production" environment. It records the
 #   database's restore point, migrates, deploys the site and the sending job, and checks them.

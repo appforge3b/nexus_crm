@@ -18,7 +18,7 @@ migrations_dir = "migrations"
 MAIL_MODE = "dry-run"
 
 # ── Staging ────────────────────────────────────────────────────────────────────────────────────────────
-# Staging lives in its own Cloudflare account (agent-office-staging), in its own Pages project, nexus-scrm-staging.
+# Staging lives in its own Cloudflare account (named "staging" in the dashboard), in its own Pages project, nexus-scrm-staging.
 # `npm run deploy:staging` deploys this config there to the branch "staging": https://staging.nexus.snilld.in
 # A branch other than the project's production branch is a Pages "preview" deployment, so it uses this block instead
 # of the one above. Pages does not inherit bindings or vars into an environment, so both are repeated here in full.

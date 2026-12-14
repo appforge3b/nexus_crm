@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { PUBLIC_MAIL_DOMAINS, parseSendTo } from '../server/app-env.js';
 
 export const STAGING_DATABASE = 'nexus-scrm-staging';
-/** The staging Pages project. It lives in the staging Cloudflare account (agent-office-staging), not production's. */
+/** The staging Pages project. It lives in the staging Cloudflare account (named "staging" in the dashboard), not production's. */
 export const STAGING_PROJECT = 'nexus-scrm-staging';
 /**
  * Staging databases that are no longer used. The first staging database (created 11 Dec 2026) was in the production

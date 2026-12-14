@@ -1,6 +1,6 @@
 # NEXUS CRM: Operator Guide
 
-This guide is for the people who run NEXUS: platform operators (super admins) and workspace owners setting up their company. Team members only need the [User Guide](USER_GUIDE.md). Deployment, secrets and environments are in the [README](../README.md#deployment--environments); how a release goes out, how to go back and the one-time setup for automatic deploys are in [section 6](#6-deploying).
+This guide is for the people who run NEXUS: platform operators (super admins) and workspace owners setting up their company. Team members only need the [User Guide](USER_GUIDE.md). Deployment, secrets and environments are in the [README](../README.md#-deployment--environments); how a release goes out, how to go back and the one-time setup for automatic deploys are in [section 6](#6-deploying).
 
 ---
 
@@ -30,9 +30,9 @@ NEXUS runs as two separate sites so that demos and real work never mix:
                                                     └───────────────────────────────┘
 ```
 
-A staging copy of the business app also exists for trying changes before production, in its own Cloudflare account (`agent-office-staging`); see the README. Staging commands (`npm run deploy:staging`, `npm run staging:rewrite-emails` and the like) run against that account: put `CLOUDFLARE_ACCOUNT_ID=<staging account id>` in front of them, or pick `agent-office-staging` when Wrangler asks.
+A staging copy of the business app also exists for trying changes before production, in its own Cloudflare account, named `staging` in the dashboard (id `d3b8b7d744513171ea57b5b424391de9`; formerly `agent-office-staging`); see the README. Staging commands (`npm run deploy:staging`, `npm run staging:rewrite-emails` and the like) run against that account: put `CLOUDFLARE_ACCOUNT_ID=<staging account id>` in front of them, or pick `staging` when Wrangler asks.
 
-**Email on staging.** Staging really sends an approved email only when its address is on the staging allow-list, `STAGING_SEND_TO` (today `getnext.website`, where the staging test leads live as `name+leadNNNN@getnext.website`). Every other email is recorded as a test send and nothing goes out. Everything else about sending is the same as production: the opt-out footer, the daily cap, do not contact and the never-contact list, pausing, Run now and Cancel. A real send to an allowed address starts that mailbox's warm-up (10 a day in its first week) on staging; recorded test sends do not. Replies to emails that were really sent show up on the Replies tab, and answers to allowed addresses are really sent too.
+**Email on staging.** Staging really sends an approved email only when its address is on the staging allow-list, `STAGING_SEND_TO` (today `getnext.website`, where the staging test leads live as `name+leadNNNN@getnext.website`, and `test.nexus2027@gmail.com`). Every other email is recorded as a test send and nothing goes out. Everything else about sending is the same as production: the opt-out footer, the daily cap, do not contact and the never-contact list, pausing, Run now and Cancel. A real send to an allowed address starts that mailbox's warm-up (10 a day in its first week) on staging; recorded test sends do not. Replies to emails that were really sent show up on the Replies tab, and answers to allowed addresses are really sent too.
 
 To change the list, edit `STAGING_SEND_TO` in both `wrangler.toml` (`[env.preview.vars]`) and `jobs/wrangler.toml` (`[env.staging.vars]`), run `npm run check:staging`, and redeploy both the site and the job (`npm run deploy:staging`, then `npm run deploy:jobs:staging`). Only list domains or addresses we own: the check refuses wildcards, bare top-level domains and a whole free mail domain such as gmail.com, and it refuses the setting anywhere in production. A single full address at a free mail service is allowed (today `test.nexus2027@gmail.com`): it gets real email, and so do its plus-addresses (`test.nexus2027+0001@gmail.com`), but nothing else at gmail.com.
 
@@ -42,7 +42,7 @@ To change the list, edit `STAGING_SEND_TO` in both `wrangler.toml` (`[env.previe
 
 ### End-to-end test on staging
 
-1. **Connect a mailbox.** On staging, Outreach ➔ Queue ➔ Sending from NEXUS ➔ **Connect a mailbox**, with a sending account that is not the test leads' inbox. The panel says "Staging: approved emails to getnext.website addresses are really sent at their scheduled time."
+1. **Connect a mailbox.** On staging, Outreach ➔ Queue ➔ Sending from NEXUS ➔ **Connect a mailbox**, with a sending account that is not the test leads' inbox. The panel says "Staging: approved emails to getnext.website addresses and test.nexus2027@gmail.com (with its plus-addresses) are really sent at their scheduled time. All others are recorded, not sent."
 2. **Approve.** Open a test lead (`name+leadNNNN@getnext.website`). Under **Approve and schedule** it says "On staging this one is really sent". Approve it.
 3. **Run now.** In **Waiting to go** the email says "will really be sent". Press **Run now**.
 4. **See it arrive.** Within about five minutes it is in the `name@getnext.website` inbox, with the opt-out line and postal address underneath. In the Queue, **Recently gone** shows it as "sent", and the lead has moved to its next step.
@@ -126,25 +126,28 @@ The normal path is: **merge to main → test on staging → press Run workflow f
 ### What happens
 
 - **Every merge to main.** When the **Tests** run for that push passes, the **Staging** job:
-  1. checks the staging config
-  2. applies new migrations to `nexus-scrm-staging`
-  3. deploys the site to https://staging.nexus.snilld.in (the project `nexus-scrm-staging`, in the staging account `agent-office-staging`)
-  4. deploys the staging sending job (`nexus-jobs-staging`)
-  5. checks both
+  1. checks that the environment's Cloudflare token and account id are set and accepted (`scripts/deploy-preflight.sh`)
+  2. checks the staging config
+  3. applies new migrations to `nexus-scrm-staging`
+  4. deploys the site to https://staging.nexus.snilld.in (the project `nexus-scrm-staging`, in the `staging` account)
+  5. deploys the staging sending job (`nexus-jobs-staging`)
+  6. checks both
 
   **Migration files merged to main reach the staging database automatically**, so a migration has to be right before it is merged. A late run for an older commit is skipped, so staging never goes backwards.
 - **Production, by hand.** In GitHub, open Actions ➔ **Deploy** ➔ **Run workflow** (branch `main`) ➔ **Run workflow**. The run:
   1. checks that the Tests passed for the newest commit on main
   2. deploys and checks staging again with that same commit
   3. waits for the reviewer on the `production` environment to press **Approve and deploy**
-  4. records the production database's restore point (below)
-  5. checks the production config
-  6. applies new migrations to `nexus-scrm`
-  7. deploys the site to https://nexus.snilld.in
-  8. deploys the production sending job (`nexus-jobs`)
-  9. checks both
+  4. checks the production environment's Cloudflare token and account id
+  5. records the production database's restore point (below)
+  6. checks the production config
+  7. applies new migrations to `nexus-scrm`
+  8. deploys the site to https://nexus.snilld.in
+  9. deploys the production sending job (`nexus-jobs`)
+  10. checks both
 - **What is checked after each deploy** (`scripts/smoke.sh`, read-only, no secrets):
   - the site serves the app, built from this commit: the page carries `<meta name="nexus-build" content="<short commit>">`, and `/version.json` has the same
+  - the page is the business app: it carries `<meta name="nexus-mode" content="business">`. Without it the page would run the browser-only demo, with no sign-in. `npm run build:scrm` sets it; the demo build keeps `demo`. The build decides which app a page runs, not the address, so `nexus.snilld.in`, `staging.nexus.snilld.in` and the older `scrm.snilld.in` all run the business app.
   - signed-out `/api/me` and `/api/data` answer 401, which also shows the database is connected
   - a change sent from another site is refused with 403
   - the local-only dev sign-in is off (404)
@@ -168,25 +171,25 @@ npx wrangler d1 time-travel restore nexus-scrm --bookmark=<bookmark from the run
 
 ### One-time setup (the owner)
 
-Until these exist, the workflow stops at its first check ("…is missing the secret(s): …" or "Cloudflare does not accept…") and deploys nothing. Staging must also be in its own account first: the README's [Moving staging to its own account](../README.md#moving-staging-to-its-own-account).
+Until these exist, the workflow stops at its first check ("…is missing the secret(s): …" or "Cloudflare does not accept…") and deploys nothing. (This setup was done on 13 Dec 2026; the steps stay here for a new token or a new environment.)
 
-Staging and production are in two Cloudflare accounts: production in `snilld`, staging in `agent-office-staging` (shared with the-office's staging). Each token below is limited to its own account.
+Staging and production are in two Cloudflare accounts: production in `snilld`, staging in the account named `staging` (shared with the-office's staging). Each token below is limited to its own account.
 
 1. **Two Cloudflare API tokens.** Create them in the Cloudflare dashboard: My Profile ➔ API Tokens ➔ Create Token ➔ Create Custom Token. Make one named `nexus-deploy-staging` and one named `nexus-deploy-production`, each with:
    - **Permissions:**
      - Account ➔ D1 ➔ Edit (migrations and the restore point)
      - Account ➔ Cloudflare Pages ➔ Edit (the site)
      - Account ➔ Workers Scripts ➔ Edit (the sending job and its schedule)
-   - **Account Resources:** Include ➔ one account only: `agent-office-staging` for `nexus-deploy-staging`, `snilld` for `nexus-deploy-production`. No zone resources are needed.
+   - **Account Resources:** Include ➔ one account only: `staging` for `nexus-deploy-staging`, `snilld` for `nexus-deploy-production`. No zone resources are needed.
    - Optionally limit the token to GitHub's IP ranges and set an expiry date.
 
-   Cloudflare cannot limit these permissions to one database, one Pages project or one Worker, only to accounts. With staging in its own account, **the staging token cannot reach production at all.** It can reach everything else in `agent-office-staging`, the-office's staging included, and a token for the-office's staging can reach NEXUS staging. The production token is only usable from the approved production environment.
+   Cloudflare cannot limit these permissions to one database, one Pages project or one Worker, only to accounts. With staging in its own account, **the staging token cannot reach production at all.** It can reach everything else in `staging`, the-office's staging included, and a token for the-office's staging can reach NEXUS staging. The production token is only usable from the approved production environment.
 
    If a run reports an authentication error on a step, that step needs a permission not listed here. Add it and say so in this guide.
 2. **Two GitHub environments.** In the repository: Settings ➔ Environments ➔ New environment.
    - Create `staging`:
      - Under Deployment branches and tags, choose **Selected branches and tags** and add `main`.
-     - Add the environment secrets `CLOUDFLARE_API_TOKEN` (the staging token) and `CLOUDFLARE_ACCOUNT_ID` (the id of `agent-office-staging`, from that account's home in the dashboard).
+     - Add the environment secrets `CLOUDFLARE_API_TOKEN` (the staging token) and `CLOUDFLARE_ACCOUNT_ID` (the `staging` account's id, `d3b8b7d744513171ea57b5b424391de9`).
    - Create `production`:
      - The same branch rule (`main` only).
      - The same two secret names, with the production token and the id of `snilld`.

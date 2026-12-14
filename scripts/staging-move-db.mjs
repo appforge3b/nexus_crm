@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Copies the staging database from the production Cloudflare account, where it was first created (11 Dec 2026), to
- * nexus-scrm-staging in the staging account (agent-office-staging). Run once, by the owner, signed in to Wrangler.
+ * nexus-scrm-staging in the staging account (named "staging" in the dashboard). Run once, by the owner, signed in to Wrangler.
  *
  *   npm run staging:move-db -- --from <production account id> --to <staging account id>            dry run: counts only
  *   npm run staging:move-db -- --from <production account id> --to <staging account id> --apply    make the copy
@@ -54,7 +54,7 @@ export const quoteName = (name) => `"${String(name).replace(/"/g, '""')}"`;
 export function accountProblems({ from, to }) {
   const problems = [];
   if (!ACCOUNT.test(from || '')) problems.push('--from must be the production account id (32 hex characters, from the dashboard\'s account home).');
-  if (!ACCOUNT.test(to || '')) problems.push('--to must be the staging account id (agent-office-staging, 32 hex characters).');
+  if (!ACCOUNT.test(to || '')) problems.push('--to must be the staging account id (the account named "staging", 32 hex characters).');
   if (ACCOUNT.test(from || '') && lower(from) === lower(to)) problems.push('--from and --to are the same account. Staging moves from the production account to the staging account.');
   return problems;
 }

@@ -7,19 +7,19 @@ NEXUS is an ultra-fast, zero-runtime-dependency sales command center built with 
 ---
 
 ## 🌟 Table of Contents
-- [Executive Overview](#executive-overview)
+- [Executive Overview](#-executive-overview)
 - [📖 User Guide](docs/USER_GUIDE.md) *(for team members: settings, daily workflow, shortcuts, backups and Excel)*
 - [✉️ Email Sending Guide](docs/EMAIL_SENDING_GUIDE.md) *(for everyone who sends campaign email: mailboxes, daily limits, writing, replies and staying out of spam)*
 - [🛠️ Operator Guide](docs/OPERATOR_GUIDE.md) *(for super admins and workspace owners: the two sites, creating workspaces, data from before sign-in)*
-- [Key Business Scenarios](#key-business-scenarios)
-- [Feature Walkthrough](#feature-walkthrough)
-- [Technical Architecture](#technical-architecture)
-- [Data Storage & Isolation](#data-storage--isolation)
-- [Multi-Tenant Workspaces & Google Sign-In](#multi-tenant-workspaces--google-sign-in)
-- [Deployment & Environments](#deployment--environments) *(including [Staging](#staging))*
-- [Migrating the Original scrm Data](#migrating-the-original-scrm-data)
-- [Local Development & Testing](#local-development--testing)
-- [Secret & Config Management (Infisical)](#secret--config-management-infisical)
+- [Key Business Scenarios](#-key-business-scenarios)
+- [Feature Walkthrough](#-feature-walkthrough)
+- [Technical Architecture](#-technical-architecture)
+- [Data Storage & Isolation](#-data-storage--isolation)
+- [Multi-Tenant Workspaces & Google Sign-In](#-multi-tenant-workspaces--google-sign-in)
+- [Deployment & Environments](#-deployment--environments) *(including [Staging](#staging))*
+- [Migrating the Original scrm Data](#-migrating-the-original-scrm-data)
+- [Local Development & Testing](#-local-development--testing)
+- [Secret & Config Management (Infisical)](#-secret--config-management-infisical)
 
 ---
 
@@ -67,8 +67,8 @@ Enterprise deals involve several people, so NEXUS models them explicitly:
 
 ### 6. Revenue Forecasting & Pipeline Analytics (The Radar)
 Executive-level visibility into pipeline health and conversion dynamics:
-- Interactive Canvas 2D visualizations: revenue trajectory, sales funnel drop-offs, stage velocity, and win/loss breakdowns.
-- Configurable date range filters (`This Month`, `This Quarter`, `Year to Date`, or custom ranges).
+- Interactive Canvas 2D visualizations: sales funnel drop-offs, revenue heatmap, stage velocity, and win/loss breakdowns. The revenue forecast is on the Briefing.
+- Configurable date range filters (`This Month`, `Last 3 Months`, `Last 6 Months`, `This Year`, `All Time`, or Custom).
 
 ---
 
@@ -80,9 +80,10 @@ Executive-level visibility into pipeline health and conversion dynamics:
 | **The Pipeline** | `#pipeline` | Visual sales Kanban board with stage filtering, value thresholds, priority chips, stakeholder avatars, next-step chips, and quick deal creation drawers. |
 | **The Roster** | `#roster` | **People** and **Companies** directories with status filters, custom tags, relationship health scores, and one-tap Message and Call actions. |
 | **The Chronicle**| `#chronicle`| Two-way timeline anchored on Today: planned steps above, history below, with infinite scrolling, type and status filters, Mark done, and one-click rescheduling. |
-| **The Radar** | `#radar` | Custom-rendered Canvas analytical charts: revenue trajectory, conversion funnels, stage velocity, and win-rate analysis. |
+| **The Radar** | `#radar` | Custom-rendered Canvas analytical charts: conversion funnel, revenue heatmap (value won per day, last six months), stage velocity, and win/loss. |
 | **Customer HQ** | `#customers`| Post-sale account hub showing the company's people, customer status, order logs, total lifetime value, and order placement. |
-| **Settings** | `#settings` | Customization for user profile, currency (`₹`, `$`, `€`, `£`), pipeline stages, tags, messaging (country code and message templates), voice note language, data backup/restore, and reset utilities. In the business app it also holds **Workspace** (name, tenant ID), **Team** (members, roles, invitations), and **Your account**. |
+| **Outreach** | `#outreach` | Work a large lead list: the **Leads** grid with filters and saved views, the daily **Queue** of steps due, **Replies** (business app), **Campaigns** with waves, and **Import**. Key 7. See the [Email Sending Guide](docs/EMAIL_SENDING_GUIDE.md). |
+| **Settings** | `#settings` | Customization for user profile, currency symbol (free text, up to 4 characters), pipeline stages, tags, the never-contact list, messaging (country code and message templates), voice note language, data backup/restore, and reset utilities. In the business app it also holds **Workspace** (name, tenant ID), **Team** (members, roles, invitations), and **Your account**. |
 | **Administration** | `/admin` | Super admins only (business app): create company workspaces with their tenant ID, invite each one's first owner, rename, suspend, and reactivate. |
 
 Global actions available everywhere: **Compose** (WhatsApp, Email, or Copy), **Call** (phone or WhatsApp), **Plan next step**, and **Voice note** (`V`, or the floating mic button on phones).
@@ -96,7 +97,7 @@ Global actions available everywhere: **Compose** (WhatsApp, Email, or Copy), **C
 - **Styling:** Bespoke design system in `css/` using CSS Custom Properties (Design Tokens), glassmorphism (`backdrop-filter`), CSS Grid/Flexbox layouts, and hardware-accelerated animations.
 - **Charts:** Native HTML5 `<canvas>` rendering (`js/charts.js`, `js/chart-render.js`) — zero third-party chart libraries.
 - **Backend (business app only):** [Cloudflare Pages Functions](https://developers.cloudflare.com/pages/functions/) in `functions/` and `server/`, with a [D1](https://developers.cloudflare.com/d1/) (SQLite) database. It has no npm runtime dependencies: Google sign-in, cookie signing, and ID-token verification use the platform's WebCrypto. The server imports the same `js/validation.js`, `js/migrate.js`, and `js/settings.js` as the browser, so data is checked by exactly the same rules on both sides.
-- **Testing:** [Vitest](https://vitest.dev/) (dev-only). 199 unit, integration, and contract tests run in `jsdom`, and 27 API tests run inside the real Workers runtime with a local D1 via `@cloudflare/vitest-pool-workers`.
+- **Testing:** [Vitest](https://vitest.dev/) (dev-only). Unit, integration and contract tests run in `jsdom`, and API tests run inside the real Workers runtime with a local D1 via `@cloudflare/vitest-pool-workers`.
 - **Voice:** The browser's built-in Web Speech API (`SpeechRecognition`). There is no extra service or API key. Where it isn't available (for example Firefox), the voice sheet becomes a typed quick note, so you can still use the phone keyboard's dictation key.
 - **Hosting & CDN:** [Cloudflare Pages](https://pages.cloudflare.com/) delivering global edge static distribution, HTTP/3, and automatic TLS.
 - **Configuration & Secrets:** [Infisical](https://infisical.com/) centralized secret and variable management.
@@ -104,67 +105,29 @@ Global actions available everywhere: **Compose** (WhatsApp, Email, or Copy), **C
 ### Project Structure
 ```text
 nexus_crm/
-├── css/
-│   ├── animations.css       # Keyframes, micro-interactions, particles
-│   ├── base.css             # Typography, resets, global layouts
-│   ├── cloud.css            # Sign-in screens, account menu, sync banner, team panels, admin console
-│   ├── components.css       # Buttons, cards, modals, drawers, toasts
-│   ├── features.css         # Companies, stakeholders, next steps, composer, call & voice sheets
-│   ├── responsive.css       # Breakpoints for tablet and mobile
-│   └── tokens.css           # Color palette, spacing, elevations, glass tokens
-├── docs/                    # User guide, screenshots, Excel templates (docs/templates/)
-├── functions/               # Cloudflare Pages Functions entry points for /api/* and /auth/*
-├── scripts/make-template.mjs # Writes the Excel templates in docs/templates/
-├── migrations/              # D1 schema (tenants, users, memberships, invitations, sessions, records)
-├── server/
-│   ├── app.js               # Router, sessions, CSRF guard, role checks
-│   ├── auth.js              # Google sign-in (PKCE), callback, sign-out, local dev sign-in
-│   ├── api.js               # Account, workspace, team, admin, and data sync endpoints
-│   ├── google.js            # Google ID-token verification against Google's public keys
-│   ├── repo.js              # D1 queries; every tenant query is scoped by tenant_id
-│   └── crypto.js, http.js, session.js
-├── js/
-│   ├── admin.js             # Super-admin console at /admin
-│   ├── agenda.js            # Planned vs done steps, due labels, next step per deal
-│   ├── api.js               # Small fetch client for the business app's API
-│   ├── app.js               # Application orchestration & event listeners
-│   ├── boot.js              # Business app start-up: sign-in, workspace choice, then the app
-│   ├── cloud.js             # Workspace, team, account and legacy-import controller
-│   ├── cloud-views.js       # Sign-in screens, account menu, sync banner, team panels
-│   ├── chart-render.js      # Canvas chart drawing routines
-│   ├── charts.js            # Chart data transformers
-│   ├── companies.js         # Company records, people at a company, deal stakeholders
-│   ├── customers.js         # Customer calculations & order schemas
-│   ├── deals.js             # Pipeline stages, probabilities, conversions
-│   ├── format.js            # Currency & date formatters
-│   ├── fx.js                # Confetti bursts, particle field, counter animations
-│   ├── icons.js             # Embedded SVG icon registry
-│   ├── keyboard.js          # Global keyboard shortcuts
-│   ├── main.js              # Entry point & dynamic instance configuration
-│   ├── markup.js            # HTML sanitization & markup helpers
-│   ├── messaging.js         # Phone normalisation, wa.me / tel: / mailto: links, templates
-│   ├── migrate.js           # Schema migrations (v1 ➔ v2: companies & stakeholders)
-│   ├── router.js            # Hash-based client-side router
-│   ├── seed.js              # Comprehensive demo dataset generator
-│   ├── sheets.js            # Plan, complete, message, call, and voice sheets
-│   ├── spreadsheet.js       # Excel workbook layout, and planning an import (match, validate, merge)
-│   ├── store.js             # Reactive localStorage store with validation
-│   ├── sync.js              # Per-tenant cache, offline outbox, push and pull with the server
-│   ├── view-helpers.js      # Shared markup fragments (pickers, avatars, dates)
-│   ├── views.js             # Component renderers for all views
-│   ├── voice.js             # Speech recognition wrapper, transcript helpers
-│   ├── xlsx.js              # Minimal .xlsx writer and reader (zip, sheets, styles, dropdowns)
-│   └── validation.js        # Data integrity checks
+├── index.html               # The app shell; <meta name="nexus-mode"> says demo or business build
+├── css/                     # Design tokens, base, components, features, outreach, cloud (sign-in, admin), responsive, animations
+├── js/                      # The client, no framework: views (Briefing, Pipeline, Roster, Chronicle, Radar, Customers,
+│                            #   Outreach, Settings), store and migrations, sync and boot for the business app, campaigns,
+│                            #   replies, priority engine, mail checks (mail-lint.js), staging allow-list (send-to.js)
+├── functions/               # Cloudflare Pages Functions: thin routes for /api/* and /auth/* into server/
+├── server/                  # The business app's server: auth and sessions, tenants and roles, records and sync,
+│   └── mail/                #   leads and lead search, working set; mail/ = Gmail, schedule, sending run, replies, triage
+├── jobs/                    # The sending job Worker (worker.js, wrangler.toml): every five minutes, reads replies, sends what is due
+├── migrations/              # D1 schema: 0001 records and tenants, 0002-0005 leads and campaigns, 0006-0009 mail
+├── scripts/                 # Build stamp, deploy checks (check-*-config, smoke.sh, deploy-preflight.sh, check-jobs-deploy),
+│                            #   push-*-secrets.sh (Infisical to Cloudflare), staging tools, Excel template, lead import
+├── docs/                    # User, Email Sending and Operator guides, the rep guide (rep-guide.html), screenshots, design notes
 ├── tests/
 │   ├── contract/            # Design system and constraint tests
-│   ├── integration/         # View transitions and user workflows
-│   ├── unit/                # Core logic, math, store, sync, priority engine
-│   └── worker/              # API tests in the Workers runtime with a local D1
-├── index.html               # Main application shell
-├── package.json             # Scripts and dev dependencies
+│   ├── integration/         # Views and user workflows (jsdom)
+│   ├── unit/                # Logic, store, sync, campaigns, mail checks, deploy scripts
+│   └── worker/              # API and job tests in the Workers runtime with a local D1
+├── .github/workflows/       # test.yml (tests on every PR and push to main), deploy.yml (staging on merge, production on Run workflow)
+├── package.json             # npm scripts and dev dependencies
 ├── vitest.config.js         # Vitest configuration (jsdom)
 ├── vitest.workers.config.js # Vitest configuration (Workers runtime)
-└── wrangler.toml            # Business app: Pages project, D1 binding
+└── wrangler.toml            # Business app: Pages project, D1 binding, production vars, [env.preview] = staging
 ```
 
 ---
@@ -172,9 +135,9 @@ nexus_crm/
 ## 💾 Data Storage & Isolation
 
 The application employs an isolated, reactive client-side store backed by browser `localStorage`:
-- **Collections:** `companies`, `contacts`, `deals`, `activities`, `customers`, `orders`, `tags`, and `settings`.
+- **Collections:** `companies`, `contacts`, `deals`, `activities`, `customers`, `orders`, `tags`, `lists`, `segments` (saved views), `campaigns` and `settings`.
 - **Validation:** Every read/import validates schema integrity against `js/validation.js`.
-- **Migrations:** Older data is upgraded automatically when it's loaded or imported. The version 1 to version 2 upgrade builds company records from contacts' company names, turns each deal's contact into its primary stakeholder, and marks existing activities as done. Before stored data is migrated, the untouched original is kept under `<storageKey>:backup:v1`. That copy is never overwritten, so nothing is lost if you need to roll back.
+- **Migrations:** Older data is upgraded automatically when it's loaded or imported. The version 1 to version 2 upgrade builds company records from contacts' company names, turns each deal's contact into its primary stakeholder, and marks existing activities as done. Before stored data is migrated, the untouched original is kept under `<storageKey>:backup:v<old version>`. That copy is never overwritten, so nothing is lost if you need to roll back.
 - **Portability:** Built-in JSON export and import in the **Settings** view allows complete data portability with zero lock-in.
 - **Excel:** **Settings ➔ Data Management ➔ Excel** downloads a blank template or the current records as `.xlsx`, and imports an edited workbook. The import is previewed, then merged: a row with an ID updates that record, a row without one matches by email, name, or title, or else is added, and nothing is deleted. The workbook is written and read in the browser (`js/xlsx.js`, `js/spreadsheet.js`) with no libraries. In the business app, changes are sent in batches of 200 through `/api/changes`. See the [User Guide](docs/USER_GUIDE.md#55-adding-and-updating-records-in-bulk-with-excel) for the column reference and the bulk-load steps. `npm run template` regenerates [`docs/templates/nexus-import-template.xlsx`](docs/templates/nexus-import-template.xlsx) and the filled-in [`nexus-sample-data.xlsx`](docs/templates/nexus-sample-data.xlsx).
 
@@ -185,7 +148,7 @@ The application employs an isolated, reactive client-side store backed by browse
 2. **Business App (`nexus.snilld.in`):**
    - Chosen by the build, not the address: `npm run build:scrm` marks the page `<meta name="nexus-mode" content="business">`, and the demo build keeps `demo`. So the business app works on any address (`nexus.snilld.in`, `staging.nexus.snilld.in`, `localhost:8788`). `?mode=cloud` still switches one browser to the business app on a demo copy, and `?mode=local` switches it back.
    - The server (D1) is the source of truth. Each browser keeps a cache per workspace under `nexus:t:<tenant_id>`, plus an outbox of changes not yet sent (`nexus:t:<tenant_id>:outbox`).
-   - Before this app was multi-tenant, scrm kept everything in this browser under `nexus_scrm_data`. That key is now only read once, to offer importing it into the owner's workspace (see [Migrating the Original scrm Data](#migrating-the-original-scrm-data)).
+   - Before this app was multi-tenant, scrm kept everything in this browser under `nexus_scrm_data`. That key is now only read once, to offer importing it into the owner's workspace (see [Migrating the Original scrm Data](#-migrating-the-original-scrm-data)).
    - `?empty=1` on the local dev server still opens a clean, browser-only copy for quick testing.
 
 ---
@@ -225,7 +188,7 @@ At `/admin`, a super admin creates a tenant (company name, optional tenant ID, a
 
 ## 🚀 Deployment & Environments
 
-NEXUS CRM is deployed on Cloudflare Pages across two projects. The business app project has a production copy and a staging copy, each with its own database and its own sending job:
+NEXUS CRM is deployed on Cloudflare Pages as three projects in two accounts: the demo (`nexus-crm`) and the business app (`nexus-scrm`) in the `snilld` account, and staging (`nexus-scrm-staging`) in the account named `staging`. Production and staging each have their own database and their own sending job:
 
 | Environment | Purpose | URL | Cloudflare Project | Database | Sending job |
 |---|---|---|---|---|---|
@@ -235,7 +198,7 @@ NEXUS CRM is deployed on Cloudflare Pages across two projects. The business app 
 
 `https://nexus-scrm.pages.dev` is the same production deployment as `nexus.snilld.in`, on the same database. It is not a staging copy. The earlier addresses `scrm.snilld.in` (business app) and `crm.snilld.in` (demo) still serve the same sites until they are retired (see [Changing an address](#changing-an-address)).
 
-**Two Cloudflare accounts.** Production (and the demo) are in the `snilld` account. Staging is in its own account, `agent-office-staging`, which it shares with the-office's staging. A staging token or a staging command run against the wrong account cannot reach production's database, project or job.
+**Two Cloudflare accounts.** Production (and the demo) are in the `snilld` account. Staging is in its own account, named `staging` in the dashboard (id `d3b8b7d744513171ea57b5b424391de9`; it was called `agent-office-staging` before), which it shares with the-office's staging. A staging token or a staging command run against the wrong account cannot reach production's database, project or job.
 
 **Working rule: staging first, then production.** The normal path is GitHub Actions (`.github/workflows/deploy.yml`):
 
@@ -244,6 +207,8 @@ NEXUS CRM is deployed on Cloudflare Pages across two projects. The business app 
 3. **Release to production.** Press **Run workflow** on Actions ➔ Deploy. It deploys and checks staging again with the same commit, waits for the owner to approve, records the database's restore point, then migrates and deploys production and checks it.
 
 The [Operator Guide, section 6](docs/OPERATOR_GUIDE.md#6-deploying) has the details, how to restore, and the one-time setup the owner does (two Cloudflare tokens and two GitHub environments). The local commands under [Deployments](#4-deployments) still work and are the fallback.
+
+**Secrets are not deployed by the workflow.** Copy them from Infisical with `npm run staging:push-secrets` or `npm run production:push-secrets`, then redeploy so the site and the job pick them up.
 
 ### Cloudflare DNS Configuration
 All three addresses are in the `snilld.in` zone, in the `snilld` account:
@@ -260,19 +225,27 @@ The site builds its Google sign-in links and cookies from the address it is open
 2. Add `https://<new address>/auth/callback` and `https://<new address>/auth/mail/callback` to the Google OAuth client's redirect URIs.
 3. Change the address in `.github/workflows/deploy.yml` (environment `url` and smoke check) and in the guides.
 4. People sign in once more on the new address: the sign-in cookie belongs to the address.
-5. **Retire the old address last, with a redirect rule** (Rules ➔ Redirect Rules in the zone, 301 to the new address). Before that, have everyone open the old address once while online, so changes their browser still holds are sent. Browser storage belongs to the address: after the redirect, the old address's browser copy can no longer be opened. On `scrm.snilld.in` this includes any data from before sign-in that was never imported (see [Migrating the Original scrm Data](#migrating-the-original-scrm-data)).
+5. **Retire the old address last, with a redirect rule** (Rules ➔ Redirect Rules in the zone, 301 to the new address). Before that, have everyone open the old address once while online, so changes their browser still holds are sent. Browser storage belongs to the address: after the redirect, the old address's browser copy can no longer be opened. On `scrm.snilld.in` this includes any data from before sign-in that was never imported (see [Migrating the Original scrm Data](#-migrating-the-original-scrm-data)).
 6. Then remove the old redirect URIs from the OAuth client.
+
+### Google sign-in and mailboxes (one OAuth client)
+NEXUS uses **one Google OAuth client** (Google Cloud project `nexus-crm`, APIs & Services ➔ Credentials, type Web application) for both signing in and connecting mailboxes. The code also accepts a separate client for mailboxes (`GMAIL_CLIENT_ID` falls back to `GOOGLE_CLIENT_ID` in `server/mail/gmail.js`), but none is used today.
+- **Scopes.** Sign-in asks for `openid email profile` (`server/auth.js`). Connecting a mailbox also asks for `gmail.send` and `gmail.readonly` (`GMAIL_SCOPES` in `server/mail/gmail.js`), and NEXUS refuses the mailbox if they are not granted. Enable the Gmail API in the project and add those scopes to the consent screen.
+- **Who can sign in.** If the consent screen's user type is Internal, only accounts in that Google Workspace organisation can sign in or connect a mailbox. Invitations to addresses outside it (for example a Gmail address) need the user type External.
+- **Authorized redirect URIs**, two per address:
+  - `https://nexus.snilld.in/auth/callback` and `https://nexus.snilld.in/auth/mail/callback`
+  - `https://staging.nexus.snilld.in/auth/callback` and `https://staging.nexus.snilld.in/auth/mail/callback`
+  - `https://scrm.snilld.in/auth/callback` and `https://scrm.snilld.in/auth/mail/callback` (the earlier address, until it is retired)
+  - `http://localhost:8788/auth/callback` (local development)
+- **Authorized JavaScript origins** are not used (the browser never talks to Google directly); listing the same addresses there is harmless.
+- **Secrets.** `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (site only), and `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET` (site and job) hold this client's id and secret, so today the two pairs have the same values. The job is only given the `GMAIL_*` pair, and the push scripts refuse to run without it.
 
 ### One-time setup for the business app
 1. **Create the database** and copy the printed `database_id` into `wrangler.toml`, replacing the zero placeholder:
    ```bash
    npx wrangler d1 create nexus-scrm
    ```
-2. **Create a Google OAuth client** in Google Cloud Console (APIs & Services ➔ Credentials ➔ OAuth client ID ➔ Web application). Configure the consent screen with the `openid`, `email`, and `profile` scopes only. Add these authorized redirect URIs:
-   - `https://nexus.snilld.in/auth/callback`
-   - `https://scrm.snilld.in/auth/callback` (the earlier address, until it is retired)
-   - `https://nexus-scrm.pages.dev/auth/callback` (optional, for the preview URL)
-   - `http://localhost:8788/auth/callback` (local development)
+2. **Create the Google OAuth client** (see [Google sign-in and mailboxes](#google-sign-in-and-mailboxes-one-oauth-client) below).
 3. **Set the secrets** on the Pages project (or keep them in Infisical and pipe them in):
    ```bash
    npx wrangler pages secret put GOOGLE_CLIENT_ID --project-name nexus-scrm
@@ -285,22 +258,22 @@ The site builds its Google sign-in links and cookies from the address it is open
 
 ### Staging
 
-Staging is a second copy of the business app in its own Cloudflare account, `agent-office-staging`: the Pages project `nexus-scrm-staging` deployed to the branch `staging`, bound to its own database `nexus-scrm-staging`, with its own copy of the sending job, `nexus-jobs-staging`. Until 13 Dec 2026 it was the branch `staging` of the production project, in the production account; [Moving staging to its own account](#moving-staging-to-its-own-account) says how it moved.
+Staging is a second copy of the business app in its own Cloudflare account, `staging`: the Pages project `nexus-scrm-staging` deployed to the branch `staging`, bound to its own database `nexus-scrm-staging`, with its own copy of the sending job, `nexus-jobs-staging`. Until 13 Dec 2026 it was the branch `staging` of the production project, in the production account. It moved, with its data, on 13 Dec 2026 (`npm run staging:move-db` copied the database); the old staging was then removed from the production account, apart from its database, kept for a week as a fallback. `npm run check:staging` refuses the old database's id.
 
-- **It only emails our own test addresses.** Both the site and the job set `APP_ENV = "staging"` and `STAGING_SEND_TO = "getnext.website"` in their staging blocks. On staging, `MAIL_MODE` is not used: each email is really sent only when its address is on that list (`mailMayGo` in `server/app-env.js`, matching in `js/send-to.js`), and every other email is recorded as a test send, as before. Answers to replies follow the same rule.
+- **It only emails our own test addresses.** Both the site and the job set `APP_ENV = "staging"` and `STAGING_SEND_TO = "getnext.website,test.nexus2027@gmail.com"` in their staging blocks. On staging, `MAIL_MODE` is not used: each email is really sent only when its address is on that list (`mailMayGo` in `server/app-env.js`, matching in `js/send-to.js`), and every other email is recorded as a test send, as before. Answers to replies follow the same rule.
   - **What matches.** A listed domain matches every address on it, plus-addresses included (`name+lead0042@getnext.website`), but not its subdomains unless those are listed too. A listed full address matches itself and its plus-addresses. Case does not matter.
   - **What never matches.** An empty or missing list sends nothing. A wildcard (`*`), an empty entry, a bare top-level domain (`com`) and a whole free mail domain (`gmail.com`, `outlook.com`, `yahoo.com` and the like) are ignored at send time, and `npm run check:staging` refuses them before a deploy. A single full address at a free mail service is allowed (`test.nexus2027@gmail.com`): it matches only that address and its plus-addresses, compared exactly, with no Gmail dot or `googlemail.com` aliases. `STAGING_SEND_TO` in a production block is refused by the check, and ignored by production even if it got there.
   - **Unchanged.** Every check at sending time still applies to a real staging send: do not contact, the never-contact list, a paused campaign, workspace or mailbox, the daily cap and the footer. A real send moves the lead on and keeps the Gmail ids, as in production. The job reads a mailbox's replies only once it has really sent something, so test sends never start inbox reads.
   - **The warm-up on staging.** A real send to an allowed address starts that mailbox's warm-up on staging, as a first real send does in production. A recorded test send does not. Staging has its own database, so this never changes a production mailbox.
   - **Who may do what** still treats staging as test mode: the person who approved an email (or an admin) can press **Run now**.
-- **It says so on every page.** `/api/me` returns `environment: "staging"` and `stagingSendTo` there. The app shows a banner above everything ("Staging: test data. Email is only really sent to getnext.website addresses."; "Staging: test data, nothing is sent" when the list is empty) and puts "Staging" in the tab title. The Queue marks each waiting email "will really be sent" or "test only, not sent", and the **Recently gone** list says "sent" or "recorded as a test, not sent". Production does not return the fields and shows no banner.
+- **It says so on every page.** `/api/me` returns `environment: "staging"` and `stagingSendTo` there. The app shows a banner above everything (for example "Staging: test data. Email is only really sent to getnext.website addresses and test.nexus2027@gmail.com (with its plus-addresses).", built from the list; "Staging: test data, nothing is sent" when the list is empty) and puts "Staging" in the tab title. The Queue marks each waiting email "will really be sent" or "test only, not sent", and the **Recently gone** list says "sent" or "recorded as a test, not sent". Production does not return the fields and shows no banner.
 - **Changing the list.** Edit `STAGING_SEND_TO` in **both** `wrangler.toml` (`[env.preview.vars]`) and `jobs/wrangler.toml` (`[env.staging.vars]`), comma-separated, the same in both. Run `npm run check:staging`, then redeploy **both** the site (`npm run deploy:staging`) and the job (`npm run deploy:jobs:staging`): the site decides what the screen says, the job decides what is sent.
 - **It cannot reach the production database by mistake.** It is in another Cloudflare account. Within it, `wrangler.toml` binds the database for every non-production branch deploy (Pages calls these "preview" deployments) in `[env.preview]`, and `jobs/wrangler.toml` does the same in `[env.staging]`. `npm run check:staging` (run first by every staging command) refuses to go on if either id is missing or not a D1 id, is the production id or the old staging database's, differs between the two files, or if `APP_ENV` is missing.
 - **Every preview deploy reads `[env.preview]`.** Pages has no per-branch settings, so any deploy to a branch other than the project's production branch gets the `[env.preview]` block and the banner. In `nexus-scrm-staging` that is staging. A preview deploy of the production project `nexus-scrm` gets the staging database's id too, but the production account has no database with that id, so it cannot reach staging's data, and never production's.
 
 **Commands**
 
-Wrangler signed in as the owner sees both accounts. Tell it which one: put the staging account's id in front of every staging command (`CLOUDFLARE_ACCOUNT_ID=<staging account id> npm run deploy:staging`), or pick `agent-office-staging` when it asks. Picking the wrong account fails: the production account has no `nexus-scrm-staging` project and no database with the staging id.
+Wrangler signed in as the owner sees both accounts. Tell it which one: put the staging account's id in front of every staging command (`CLOUDFLARE_ACCOUNT_ID=<staging account id> npm run deploy:staging`), or pick `staging` when it asks. Picking the wrong account fails: the production account has no `nexus-scrm-staging` project and no database with the staging id.
 ```bash
 npm run deploy:staging        # check, build, apply migrations to nexus-scrm-staging only, deploy the "staging" branch of nexus-scrm-staging
 npm run deploy:jobs:staging   # check, then deploy nexus-jobs-staging (same five-minute timer, staging database)
@@ -308,7 +281,7 @@ npm run db:migrate:staging    # check, then apply migrations to nexus-scrm-stagi
 ```
 
 **One-time setup (run once by the owner, signed in to Wrangler, every command against the staging account)**
-1. **Create the database** in `agent-office-staging` and paste the `database_id` it prints into **both** `wrangler.toml` (`[[env.preview.d1_databases]]`) and `jobs/wrangler.toml` (`[[env.staging.d1_databases]]`), then check and migrate it:
+1. **Create the database** in the `staging` account and paste the `database_id` it prints into **both** `wrangler.toml` (`[[env.preview.d1_databases]]`) and `jobs/wrangler.toml` (`[[env.staging.d1_databases]]`), then check and migrate it:
    ```bash
    CLOUDFLARE_ACCOUNT_ID=<staging account id> npx wrangler d1 create nexus-scrm-staging
    npm run check:staging
@@ -325,7 +298,7 @@ npm run db:migrate:staging    # check, then apply migrations to nexus-scrm-stagi
    It runs `scripts/push-staging-secrets.sh` under Infisical's staging environment. It refuses if a name is missing, or if the account is not the one holding the staging database. It passes each value to Wrangler without printing it, and can be run again after a value changes in Infisical. The site gets `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `COOKIE_SECRET`, `SUPER_ADMIN_EMAILS`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` and `MAILBOX_KEY`; the job gets `MAILBOX_KEY`, `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET`. If the job does not exist yet, Wrangler creates an empty one to hold them until the first deploy.
 4. **Redeploy after a secret changes**, so the site and the job pick it up (step 7).
 5. **Use a different `COOKIE_SECRET` and `MAILBOX_KEY` from production** (for example `openssl rand -base64 48` for each). `COOKIE_SECRET` signs the sign-in cookies, so a separate one means a staging session can never be accepted by production. `MAILBOX_KEY` encrypts the mailbox tokens, so a separate one means tokens stored in staging cannot be read with the production key, and a key leaked from staging does not open production's mailboxes.
-6. **Give staging its address and add the redirect URIs.** In the staging account, add the custom domain `staging.nexus.snilld.in` to `nexus-scrm-staging`; in the `snilld.in` zone, add the CNAME `staging.nexus` ➔ `staging.nexus-scrm-staging.pages.dev` (see [Cloudflare DNS Configuration](#cloudflare-dns-configuration)). In Google Cloud, on the sign-in OAuth client: `https://staging.nexus.snilld.in/auth/callback`. On the Gmail OAuth client: `https://staging.nexus.snilld.in/auth/mail/callback`.
+6. **Give staging its address and add the redirect URIs.** In the staging account, add the custom domain `staging.nexus.snilld.in` to `nexus-scrm-staging`; in the `snilld.in` zone, add the CNAME `staging.nexus` ➔ `staging.nexus-scrm-staging.pages.dev` (see [Cloudflare DNS Configuration](#cloudflare-dns-configuration)). In Google Cloud, on the OAuth client (see [Google sign-in and mailboxes](#google-sign-in-and-mailboxes-one-oauth-client)): `https://staging.nexus.snilld.in/auth/callback` and `https://staging.nexus.snilld.in/auth/mail/callback`.
 7. **Deploy:**
    ```bash
    npm run deploy:staging
@@ -333,26 +306,9 @@ npm run db:migrate:staging    # check, then apply migrations to nexus-scrm-stagi
    ```
 8. **Create the first tenant**, unless the old staging data was copied in (below). A super admin (an address in the staging `SUPER_ADMIN_EMAILS`) signs in at `https://staging.nexus.snilld.in/admin` and creates a test company, then imports test data only.
 
-### Moving staging to its own account
+### How staging moved to its own account (done)
 
-Staging was first set up (11 Dec 2026) as the branch `staging` of the production project, with its database `nexus-scrm-staging` and its job `nexus-jobs-staging` in the production account. To move it, with its data, to `agent-office-staging`, in this order:
-
-1. **Tell testers to stop using** https://staging.nexus-scrm.pages.dev. Anything they change there after the copy is lost.
-2. **Stop the old staging job**, so it cannot send from the old copy while the new one runs. In the production account:
-   ```bash
-   CLOUDFLARE_ACCOUNT_ID=<production account id> npx wrangler delete --config jobs/wrangler.toml --env staging
-   ```
-   This deletes only the Worker `nexus-jobs-staging` there (its code is in this repository). The old database is not touched.
-3. **Do steps 1 and 2 of the one-time setup above**: the new database, migrated, and the Pages project.
-4. **Copy the data.** A dry run first: it checks both accounts and databases and prints each table's row count, nothing else. Then the copy:
-   ```bash
-   npm run staging:move-db -- --from <production account id> --to <staging account id>
-   npm run staging:move-db -- --from <production account id> --to <staging account id> --apply
-   ```
-   It reads only the old staging database (it refuses any other, production's above all) and writes only to the new one, which must have no rows yet. It copies every table, rebuilds lead search, and compares the row counts at the end. D1's own export cannot be used: it does not support databases with a search table.
-5. **Do steps 3 to 7 of the one-time setup.** Keep Infisical's staging `MAILBOX_KEY` as it was (the old staging value), so the copied mailbox keeps working. With a new value, each mailbox shows that it must be connected again.
-6. **Check staging** at https://staging.nexus.snilld.in: sign in, the leads and their search, the campaigns and the mailboxes. Then run the [end-to-end test on staging](docs/OPERATOR_GUIDE.md#end-to-end-test-on-staging).
-7. **Afterwards, clear the old staging out of the production account** (the owner's call, once the new staging is checked): delete the database `nexus-scrm-staging` there (`CLOUDFLARE_ACCOUNT_ID=<production account id> npx wrangler d1 delete nexus-scrm-staging`), the `nexus-scrm` project's preview secrets (`npx wrangler pages secret delete <NAME> --project-name nexus-scrm --env preview`, same account), and the old staging deployments of `nexus-scrm` in the dashboard. Remove the old redirect URIs from both Google OAuth clients.
+On 13 Dec 2026 staging moved from the production account to the `staging` account: the old staging job was deleted, the new database was created and migrated, `npm run staging:move-db` copied the data (dry run first, then `--apply`; it reads only the old staging database and refuses any other), the secrets were copied with `npm run staging:push-secrets` (the same `MAILBOX_KEY`, so the copied mailbox kept working), and the old preview deployments, preview secrets and redirect URIs were removed. The old staging database (`nexus-scrm-staging`, id `2a732d77-…`, in the production account) is kept until about 20 Dec 2026 as a fallback, then deleted by the owner. `scripts/staging-move-db.mjs` stays in the repository for reference; it is not needed again.
 
 ---
 
@@ -363,7 +319,7 @@ Email steps of a campaign can be sent by NEXUS itself, from each person's own Go
 **How it works**
 - In the Queue, the person who owns a lead reads and edits the email, then clicks **Approve and schedule**. Nothing is sent without that click.
 - The server checks the text (plain text, one link at most, no unfilled `{fields}`, none of the words we never promise), adds the opt-out line and postal address, and gives the email the mailbox's next free time: weekdays, 8am to 1pm Eastern, spread across the window.
-- Each mailbox has a daily cap (40 at most). A mailbox starts at 10 a day and grows by 10 each week, counted from its first real send (`mailboxes.first_sent_at`, migration `0009_mail_go_live.sql`). Test sends do not start it, so a mailbox connected weeks before sending went live still starts at 10.
+- Each mailbox has a daily cap (40 at most). A mailbox starts at 10 a day and grows by 10 every seven days (up to its own cap), counted from its first real send (`mailboxes.first_sent_at`, migration `0009_mail_go_live.sql`). Test sends do not start it, so a mailbox connected weeks before sending went live still starts at 10.
 - A scheduled job (`jobs/worker.js`, the `nexus-jobs` Worker) runs every five minutes. It reads replies and bounces first, then sends what is due. Each email is checked again at that moment: do-not-contact, the never-contact list, a paused campaign or a lead that has moved on all cancel it.
 - In production an email goes only if sending was already live when it was approved (`mail_messages.approved_live`, migration `0009_mail_go_live.sql`). An email approved in test mode is recorded as a test send at its time, even after `MAIL_MODE` becomes `"live"`, and **Send now** refuses it. Staging ignores this and keeps its allow-list.
 - A setup fault stops a run of the job before it claims any email: a `MAILBOX_KEY` that reads none of the saved mailbox tokens, `GMAIL_CLIENT_ID` or `GMAIL_CLIENT_SECRET` missing while sending can really happen, or Google refusing those client settings (`invalid_client`). No mailbox and no email is changed, and the run's log line (`"job": "mail"`) says what is wrong in `stopped`. Only Google refusing a mailbox (`invalid_grant`, or 401 from Gmail) disconnects it. If one token alone cannot be read while others can, that mailbox is paused with "NEXUS could not read the saved Google access for this mailbox. Connect it again."
@@ -373,17 +329,17 @@ Email steps of a campaign can be sent by NEXUS itself, from each person's own Go
 - Admins can set an optional **Scanner link** (https only, `{website}` is replaced by the lead's site) in the sending rules; it appears beside **Open their website**.
 
 **One-time setup**
-1. In Google Cloud, in a project owned by the same Google Workspace organisation as the outreach mailboxes, create an OAuth client (type: Web application, user type: Internal) with the redirect URI `https://nexus.snilld.in/auth/mail/callback`, and enable the Gmail API. Internal apps do not need Google's verification for the Gmail scopes.
-2. Set these secrets on the Pages project **and** on the jobs Worker (same values on both):
-   - `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`: the OAuth client above.
+1. Set up the Google OAuth client for mailboxes (see [Google sign-in and mailboxes](#google-sign-in-and-mailboxes-one-oauth-client)).
+2. Set these secrets on the Pages project **and** on the jobs Worker (same values on both). In production, `npm run production:push-secrets` copies all three from Infisical's `prod` environment to both:
+   - `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`: the OAuth client.
    - `MAILBOX_KEY`: a long random string. It encrypts the mailbox tokens in the database; if it is lost, every mailbox must be connected again.
 3. Apply migrations `0006_mail.sql`, `0007_mail_replies.sql`, `0008_mail_findings.sql` and `0009_mail_go_live.sql` (done by `npm run deploy:scrm`).
-4. Deploy the job: `npm run deploy:jobs`. Cron triggers need the Workers Paid plan to have enough run time.
+4. Deploy the job: `npm run deploy:jobs`. Each run is sized to fit the free plan's limit of requests per run (5 sends, a few inbox reads and reply texts).
 5. Each person connects their mailbox from the Queue (**Connect a mailbox**), and an admin enters the business postal address there.
 
 **Replies.** Every reply to a campaign email is kept (table `mail_replies`, migration `0007_mail_replies.sql`) and shown on **Outreach → Replies**, oldest first, to the person whose mailbox received it; admins see everyone's.
 - The job stores a reply as soon as it sees it and fetches its text (`text/plain`, or the HTML part as text, with the quoted original trimmed) within a budget of 10 per run; the rest follow on later runs, showing the Gmail preview meanwhile.
-- `server/mail/triage.js` sorts each reply with plain word rules (no AI): interested, question, not now, not interested, wrong person, asked to stop, other. Anything ambiguous is "other". The rep can change it, and "asked to stop" changes nothing until the rep presses **Never contact again**, which marks the lead do not contact, adds the address to the never-contact list and cancels anything waiting.
+- `server/mail/triage.js` sorts each reply with plain word rules (no AI): interested, question, not now, not interested, wrong person, asked to stop, other. Anything ambiguous is "other". The rep can change it. A reply sorted as "asked to stop" (by the rules or by the rep) puts the lead on hold at once: nothing more can be approved or sent to them in any campaign. The lead is marked do not contact, and the address added to the never-contact list, only when the rep presses **Never contact again**, which also cancels anything waiting.
 - **Send answer** replies at once in the same Gmail conversation from the mailbox that received it. It passes the same word, plain-text and one-link checks, gets no opt-out footer, and is not limited by the sending window or the daily cap. In test mode it is recorded and not sent, and the reply stays open: a test answer does not count as answered, so the real answer can still be sent later. Only a really sent answer closes the reply and locks it.
 - **Remind me on** hides a "not now" reply until a date. Routes: `GET /api/mail/replies` (`?status=handled` for history), `PATCH /api/mail/replies/:id`, `POST /api/mail/replies/:id/answer`, `POST /api/mail/replies/:id/opt-out`.
 - Replies are only collected while `MAIL_MODE` is `"live"` for the jobs Worker, because in test mode nothing is sent for anyone to reply to. **Send answer** runs in the web app, so it also needs `MAIL_MODE = "live"` on the Pages project, set in the root `wrangler.toml` `[vars]` (the same variable makes the Queue stop showing test mode); without it answers are recorded and not sent.
@@ -397,7 +353,7 @@ To go live:
 2. Check the job's secrets: the same `MAILBOX_KEY` as the site, and `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET`. If one is wrong or missing, each run stops and says so in `stopped` in its log line, and changes nothing.
 3. Decide what to do with emails still waiting from test mode. They will not be sent for real: each is recorded as a test send at its time. To send one for real, cancel it in the Queue and approve it again after the switch.
 4. Set `MAIL_MODE = "live"` in both files, run `npm run check:production`, then deploy both: `npm run deploy:scrm` and `npm run deploy:jobs`.
-5. Expect 10 emails a day per mailbox in the first week after each mailbox's first real send, then 20, 30 and 40.
+5. Expect 10 emails a day per mailbox in the first seven days after each mailbox's first real send, then 20, 30 and 40 (or less if a mailbox has a lower daily cap).
 
 ---
 
@@ -427,6 +383,9 @@ Deployment configurations and cloud project identifiers are managed centrally th
 - `CLOUDFLARE_PAGES_PROJECT_SCRM`: `nexus-scrm` (Business project)
 - `CUSTOM_DOMAIN_SCRM`: `nexus.snilld.in`
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `COOKIE_SECRET`, `SUPER_ADMIN_EMAILS`: business app sign-in. They must also be set as Pages secrets on `nexus-scrm` (see [One-time setup](#one-time-setup-for-the-business-app)), because Functions read them at runtime.
+- `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` (today the same values as the sign-in client) and `MAILBOX_KEY`: mailbox sending, copied to the site and the job by `npm run production:push-secrets`.
+
+Cloudflare API tokens for the deploy workflow are kept only in the GitHub environments, not in Infisical: if one is lost, roll it in Cloudflare and paste the new value into GitHub.
 
 Local commands can fetch secrets and execute with:
 ```bash
@@ -450,7 +409,7 @@ It runs `scripts/push-production-secrets.sh` under Infisical's prod environment.
 ## 🛠️ Local Development & Testing
 
 ### Prerequisites
-- Node.js (v18+ recommended)
+- Node.js 20 or later (CI uses 22)
 - Python 3 (for local HTTP server) or any static file server
 
 ### 1. Run Locally
@@ -509,8 +468,12 @@ npm run db:migrate:remote
 # Deploy to both instances simultaneously
 npm run deploy:all
 
-# Deploy with Infisical production secrets injected
+# Deploy the demo (nexus-crm) with Infisical's prod environment loaded (the business app is npm run deploy:scrm)
 npm run deploy:prod
+
+# Copy secrets from Infisical to Cloudflare (the deploy workflow does not set secrets)
+npm run staging:push-secrets      # staging site and job
+npm run production:push-secrets   # production site and job: GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, MAILBOX_KEY
 ```
 
 ---

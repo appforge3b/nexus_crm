@@ -172,7 +172,7 @@
   <li>Invites you to the workspace.</li>
   <li>Assigns leads to you. Only the <strong>owner</strong> of a lead can approve its emails.</li>
   <li>Sets up the campaign and adds leads to it in batches ("waves"). Members can't add leads to a campaign in bulk.</li>
-  <li>Enters the business postal address and the opt-out line that go under every email. Until they do, no email can be approved.</li>
+  <li>Enters the business postal address that goes under every email (the opt-out line has a default they can change). Until the address is entered, no email can be approved.</li>
   <li>Can pause all sending for everyone, and decides when test mode ends.</li>
 </ul>
 
@@ -225,7 +225,7 @@
 
 <div class="box note">
   <strong class="tag">Two different daily numbers</strong>
-  The top line (<span class="msg">… of 50 touches done today</span>) counts all your touches: emails, calls and LinkedIn. Your <strong>mailbox</strong> has its own, smaller limit on emails, shown under the button as <span class="msg">… of 10 used today</span>. A mailbox may send 10 emails a day in the week of its first real send, 20 in the next week, and so on up to 40. Test sends do not count, so a mailbox connected during test mode still starts at 10. When today is full, new approvals simply go on the next working day.
+  The top line (<span class="msg">… of 50 touches done today</span>) counts all your touches: emails, calls and LinkedIn. Your <strong>mailbox</strong> has its own, smaller limit on emails, shown under the button as <span class="msg">… of 10 used today</span>. A mailbox may send 10 emails a day for the first seven days from its first real send, then 20 for the next seven, then 30, then 40 (or less if an admin has set a lower daily cap for that mailbox). Test sends do not count, so a mailbox connected during test mode still starts at 10. When today is full, new approvals simply go on the next working day.
 </div>
 
 <p>Keyboard shortcut: <kbd>Alt</kbd> + <kbd>1</kbd>, <kbd>2</kbd>, … picks the outcome buttons in the order shown.</p>
@@ -362,9 +362,9 @@
 
 <h3>Someone replies: the Replies tab</h3>
 <p>NEXUS reads your outreach inbox every few minutes. When a lead replies, it stops the campaign for that lead, cancels anything still waiting to go to them, marks them <span class="ui">Replied</span>, and puts the reply on <span class="ui">Outreach</span> &rarr; <span class="ui">Replies</span>. The number on the <span class="ui">Replies</span> tab is how many are waiting for you. You see the replies that reached your own mailbox. Admins and owners can see everyone's replies, but only you can answer the ones that reached your mailbox.</p>
-<p>While your mailbox is paused or disconnected, NEXUS does not read it. When you resume it or connect it again, NEXUS reads what came in meanwhile: replies and bounces to the emails you sent in the last 30 days. If it was off for longer, look through your inbox for replies to older emails and log them on the lead yourself.</p>
+<p>While your mailbox is paused or disconnected, NEXUS does not read it. When you resume it or connect it again, NEXUS reads what came in meanwhile: replies and bounces to the emails you sent in the last 30 days. If it was off for longer, look through your inbox for replies to older emails and log them on the lead yourself. After a long gap NEXUS also reads only a limited number of messages in one go, and anything beyond that is not read, so after a long pause check your inbox yourself either way.</p>
 <p>Each reply shows who wrote and from which company, how long it has been <span class="msg">Waiting</span> (highlighted once it is over an hour), a category, the reply itself, and <span class="msg">The email they answered</span> (click to open it). Oldest replies come first. <strong>Aim to answer every reply within the hour.</strong></p>
-<p><strong>Until you sort a reply, that lead is on hold in every campaign.</strong> No email can be approved or sent to them, in any campaign, and they are left out of your Queue. The reply says so. Sorting means choosing its category yourself, answering it, setting a reminder, or pressing <span class="ui">Handled, no answer needed</span>. The category NEXUS guesses does not count, and nor does an answer recorded in test mode. A reply sorted as <span class="ui">Asked to stop</span> keeps the lead on hold for good.</p>
+<p><strong>Until you sort a reply, that lead is on hold in every campaign.</strong> No email can be approved or sent to them, in any campaign, and they are left out of your Queue. The reply says so. Sorting means choosing its category yourself, answering it, setting a reminder, or pressing <span class="ui">Handled, no answer needed</span>. The category NEXUS guesses does not count, and nor does an answer recorded in test mode. A reply sorted as <span class="ui">Asked to stop</span> keeps the lead on hold for good. If NEXUS itself guessed <span class="ui">Asked to stop</span>, the lead is on hold from the start: a reminder does not release them, and answering the reply or marking it handled keeps them on hold for good. If they did not ask to stop, change the category first.</p>
 <p>NEXUS guesses the category from the words in the reply. It can be wrong, so read the reply and change the category in the drop-down if needed. The buttons below change with the category:</p>
 <div class="table-wrap">
 <table>
@@ -394,7 +394,7 @@
   <li>If the request came some other way (a call, your own email), open the lead page, press <span class="ui">Edit</span>, tick <span class="ui">Do not contact</span>, and press <span class="ui">Save</span>. (In the Queue you can also press <span class="ui">Do not contact</span> and confirm.)</li>
   <li>Do not write back to argue or "just check".</li>
 </ol>
-<p>NEXUS never does this by itself: even when it sorts a reply as <span class="ui">Asked to stop</span>, nothing happens until you press the button. A do-not-contact lead leaves every campaign and never appears in a queue again. <strong>This is permanent.</strong> Never untick it yourself; if you think it was a mistake, ask your admin.</p>
+<p>A reply never makes NEXUS mark anyone do not contact. When a reply is sorted as <span class="ui">Asked to stop</span>, the lead is put on hold at once (nothing more can be approved or sent to them), but they are only marked do not contact when you press the button. A do-not-contact lead leaves every campaign and never appears in a queue again. <strong>This is permanent.</strong> Never untick it yourself; if you think it was a mistake, ask your admin.</p>
 
 <h3>An email bounces</h3>
 <p>If an email can't be delivered, NEXUS marks the lead <span class="ui">Bad data</span> and <span class="msg">Do not contact</span>, and notes <span class="msg">email bounced</span> in its history. You don't need to do anything. If a mailbox gets several bounces in a week it pauses itself (see <a href="#s9">section 9</a>).</p>
@@ -516,7 +516,7 @@
   <h3>Never write</h3>
   <p><strong>compliant &middot; certified &middot; guaranteed &middot; lawsuit-proof</strong></p>
   <h3>Sending times</h3>
-  <p>Mon&ndash;Fri, 8am&ndash;1pm US Eastern. Mailbox limit: 10/day in week 1, +10 each week, max 40.</p>
+  <p>Mon&ndash;Fri, 8am&ndash;1pm US Eastern. Mailbox limit: 10/day for the first 7 days from its first real send, +10 every 7 days, max 40 (or its own lower cap).</p>
   <h3>When they&hellip;</h3>
   <ul>
     <li><strong>reply</strong>: NEXUS stops the sequence and puts it on <span class="ui">Replies</span>. Check the category, edit the answer, <span class="ui">Send answer</span>, within the hour.</li>
