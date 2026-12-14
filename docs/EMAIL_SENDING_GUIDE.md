@@ -112,7 +112,7 @@ An email cannot be approved until all of these pass:
 - The lead has a valid email address, is not marked do not contact, and is not on the never-contact list.
 - The lead has no reply waiting to be sorted on the Replies tab, and no reply sorted as **Asked to stop**, in any campaign.
 - The message is at most 6,000 characters, not counting the lines NEXUS adds underneath.
-- An admin has saved the business postal address. The opt-out line has a default wording. An admin can change it; if it is ever saved empty, no email can be approved until it is filled in again. NEXUS adds both under every email.
+- An admin has saved the business postal address. The opt-out line has a default wording: *If you would rather not hear from me, reply "no thanks" and I will not write again.* An admin can change it; if it is ever saved empty, no email can be approved until it is filled in again. NEXUS adds both under every email.
 - The campaign is running, sending is not paused for the workspace, and you have your own connected, active mailbox.
 
 ### What is left to you

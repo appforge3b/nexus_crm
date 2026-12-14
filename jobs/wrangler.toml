@@ -21,7 +21,7 @@ database_id = "ccc3289e-2943-4021-a611-7beb94122321"
 
 # ── Staging ────────────────────────────────────────────────────────────────────────────────────────────
 # nexus-jobs-staging: the same job on the same timer, against the staging database only. It lives in the staging
-# Cloudflare account (agent-office-staging), with the staging database.
+# Cloudflare account (named "staging" in the dashboard), with the staging database.
 # Deploy with `npm run deploy:jobs:staging`. Secrets (set once with
 # `wrangler secret put --config jobs/wrangler.toml --env staging <NAME>`): MAILBOX_KEY, GMAIL_CLIENT_ID,
 # GMAIL_CLIENT_SECRET (the same values as on the staging site, not production's MAILBOX_KEY).

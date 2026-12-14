@@ -28,6 +28,8 @@ Setting up workspaces, moving data from before sign-in, and how the two sites ar
 
 Use the business app for real work. Your workspace is private to your company: nobody outside it can see its records.
 
+A third site, **https://staging.nexus.snilld.in**, is for testing changes before they reach the business app. It holds test data and says **Staging** at the top of every page. Use it only when you are asked to. If you used NEXUS at its earlier address, `scrm.snilld.in`, use **nexus.snilld.in** from now on and sign in once more there.
+
 ### 1.1 Signing In (Business App)
 ![Google sign-in](./screenshots/cloud-signin.png)
 
