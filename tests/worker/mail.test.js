@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:test';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleRequest } from '../../server/app.js';
 import { encryptText } from '../../server/crypto.js';
 import { resetGoogleKeyCache } from '../../server/google.js';
@@ -10,6 +10,16 @@ import { runMailJobs } from '../../server/mail/run.js';
 import { tenantRepo } from '../../server/repo.js';
 import { connectMailbox, mailSettings, saveMailSettings } from '../../server/mail/store.js';
 import { ORIGIN, addMember, call, claimsFor, contact, cookiesFrom, google, json, signIdToken, tenantWithOwner } from './helpers.js';
+
+// Sending times depend on the clock: late in the sending window fewer emails fit today, and on a weekend none do.
+// The whole file runs at one fixed moment, a Monday an hour before the window opens (07:00 in New York), so a
+// result never depends on when the tests run. Only Date is fixed; timers run as usual.
+const FIXED_NOW = new Date('2026-12-14T12:00:00Z');
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(FIXED_NOW);
+});
+afterAll(() => { vi.useRealTimers(); });
 
 beforeEach(() => {
   resetGoogleKeyCache();
@@ -460,14 +470,13 @@ describe('sending an approved email now', () => {
     // One email a day: the first brought forward fills today, so the second must wait for its own day.
     await env.DB.prepare('UPDATE mailboxes SET daily_cap = 1').run();
     const two = (await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2' })).body.message.id;
-    const today = new Date().toISOString().slice(0, 10);
-    const first = (await message(one)).scheduled_for.slice(0, 10) === today ? two : one;
-    const second = first === one ? two : one;
-    expect((await post(rep, `/api/mail/messages/${first}/send-now`)).status).toBe(200);
-    const refused = await post(rep, `/api/mail/messages/${second}/send-now`);
+    // The first email either already holds today's place (approved while the window is open) or takes it now;
+    // either way the second, given a later day, finds no room today.
+    expect((await post(rep, `/api/mail/messages/${one}/send-now`)).status).toBe(200);
+    const refused = await post(rep, `/api/mail/messages/${two}/send-now`);
     expect(refused.body.error).toBe('no_room');
     expect(refused.body.message).toMatch(/used all 1 of today's sends/);
-    expect((await message(second)).status).toBe('scheduled');
+    expect((await message(two)).status).toBe('scheduled');
   });
 
   it('still cancels an email to a lead marked do not contact after it was brought forward', async () => {
