@@ -318,6 +318,6 @@ ${'═'.repeat(60)}
 🎉 SUCCESS! Workspace provisioned and data imported.
    Tenant:     ${TENANT_ID} (${TENANT_NAME})
    Owner:      ${OWNER_EMAIL}
-   Login URL:  https://scrm.snilld.in
+   Login URL:  https://nexus.snilld.in
 ${'═'.repeat(60)}
 `);

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { shortCommit, stampHtml } from '../../scripts/stamp-build.mjs';
+import { markMode, shortCommit, stampHtml } from '../../scripts/stamp-build.mjs';
 import { deploymentProblems } from '../../scripts/check-jobs-deploy.mjs';
 
 const deploy = readFileSync(resolve('.github/workflows/deploy.yml'), 'utf8');
@@ -66,8 +66,8 @@ describe('the deploy workflow (a public repository)', () => {
     const production = job('production');
     expect(production.indexOf('d1 time-travel info nexus-scrm')).toBeGreaterThan(0);
     expect(production.indexOf('d1 time-travel info nexus-scrm')).toBeLessThan(production.indexOf('npm run deploy:scrm'));
-    expect(production).toContain('sh scripts/smoke.sh https://scrm.snilld.in');
-    expect(job('staging')).toContain('sh scripts/smoke.sh https://staging.nexus-scrm-staging.pages.dev');
+    expect(production).toContain('sh scripts/smoke.sh https://nexus.snilld.in');
+    expect(job('staging')).toContain('sh scripts/smoke.sh https://staging.nexus.snilld.in');
     expect(deploy.match(/sh scripts\/deploy-preflight.sh (staging|production)/g)).toEqual(['sh scripts/deploy-preflight.sh staging', 'sh scripts/deploy-preflight.sh production']);
   });
 
@@ -95,6 +95,31 @@ describe('the build stamp', () => {
     expect(stampHtml(source, 'abc1234')).not.toContain('content="dev"');
     expect(stampHtml('<html><head><title>x</title></head></html>', 'abc1234')).toBe('<html><head>\n  <meta name="nexus-build" content="abc1234"><title>x</title></head></html>');
     expect(pkg.scripts.build).toMatch(/&& node scripts\/stamp-build\.mjs$/);
+  });
+
+  it('marks the business build, so the page starts the business app on any address', () => {
+    const source = readFileSync(resolve('index.html'), 'utf8');
+    expect(source).toContain('<meta name="nexus-mode" content="demo">');
+    const business = markMode(source, 'business');
+    expect(business).toContain('<meta name="nexus-mode" content="business">');
+    expect(business).not.toContain('content="demo"');
+    expect(markMode('<html><head><title>x</title></head></html>', 'business')).toBe('<html><head>\n  <meta name="nexus-mode" content="business"><title>x</title></head></html>');
+    expect(() => markMode(source, 'cloud')).toThrow('Unknown mode');
+    // build:scrm marks the page last, after the plain build (which keeps "demo" for the demo site).
+    expect(pkg.scripts['build:scrm']).toMatch(/&& node scripts\/stamp-build\.mjs dist --business$/);
+    expect(pkg.scripts.build).not.toContain('--business');
+    expect(pkg.scripts.deploy).toContain('npm run build &&');
+  });
+
+  it('starts the business app from the page mark, not from the address', () => {
+    const main = readFileSync(resolve('js/main.js'), 'utf8');
+    expect(main).toContain(`document.querySelector('meta[name="nexus-mode"]')`);
+    expect(main).not.toMatch(/hostname/);
+  });
+
+  it('smoke-checks that a deployed site is the business app', () => {
+    const smoke = readFileSync(resolve('scripts/smoke.sh'), 'utf8');
+    expect(smoke).toContain('check "page is the business app" business');
   });
 });
 

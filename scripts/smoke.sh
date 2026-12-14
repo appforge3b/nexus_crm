@@ -2,8 +2,8 @@
 # The checks after every deploy of the NEXUS business app (nexus-scrm), against one address. Reads only, signs in as
 # nobody and needs no secret. Exits 1 if any check fails. .github/workflows/deploy.yml runs it after each deploy.
 #
-#   sh scripts/smoke.sh https://staging.nexus-scrm-staging.pages.dev [expected short commit]
-#   sh scripts/smoke.sh https://scrm.snilld.in 1a2b3c4
+#   sh scripts/smoke.sh https://staging.nexus.snilld.in [expected short commit]
+#   sh scripts/smoke.sh https://nexus.snilld.in 1a2b3c4
 #   sh scripts/smoke.sh http://localhost:8788
 #
 # With an expected commit it waits (up to SMOKE_TRIES x 5 seconds) until the site serves that build, because a new
@@ -46,6 +46,9 @@ fi
 # The app itself.
 check "home page" 200 "$(status "$base/")"
 if curl -sS --max-time 20 "$base/" 2>/dev/null | grep -q '<div id="app"></div>'; then echo "ok    home page is the app"; else echo "FAIL  home page is not the app"; failed=1; fi
+# The business app, not the demo: without this mark the page runs the browser-only demo, with no sign-in.
+mode=$(curl -sS --max-time 20 "$base/" 2>/dev/null | sed -n 's/.*<meta name="nexus-mode" content="\([^"]*\)">.*/\1/p' | head -n 1)
+check "page is the business app" business "${mode:-none}"
 check "version.json" 200 "$(status "$base/version.json")"
 # The API, signed out. 401 (not 500) also shows the database is connected: the server checks that before the session.
 check "signed-out /api/me" 401 "$(status "$base/api/me")"

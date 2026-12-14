@@ -81,7 +81,7 @@ export function renderBootScreen(kind, data = {}) {
         <li>${icon('cloud', 14)}<span>Saved securely and synced across your devices</span></li>
         <li>${icon('bolt', 14)}<span>Keeps working when your signal drops</span></li>
       </ul>`,
-    'Just looking around? <a href="https://crm.snilld.in">Open the demo</a>, no sign-in needed.');
+    'Just looking around? <a href="https://demo.nexus.snilld.in">Open the demo</a>, no sign-in needed.');
   }
   if (kind === 'no-workspace') {
     const { user, superAdmin } = data;

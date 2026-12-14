@@ -7,7 +7,7 @@
     "start": "python3 -m http.server 8765",
     "serve": "python3 -m http.server 8765",
     "build": "rm -rf dist && mkdir -p dist && cp index.html dist/ && cp -r css dist/ && cp -r js dist/ && echo '/* /index.html 200' > dist/_redirects && node scripts/stamp-build.mjs",
-    "build:scrm": "npm run build && echo '{\"version\":1,\"include\":[\"/api/*\",\"/auth/*\"],\"exclude\":[]}' > dist/_routes.json && printf '/admin/ /admin 301\\n/* /index.html 200\\n' > dist/_redirects",
+    "build:scrm": "npm run build && echo '{\"version\":1,\"include\":[\"/api/*\",\"/auth/*\"],\"exclude\":[]}' > dist/_routes.json && printf '/admin/ /admin 301\\n/* /index.html 200\\n' > dist/_redirects && node scripts/stamp-build.mjs dist --business",
     "dev": "npm run build:scrm && wrangler d1 migrations apply nexus-scrm --local && wrangler pages dev --port 8788",
     "deploy": "npm run build && cd dist && npx wrangler pages deploy . --project-name nexus-crm --branch main --commit-dirty=true",
     "deploy:scrm": "npm run check:production && npm run build:scrm && wrangler d1 migrations apply nexus-scrm --remote && wrangler pages deploy --project-name nexus-scrm --branch main --commit-dirty=true",
