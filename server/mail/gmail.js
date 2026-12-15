@@ -6,12 +6,21 @@ export const GMAIL_SCOPES = 'openid email https://www.googleapis.com/auth/gmail.
 export const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 export const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
+/** What a mailbox that must be connected again says, by why Google refused it. */
+export const RECONNECT = 'Google no longer lets NEXUS use this mailbox. Connect it again.';
+export const OTHER_APP = 'This mailbox was connected through a different Google app than the one NEXUS uses now. Connect it again.';
+
 export class GmailError extends Error {
-  constructor(status, message, { revoked = false, clientFault = false } = {}) {
+  constructor(status, message, { revoked = false, clientFault = false, otherApp = false } = {}) {
     super(message);
     this.status = status;
-    /** Google refused this mailbox (invalid_grant, or 401 from Gmail): it must be connected again. */
-    this.revoked = revoked;
+    /**
+     * Google refused this mailbox (invalid_grant, or 401 from Gmail), or its saved access was given to another Google
+     * app (otherApp): it must be connected again.
+     */
+    this.revoked = revoked || otherApp;
+    /** What the mailbox shows its owner. */
+    this.reconnectReason = otherApp ? OTHER_APP : RECONNECT;
     /** Google refused our OAuth client (wrong or unknown GMAIL_CLIENT_ID or GMAIL_CLIENT_SECRET): a setup fault, not the mailbox. */
     this.clientFault = clientFault;
     /** Worth trying again later: Google was busy or asked us to slow down. */
@@ -33,8 +42,11 @@ export async function accessToken(fetchImpl, env, refreshToken) {
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
+    // invalid_client: Google does not accept our client id and secret, so no mailbox can work (a setup fault).
+    // unauthorized_client: Google accepted them, but this mailbox's saved access was given to another app, for example
+    // one NEXUS used before. Only this mailbox is affected; connecting it again fixes it.
     throw new GmailError(response.status, detail.error_description || detail.error || 'Google would not renew access to the mailbox', {
-      revoked: detail.error === 'invalid_grant', clientFault: ['invalid_client', 'unauthorized_client'].includes(detail.error),
+      revoked: detail.error === 'invalid_grant', clientFault: detail.error === 'invalid_client', otherApp: detail.error === 'unauthorized_client',
     });
   }
   return (await response.json()).access_token;

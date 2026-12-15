@@ -379,7 +379,7 @@ async function sendOne(run, message, mailbox) {
       return;
     }
     if (error instanceof GmailError && error.revoked) {
-      await disconnect(run, mailbox, 'Google no longer lets NEXUS use this mailbox. Connect it again.');
+      await disconnect(run, mailbox, error.reconnectReason);
       await finish(run, message, 'scheduled', { attempts: message.attempts - 1 });
     } else if (error instanceof GmailError && error.temporary && message.attempts < MAX_ATTEMPTS) {
       await finish(run, message, 'scheduled', { scheduled_for: iso(new Date(now.getTime() + RETRY_MS)), error: text });
@@ -445,7 +445,7 @@ export async function runMailJobs(env, { fetch: fetchImpl = globalThis.fetch.bin
       await readInbox(run, mailbox);
     } catch (error) {
       if (error instanceof GmailError && error.revoked) {
-        await disconnect(run, mailbox, 'Google no longer lets NEXUS use this mailbox. Connect it again.');
+        await disconnect(run, mailbox, error.reconnectReason);
         mailboxes.delete(mailbox.id);
       }
       run.summary.errors.push(`${mailbox.email}: ${String(error?.message || error).slice(0, 200)}`);

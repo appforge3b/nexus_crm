@@ -268,8 +268,8 @@ export async function answerReply(ctx) {
       }
       if (error instanceof GmailError && error.revoked) {
         await db.prepare("UPDATE mailboxes SET status = 'disconnected', pause_reason = ?2 WHERE id = ?1")
-          .bind(mailbox.id, 'Google no longer lets NEXUS use this mailbox. Connect it again.').run();
-        throw new HttpError(409, 'mailbox_disconnected', 'Google no longer lets NEXUS use this mailbox. Connect it again from the Queue, then send.');
+          .bind(mailbox.id, error.reconnectReason).run();
+        throw new HttpError(409, 'mailbox_disconnected', `${error.reconnectReason.replace(/\.$/, '')} from the Queue, then send.`);
       }
       throw new HttpError(502, 'send_failed', `Gmail did not take the answer: ${String(error?.message || error).slice(0, 200)}. Nothing was sent. Try again.`);
     }

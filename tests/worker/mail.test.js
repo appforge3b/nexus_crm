@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { handleRequest } from '../../server/app.js';
 import { encryptText } from '../../server/crypto.js';
 import { resetGoogleKeyCache } from '../../server/google.js';
-import { GMAIL_API, TOKEN_URL } from '../../server/mail/gmail.js';
+import { GMAIL_API, OTHER_APP, TOKEN_URL } from '../../server/mail/gmail.js';
 import { DEFAULT_WINDOW, capFor, zoned } from '../../server/mail/schedule.js';
 import { mailboxRow } from '../../server/mail/store.js';
 import { runMailJobs } from '../../server/mail/run.js';
@@ -75,6 +75,9 @@ function fakeGmail() {
       // Like Gmail, a listed message says which conversation it is in.
       const withThread = (message) => ({ ...message, threadId: message.threadId || gmail.incoming[message.id]?.threadId });
       if (url === TOKEN_URL) {
+        // Refusals for one saved access only, by its refresh token: { 'refresh-1': 'unauthorized_client' }.
+        const refusedOne = gmail.refusedTokens?.[new URLSearchParams(init.body).get('refresh_token')];
+        if (refusedOne) return Response.json({ error: refusedOne, error_description: 'Unauthorized' }, { status: 401 });
         return gmail.tokenStatus === 200 ? Response.json({ access_token: 'access-1' }) : Response.json({ error: gmail.tokenError || 'invalid_grant' }, { status: gmail.tokenStatus });
       }
       if (url === `${GMAIL_API}/messages/send`) {
@@ -799,6 +802,51 @@ describe('going live', () => {
     expect(summary.stopped).toBeNull();
     expect(await mailboxDb()).toMatchObject({ status: 'disconnected' });
     expect(await message(id)).toMatchObject({ status: 'scheduled', attempts: 0 });
+  });
+
+  it('asks for a reconnect of a mailbox connected through another Google app, and keeps sending from the others', async () => {
+    // After NEXUS moves to a new Google app, a mailbox connected through the old one is refused (unauthorized_client).
+    // That is this mailbox's problem, not the settings: before, it stopped every run, so no mailbox sent anything.
+    const { rep, repId, tenantId } = await workspace();
+    const stuck = (await approve(rep, draft)).body.message.id;
+    await env.DB.prepare(`INSERT INTO mailboxes (id, tenant_id, user_id, email, token_enc, ramp_start, history_id, created_at)
+      VALUES ('mbx2', ?1, ?2, 'puja@second.example', ?3, '2026-01-01', '100', '2026-01-01T00:00:00.000Z')`)
+      .bind(tenantId, repId, await encryptText(env.MAILBOX_KEY, 'refresh-2')).run();
+    await env.DB.prepare("UPDATE mailboxes SET daily_cap = 1 WHERE id = 'mbx1'").run();
+    const other = (await approve(rep, { ...draft, contactId: 'c2' })).body.message;
+    expect(other.mailboxId).toBe('mbx2');
+
+    const gmail = fakeGmail();
+    gmail.refusedTokens = { 'refresh-1': 'unauthorized_client' };
+    const at = [await dueTime(stuck), await dueTime(other.id)].sort().at(-1);
+    const summary = await run(gmail, at);
+    expect(summary.stopped).toBeNull();
+    expect(summary.sent).toBe(1);
+    expect(gmail.sent[0].mime).toContain('To: ravi@bright.example');
+    expect(await mailboxDb()).toMatchObject({ status: 'disconnected', pause_reason: OTHER_APP });
+    expect(await mailboxDb('mbx2')).toMatchObject({ status: 'active' });
+    // The email waits for its mailbox, untouched.
+    expect(await message(stuck)).toMatchObject({ status: 'scheduled', attempts: 0, error: null });
+    const state = await handleRequest(new Request(`${ORIGIN}/api/mail`, { headers: { cookie: rep } }), env).then((r) => r.json());
+    expect(state.mailboxes.find((mailbox) => mailbox.id === 'mbx1').pauseReason).toBe(OTHER_APP);
+
+    // Connected again through the current app, the waiting email goes on the next run.
+    await env.DB.prepare("UPDATE mailboxes SET token_enc = ?1, status = 'active', pause_reason = NULL WHERE id = 'mbx1'")
+      .bind(await encryptText(env.MAILBOX_KEY, 'refresh-3')).run();
+    expect(await run(gmail, at)).toMatchObject({ sent: 1, stopped: null });
+    expect(await message(stuck)).toMatchObject({ status: 'sent' });
+  });
+
+  it('asks for a reconnect when the only mailbox was connected through another Google app', async () => {
+    const { rep } = await workspace();
+    const id = (await approve(rep, draft)).body.message.id;
+    const gmail = fakeGmail();
+    gmail.refusedTokens = { 'refresh-1': 'unauthorized_client' };
+    const summary = await run(gmail, await dueTime(id));
+    expect(summary.stopped).toBeNull();
+    expect(await mailboxDb()).toMatchObject({ status: 'disconnected', pause_reason: OTHER_APP });
+    expect(await message(id)).toMatchObject({ status: 'scheduled', attempts: 0 });
+    expect(gmail.sent).toHaveLength(0);
   });
 
   it('pauses, and does not disconnect, a mailbox whose saved token alone cannot be read', async () => {
