@@ -269,6 +269,15 @@ describe('approving campaign emails in the Queue', () => {
     ]);
   });
 
+  it('links to the Help guides from the menu, in a new tab', async () => {
+    await boot();
+    const link = document.querySelector('[data-sidebar] [data-help-link]');
+    expect(link.getAttribute('href')).toBe('/help/');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.textContent.trim()).toBe('Help');
+    expect(link.querySelector('svg')).not.toBeNull();
+  });
+
   it('lets an admin set the postal address and pause all sending', async () => {
     await boot();
     setValue(document.querySelector('[data-mail-setting="postalAddress"]'), '9 New Rd, Austin, TX');

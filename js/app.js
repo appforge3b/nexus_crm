@@ -192,7 +192,7 @@ export function createApp({
     const ctx = context();
     const focus = captureFocus();
     if (!painted) {
-      root.innerHTML = renderShell();
+      root.innerHTML = renderShell({ help: Boolean(cloud) });
       painted = true;
       if (ANIMATE) {
         root.classList.add('motion');

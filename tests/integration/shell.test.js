@@ -35,6 +35,8 @@ describe('application shell', () => {
     expect(document.querySelector('[data-view="briefing"]')).not.toBeNull();
     expect(document.querySelector('canvas[data-particle-field]')).not.toBeNull();
     expect(sidebar.querySelector('a[href="#/settings"]')).not.toBeNull();
+    // The Help guides describe the business app, so the demo does not link to them.
+    expect(sidebar.querySelector('[data-help-link]')).toBeNull();
   });
 
   it('routes from the sidebar, the bottom nav, and the number keys', () => {

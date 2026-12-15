@@ -133,7 +133,8 @@ const CUSTOMER_LIMIT = 100;
 
 /* ───────────────────────────── Shell ───────────────────────────── */
 
-export function renderShell() {
+/** `help`: show the Help link (the business app only: the guides describe its sending, campaigns and team). */
+export function renderShell({ help = false } = {}) {
   const links = NAV.map(([id, label, href], index) => `
     <a href="${href}" class="nav-link" title="${label}">
       <span class="nav-icon">${icon(id)}</span><span class="nav-label">${label}</span><kbd class="nav-kbd">${index + 1}</kbd>
@@ -148,6 +149,7 @@ export function renderShell() {
         <div class="sidebar-actions">
           <div class="account-slot" data-account></div>
           <a href="#/settings" class="nav-link" title="Settings"><span class="nav-icon">${icon('settings')}</span><span class="nav-label">Settings</span></a>
+          ${help ? `<a href="/help/" class="nav-link" title="Help: guides for sales reps and admins" target="_blank" rel="noopener" data-help-link><span class="nav-icon">${icon('help')}</span><span class="nav-label">Help</span></a>` : ''}
           <button type="button" class="nav-link" data-action="show-help" title="Keyboard shortcuts"><span class="nav-icon">${icon('keyboard')}</span><span class="nav-label">Shortcuts</span><kbd class="nav-kbd">?</kbd></button>
           <button type="button" class="nav-link collapse-btn" aria-label="Collapse sidebar" title="Collapse sidebar"><span class="nav-icon">${icon('collapse')}</span><span class="nav-label">Collapse</span></button>
         </div>
