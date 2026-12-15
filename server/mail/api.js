@@ -6,7 +6,7 @@ import { cookieNames, isSecure } from '../session.js';
 import { GMAIL_SCOPES, TOKEN_URL, mailClient, profile } from './gmail.js';
 import { cleanFindingKinds } from '../../js/findings.js';
 import { BATCH_LIMIT, approvalModeOf } from '../../js/campaigns.js';
-import { isSuppressed, lintEmail, scannerUrlProblem, withFooter } from './lint.js';
+import { cleanSignature, isSuppressed, lintEmail, scannerUrlProblem, signatureProblems, signedProblems, withFooter, withSignature } from './lint.js';
 import { DEFAULT_WINDOW, capFor, nextSlot, zoned } from './schedule.js';
 import {
   HOLDS_SLOT, HOLD_MESSAGES, cancelScheduled, connectMailbox, getMailbox, getMessage, heldContacts, insertMessage, lastSent, leadAndCampaign,
@@ -136,7 +136,7 @@ export async function connectCallback(ctx) {
   return done(id ? 'connected' : 'taken');
 }
 
-/** Pause or resume a mailbox (its owner or an admin), or change its daily cap (admins). */
+/** Pause or resume a mailbox or change its signature (its owner or an admin), or change its daily cap (admins). */
 export async function updateMailbox(ctx) {
   const body = await readJson(ctx.request);
   const mailbox = await getMailbox(ctx.db, ctx.auth.tenantId, ctx.params.id);
@@ -156,6 +156,13 @@ export async function updateMailbox(ctx) {
     if (!Number.isInteger(cap) || cap < 1 || cap > 40) throw new HttpError(400, 'bad_cap', 'The daily cap must be between 1 and 40');
     sets.push('daily_cap = ?');
     values.push(cap);
+  }
+  if (body.signature != null) {
+    if (typeof body.signature !== 'string') throw new HttpError(400, 'bad_signature', 'The signature must be text');
+    const problems = signatureProblems(body.signature);
+    if (problems.length) return json({ error: 'needs_changes', message: 'This signature cannot be saved yet.', problems }, { status: 422 });
+    sets.push('signature = ?');
+    values.push(cleanSignature(body.signature));
   }
   if (sets.length) {
     await ctx.db.prepare(`UPDATE mailboxes SET ${sets.join(', ')} WHERE tenant_id = ? AND id = ?`).bind(...values, ctx.auth.tenantId, mailbox.id).run();
@@ -236,14 +243,17 @@ async function approveOne(ctx, item, shared, { batch = false, onlyDay = null } =
     const inThread = await lastSent(db, { tenantId, contactId: contact.id, campaignId: campaign.id, mailboxId: best.mailbox.id });
     if (inThread) subject = /^re:/i.test(inThread.subject) ? inThread.subject : `Re: ${inThread.subject}`;
   }
-  const problems = lintEmail({ subject, body: text, to, settings });
+  // The mailbox's signature goes in now, so the Queue shows exactly what will go and a later change to the signature
+  // does not change emails already approved. It is checked with the rest: a link in it counts towards the one link.
+  const signed = withSignature(text, best.mailbox.signature);
+  const problems = signedProblems(lintEmail({ subject, body: signed, to, settings }), lintEmail({ subject, body: withSignature(text, ''), to, settings }), best.mailbox);
   if (problems.length) return refused(422, 'needs_changes', 'This email cannot be approved yet.', { problems });
 
   let id;
   try {
     id = await insertMessage(db, {
       tenantId, mailboxId: best.mailbox.id, contactId: contact.id, campaignId: campaign.id, stepIndex: entry.step, to, subject,
-      body: withFooter(text, settings), approvedBy: ctx.auth.user.id, now, scheduledFor: best.slot,
+      body: withFooter(signed, settings), approvedBy: ctx.auth.user.id, now, scheduledFor: best.slot,
       // Whether sending is live now. In production an email approved in test mode is never really sent later.
       approvedLive: mailIsLive(ctx.env),
       // Which site findings the rep kept in the email, for a later look at whether they get more replies. Unknown kinds are dropped.

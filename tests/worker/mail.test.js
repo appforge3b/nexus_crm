@@ -224,6 +224,54 @@ const postWith = (bindings, cookie, path, body) => handleRequest(new Request(`${
 const approve = (cookie, body) => postWith({ MAIL_MODE: 'live' }, cookie, '/api/mail/messages', body);
 const soon = () => new Date(Date.now() + 60_000).toISOString();
 
+describe('a mailbox signature', () => {
+  const SIGN = 'Puja Sharma\nGrowth Lead, Snilld AI';
+  const FOOTER = '--\nIf you would rather not hear from me, reply "no thanks" and I will not write again.\n1 Main St, Austin, TX 78701';
+  const setSignature = (cookie, signature) => call('PATCH', '/api/mail/mailboxes/mbx1', { cookie, body: { signature } }).then(json);
+
+  it('is saved by the mailbox owner or an admin, checked first, and listed with the mailbox', async () => {
+    const { owner, rep } = await workspace();
+    expect((await setSignature(rep, `  ${SIGN}  \r\n`)).body.mailbox.signature).toBe(SIGN);
+    const refused = await setSignature(rep, 'Puja\nhttps://a.example https://b.example');
+    expect(refused.status).toBe(422);
+    expect(refused.body).toMatchObject({ error: 'needs_changes', problems: ['Use one link at most (this has 2).'] });
+    expect((await setSignature(rep, 42)).status).toBe(400);
+    expect((await setSignature(owner, 'Puja Sharma')).body.mailbox.signature).toBe('Puja Sharma');
+    const state = (await json(await call('GET', '/api/mail', { cookie: rep }))).body;
+    expect(state.mailboxes[0]).toMatchObject({ email: 'puja@out.example', signature: 'Puja Sharma' });
+  });
+
+  it('goes under the approved email, above the footer, and a later change leaves approved emails as they were', async () => {
+    const { rep } = await workspace();
+    await setSignature(rep, SIGN);
+    const first = (await post(rep, '/api/mail/messages', draft)).body.message.id;
+    expect((await message(first)).body).toBe(`${draft.body}\n\n${SIGN}\n\n${FOOTER}`);
+    await setSignature(rep, 'Someone else');
+    expect((await message(first)).body).toBe(`${draft.body}\n\n${SIGN}\n\n${FOOTER}`);
+    // {signature} puts it where the rep wants it.
+    const placed = (await post(rep, '/api/mail/messages', { ...draft, contactId: 'c2', body: 'Hi Ravi,\n\n{signature}\n\nP.S. One more idea.' })).body.message.id;
+    expect((await message(placed)).body).toBe(`Hi Ravi,\n\nSomeone else\n\nP.S. One more idea.\n\n${FOOTER}`);
+  });
+
+  it('is checked with the email, and a problem it alone causes says so', async () => {
+    const { rep } = await workspace();
+    await setSignature(rep, 'Puja Sharma\nhttps://snilld.example');
+    const refused = await post(rep, '/api/mail/messages', draft);
+    expect(refused.status).toBe(422);
+    expect(refused.body.problems).toEqual(['Use one link at most (this has 2). This comes from the signature of puja@out.example.']);
+    // Without the link in the email itself it can be approved, with the signature's link.
+    const approved = await post(rep, '/api/mail/messages', { ...draft, body: 'Hi Asha,\n\nOne idea for your site.' });
+    expect(approved.status).toBe(201);
+    expect((await message(approved.body.message.id)).body).toContain('https://snilld.example');
+  });
+
+  it('removes {signature} from an email when the mailbox has none', async () => {
+    const { rep } = await workspace();
+    const id = (await post(rep, '/api/mail/messages', { ...draft, body: 'Hi Asha,\n\nOne idea.\n\n{signature}' })).body.message.id;
+    expect((await message(id)).body).toBe(`Hi Asha,\n\nOne idea.\n\n${FOOTER}`);
+  });
+});
+
 describe('approving a batch of emails', () => {
   const campaign = (approvalMode) => upsert('campaigns', { id: 'camp1', name: '504 wave 1', status: 'active', steps, ...(approvalMode ? { approvalMode } : {}) });
   const stored = () => record('campaigns', 'camp1');

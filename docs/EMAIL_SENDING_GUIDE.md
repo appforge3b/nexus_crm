@@ -45,7 +45,7 @@ Do this before the first email is sent. Without them, most email goes to spam.
 Check the result by sending one email to a Gmail address, opening **Show original**, and confirming SPF, DKIM and DMARC all say **PASS**.
 
 ### Make each mailbox look like a real person
-- A real first and last name, a profile photo, and a short signature.
+- A real first and last name, a profile photo, and a short signature. Gmail does not add its own signature to email NEXUS sends, so each person also saves their signature on their mailbox line in NEXUS (**Add signature**). NEXUS adds it under every email from that mailbox and under answers to replies.
 - Use it by hand for a few days before connecting it: send and receive some ordinary email.
 - One mailbox per person where possible, so replies reach the person who wrote.
 
@@ -106,13 +106,14 @@ Who you send to matters more than what you write.
 An email cannot be approved until all of these pass:
 
 - Plain text only, no HTML.
-- One link at most. (NEXUS has no way to attach a file, so there are never attachments.)
+- One link at most, counting a link in the mailbox's signature. (NEXUS has no way to attach a file, so there are never attachments.)
 - A subject line of one line, 120 characters or fewer.
 - No unfilled fields such as `{firstName}` left in the text.
 - None of the words **compliant**, **certified**, **guaranteed**, **lawsuit-proof**. We never promise those.
 - The lead has a valid email address, is not marked do not contact, and is not on the never-contact list.
 - The lead has no reply waiting to be sorted on the Replies tab, and no reply sorted as **Asked to stop**, in any campaign.
-- The message is at most 6,000 characters, not counting the lines NEXUS adds underneath.
+- The message is at most 6,000 characters with the signature, not counting the opt-out line and postal address.
+- The mailbox's signature passes the same checks. A problem that only the signature causes says so: *This comes from the signature of …*
 - An admin has saved the business postal address. The opt-out line has a default wording: *If you would rather not hear from me, reply "no thanks" and I will not write again.* An admin can change it; if it is ever saved empty, no email can be approved until it is filled in again. NEXUS adds both under every email.
 - The campaign is running, sending is not paused for the workspace, and you have your own connected, active mailbox.
 

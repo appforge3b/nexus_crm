@@ -15,6 +15,10 @@ export const BANNED = [
 ];
 export const MAX_SUBJECT = 120;
 export const MAX_BODY = 6000;
+export const MAX_SIGNATURE = 500;
+export const MAX_SIGNATURE_LINES = 8;
+/** Where a campaign email or an answer wants the mailbox's signature. Without it, the signature goes at the end. */
+export const SIGNATURE_SPOT = '{signature}';
 
 export const defaultMailSettings = () => ({ postalAddress: '', optOutLine: 'If you would rather not hear from me, reply "no thanks" and I will not write again.', paused: false, scannerUrl: '' });
 
@@ -45,6 +49,44 @@ export function cleanMailSettings(value = {}) {
   };
 }
 
+/** A signature as it is saved: plain text, Windows line ends made plain, no blank lines at either end. */
+export function cleanSignature(value) {
+  return String(value ?? '').replace(/\r\n?/g, '\n').split('\n').map((line) => line.trimEnd()).join('\n').trim();
+}
+
+/**
+ * Why a signature cannot be saved, in plain words. An empty list means it can. The same rules as an email: plain text,
+ * none of the words we never use. A link in it counts towards an email's one link, so it may hold one at most.
+ */
+export function signatureProblems(value) {
+  const text = cleanSignature(value);
+  const problems = [];
+  if (text.length > MAX_SIGNATURE) problems.push(`Keep the signature under ${MAX_SIGNATURE} characters.`);
+  if (text.split('\n').length > MAX_SIGNATURE_LINES) problems.push(`Keep the signature to ${MAX_SIGNATURE_LINES} lines or fewer.`);
+  if (/<\/?[a-z][^>]*>/i.test(text)) problems.push('Use plain text only, with no HTML. Images and animations cannot be used.');
+  if (/\{[\w:. -]+\}/.test(text)) problems.push('A signature cannot hold {placeholders}. Write the words out.');
+  for (const [word, pattern] of BANNED) if (pattern.test(text)) problems.push(`Remove the word “${word}”. We never promise that.`);
+  const links = text.match(LINK) || [];
+  if (links.length > 1) problems.push(`Use one link at most (this has ${links.length}).`);
+  return problems;
+}
+
+/**
+ * An email's text with the mailbox's signature: where {signature} is, or else under the text. With no signature,
+ * {signature} is simply taken out.
+ */
+export function withSignature(body, signature) {
+  const text = String(body ?? '').replace(/\r\n?/g, '\n');
+  const sign = cleanSignature(signature);
+  if (text.includes(SIGNATURE_SPOT)) return text.split(SIGNATURE_SPOT).join(sign).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return sign ? `${text.trim()}\n\n${sign}` : text.trim();
+}
+
+/** Problems with the signed email, each one that only the signature causes saying so, so the rep knows where to look. */
+export function signedProblems(withIt, without, mailbox) {
+  return withIt.map((problem) => (without.includes(problem) ? problem : `${problem} This comes from the signature of ${mailbox.email}.`));
+}
+
 /** The lines added under every email: who sent it, where they are, and how to stop hearing from them. */
 export function footer(settings) {
   return [settings.optOutLine, settings.postalAddress].map((line) => String(line ?? '').trim()).filter(Boolean).join('\n');
@@ -67,7 +109,7 @@ export function lintEmail({ subject, body, to, settings = {}, footer: needsFoote
   if (/[\r\n]/.test(String(subject ?? '').trim())) problems.push('The subject must be a single line.');
   if (!String(body ?? '').trim()) problems.push('The message is empty.');
   else if (String(body).length > MAX_BODY) problems.push(needsFooter ? 'The message is too long for a first-contact email.' : 'The answer is too long.');
-  const unfilled = [...new Set(text.match(/\{[\w:. -]+\}/g) || [])];
+  const unfilled = [...new Set(text.match(/\{[\w:. -]+\}/g) || [])].filter((spot) => spot !== SIGNATURE_SPOT);
   if (unfilled.length) problems.push(`Fill in or remove: ${unfilled.join(', ')}.`);
   for (const [word, pattern] of BANNED) if (pattern.test(text)) problems.push(`Remove the word “${word}”. We never promise that.`);
   if (/<\/?[a-z][^>]*>/i.test(String(body ?? ''))) problems.push('Use plain text only, with no HTML.');
