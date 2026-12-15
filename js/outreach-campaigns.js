@@ -6,7 +6,7 @@ import { findingsFor, findingsInBody, hasFindingParagraph, insertFinding, remove
 import { leadRows } from './leads-local.js';
 import { validateCampaign } from './validation.js';
 import { plural } from './view-helpers.js';
-import { isSuppressed, lintEmail } from './mail-lint.js';
+import { isSuppressed, lintEmail, signatureProblems } from './mail-lint.js';
 import { describeSendTo, onSendToList } from './send-to.js';
 
 const OPEN_STATUSES = ['new', 'working', 'replied', 'interested', 'meeting'];
@@ -23,7 +23,7 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
   // checkedKey: the one lead whose site the rep has said they checked today; added: findings put in, per lead, in order.
   const state = { currentKey: null, drafts: {}, subjects: {}, problems: {}, notes: {}, checkedKey: null, added: {}, lastWin: null, waveFor: api ? 'me' : 'anyone', busy: false, error: '' };
   // Sending from NEXUS itself (signed-in workspaces only): the rules, this person's mailbox and the emails waiting to go.
-  const mail = { data: null, loading: false, busy: false, error: '', drafts: {} };
+  const mail = { data: null, loading: false, busy: false, error: '', drafts: {}, signatureFor: null, signatureDraft: '', signatureProblems: [] };
   const PENDING = ['scheduled', 'sending'];
   const MAIL_STALE_MS = 30_000;
 
@@ -344,6 +344,11 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
       settingsDraft: mail.drafts,
       mailboxes: (data?.mailboxes || []).filter((mailbox) => mailbox.mine || cloud.isAdmin()),
       mailbox: myMailbox(),
+      // Whether the mailbox the approval card names has a signature to add under the email.
+      signed: Boolean(myMailbox()?.signature),
+      signatureFor: mail.signatureFor,
+      signatureDraft: mail.signatureDraft,
+      signatureProblems: mail.signatureProblems,
       // The Google account "Open in Gmail" should open in: the person's own connected mailbox, if any.
       gmailAccount: (data?.mailboxes || []).find((mailbox) => mailbox.mine && mailbox.status !== 'disconnected')?.email || '',
       staging: cloud.state.me?.environment === 'staging',
@@ -612,6 +617,31 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
         case 'mail-mailbox':
           mailCall(() => api.patch(`/api/mail/mailboxes/${encodeURIComponent(id)}`, { status: el.dataset.status }));
           return true;
+        case 'mail-signature': {
+          const mailbox = (mail.data?.mailboxes || []).find((entry) => entry.id === id);
+          if (!mailbox) return true;
+          Object.assign(mail, { signatureFor: mailbox.id, signatureDraft: mailbox.signature || '', signatureProblems: [] });
+          render();
+          return true;
+        }
+        case 'mail-signature-cancel':
+          Object.assign(mail, { signatureFor: null, signatureDraft: '', signatureProblems: [] });
+          render();
+          return true;
+        case 'mail-signature-save': {
+          // The server checks it again; this only says what is wrong without a round trip.
+          mail.signatureProblems = signatureProblems(mail.signatureDraft);
+          if (mail.signatureProblems.length) {
+            render();
+            return true;
+          }
+          const signature = mail.signatureDraft;
+          mailCall(() => api.patch(`/api/mail/mailboxes/${encodeURIComponent(id)}`, { signature }), () => {
+            Object.assign(mail, { signatureFor: null, signatureDraft: '', signatureProblems: [] });
+            toast('success', signature.trim() ? 'Signature saved. It goes under the emails you approve from now on.' : 'Signature removed.');
+          });
+          return true;
+        }
         case 'mail-disconnect':
           confirm({
             title: 'Disconnect this mailbox?',
@@ -640,6 +670,10 @@ export function createCampaigns({ store, cloud = null, render, toast, confirm, n
       }
       if (el.hasAttribute('data-queue-subject')) {
         state.subjects[el.dataset.queueSubject] = el.value;
+        return true;
+      }
+      if (el.hasAttribute('data-mail-signature')) {
+        mail.signatureDraft = el.value;
         return true;
       }
       if (el.hasAttribute('data-mail-setting')) {

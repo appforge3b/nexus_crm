@@ -206,7 +206,7 @@ function reachButton(current, mail) {
     : '<p class="muted">Only the person who owns a lead can approve its emails. Assign this lead to yourself first.</p>'}
       <span class="own-email-links">Or send it yourself: <a class="link-btn" data-reach="email" href="${esc(href)}">Open in my mail app</a>
         <a class="link-btn" data-reach="email" data-gmail href="${esc(gmail)}" target="_blank" rel="noopener noreferrer">Open in Gmail</a></span>${ownWarning}
-      <p class="muted small mail-how">Goes from ${esc(mail.mailbox.email)} at its next free time, weekdays 8am to 1pm Eastern (${room}). The opt-out line and postal address are added underneath.${mail.live ? '' : ` ${thisEmailNote(mail)}`}</p>
+      <p class="muted small mail-how">Goes from ${esc(mail.mailbox.email)} at its next free time, weekdays 8am to 1pm Eastern (${room}). ${mail.signed ? 'Its signature, the opt-out line and the postal address are' : 'The opt-out line and postal address are'} added underneath.${mail.live ? '' : ` ${thisEmailNote(mail)}`}</p>
       ${mail.sameInbox ? `<p class="mail-banner warn small" role="status" data-same-inbox>This lead's address reaches the same Google account that sends to it (${esc(mail.mailbox.email)}). The email will arrive, but NEXUS cannot tell a reply in that inbox from its own email, so replies will not show up. To test replies, send from a mailbox different from the inbox that receives the test leads.</p>` : ''}`;
   }
   if (step.channel === 'call') {
@@ -266,9 +266,25 @@ function leadSide(current, tags, now) {
 function mailboxLine(mailbox, mail) {
   const state = mailbox.status === 'active' ? `${number(mailbox.usedToday)} of ${number(mailbox.capToday)} today` : mailbox.pauseReason || (mailbox.status === 'paused' ? 'Paused' : 'Disconnected');
   const toggle = mailbox.status === 'disconnected' ? '' : `<button type="button" class="link-btn" data-action="mail-mailbox" data-id="${esc(mailbox.id)}" data-status="${mailbox.status === 'active' ? 'paused' : 'active'}" ${mail.busy ? 'disabled' : ''}>${mailbox.status === 'active' ? 'Pause' : 'Resume'}</button>`;
+  const signatureButton = `<button type="button" class="link-btn" data-action="mail-signature" data-id="${esc(mailbox.id)}" ${mail.busy ? 'disabled' : ''}>${mailbox.signature ? 'Signature' : 'Add signature'}</button>`;
   return `<li data-mailbox="${esc(mailbox.id)}" data-status="${esc(mailbox.status)}">
     <span><strong>${esc(mailbox.email)}</strong><small class="muted">${esc(state)}</small></span>
-    <span>${toggle}${mailbox.status === 'disconnected' ? '' : `<button type="button" class="link-btn danger" data-action="mail-disconnect" data-id="${esc(mailbox.id)}">Disconnect</button>`}</span>
+    <span>${signatureButton}${toggle}${mailbox.status === 'disconnected' ? '' : `<button type="button" class="link-btn danger" data-action="mail-disconnect" data-id="${esc(mailbox.id)}">Disconnect</button>`}</span>
+  </li>${mail.signatureFor === mailbox.id ? signatureEditor(mailbox, mail) : ''}`;
+}
+
+/** Writing a mailbox's signature: plain text NEXUS adds under every email approved from that mailbox. */
+function signatureEditor(mailbox, mail) {
+  const problems = mail.signatureProblems || [];
+  return `<li class="mail-signature-edit" data-signature-for="${esc(mailbox.id)}">
+    <label class="field"><span>Signature for ${esc(mailbox.email)}</span>
+      <textarea rows="5" data-mail-signature data-field="mailSignature" placeholder="Puja Sharma&#10;Growth Lead, Snilld AI&#10;+1 555 0100">${esc(mail.signatureDraft)}</textarea></label>
+    <p class="muted small">Plain text, up to 8 lines. It goes under every email you approve from this mailbox and under your answers to replies, above the opt-out line. Write {signature} in a campaign email to place it somewhere else. A link here counts towards the one link an email may have. Emails already approved keep the signature they had.</p>
+    ${problems.length ? `<ul class="mail-problems" role="alert">${problems.map((problem) => `<li>${esc(problem)}</li>`).join('')}</ul>` : ''}
+    <div class="mail-admin">
+      <button type="button" class="btn ghost sm" data-action="mail-signature-save" data-id="${esc(mailbox.id)}" ${mail.busy ? 'disabled' : ''}>Save signature</button>
+      <button type="button" class="link-btn" data-action="mail-signature-cancel">Cancel</button>
+    </div>
   </li>`;
 }
 

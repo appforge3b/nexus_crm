@@ -378,6 +378,19 @@ describe('working a reply', () => {
     expect((await answer(rep, reply.id, 'Again', gmail)).body.error).toBe('already_answered');
   });
 
+  it('adds the receiving mailbox signature under an answer, and keeps the rep text alone as the answer', async () => {
+    const { rep, reply, gmail } = await withReply();
+    expect(reply.mailbox.signed).toBe(false);
+    await patch(rep, '/api/mail/mailboxes/mbx1', { signature: 'Puja Sharma\nGrowth Lead' });
+    expect((await get(rep, '/api/mail/replies')).body.replies[0].mailbox.signed).toBe(true);
+    const tested = await answer(rep, reply.id, 'Hi Asha,\n\nTuesday?\n\nBest regards,', gmail, 'dry-run');
+    expect(tested.body.reply.answerBody).toBe('Hi Asha,\n\nTuesday?\n\nBest regards,');
+    await answer(rep, reply.id, 'Hi Asha,\n\nTuesday?\n\nBest regards,', gmail);
+    const { mime } = gmail.sent.at(-1);
+    const text = new TextDecoder().decode(Uint8Array.from(atob(mime.split('\r\n\r\n')[1].replace(/\r\n/g, '')), (c) => c.charCodeAt(0)));
+    expect(text).toBe('Hi Asha,\r\n\r\nTuesday?\r\n\r\nBest regards,\r\n\r\nPuja Sharma\r\nGrowth Lead');
+  });
+
   it('lets only the owner of the receiving mailbox send the answer, though an admin can still sort it', async () => {
     const { owner, rep, reply, gmail } = await withReply();
     const admin = (await get(owner, '/api/mail/replies')).body.replies[0];

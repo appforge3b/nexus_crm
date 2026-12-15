@@ -282,6 +282,37 @@ describe('approving campaign emails in the Queue', () => {
     expect(text('[data-action="mail-pause-all"]')).toBe('Resume all sending');
   });
 
+  it('lets the mailbox owner write a signature, says what is wrong first, and notes it on the approval card', async () => {
+    await boot();
+    server.routes['PATCH /api/mail/mailboxes/mbx1'] = (body) => {
+      mailState = { ...mailState, mailboxes: [{ ...mailState.mailboxes[0], signature: body.signature.trim() }] };
+      return { mailbox: mailState.mailboxes[0] };
+    };
+    expect(text('.mail-how')).toContain('The opt-out line and postal address are added underneath.');
+    expect(text('[data-action="mail-signature"]')).toBe('Add signature');
+    click('[data-action="mail-signature"]');
+    setValue(document.querySelector('[data-mail-signature]'), 'Puja Rao\n<b>Growth</b>');
+    click('[data-action="mail-signature-save"]');
+    await settle();
+    expect(text('[data-signature-for="mbx1"] .mail-problems')).toContain('Use plain text only, with no HTML.');
+    expect(mailState.mailboxes[0].signature).toBeUndefined();
+
+    setValue(document.querySelector('[data-mail-signature]'), 'Puja Rao\nGrowth Lead, Snilld AI');
+    click('[data-action="mail-signature-save"]');
+    await settle();
+    await settle();
+    expect(mailState.mailboxes[0].signature).toBe('Puja Rao\nGrowth Lead, Snilld AI');
+    expect(document.querySelector('[data-mail-signature]')).toBeNull();
+    expect(text('[data-action="mail-signature"]')).toBe('Signature');
+    expect(text('.mail-how')).toContain('Its signature, the opt-out line and the postal address are added underneath.');
+
+    // Opening it again shows the saved text; Cancel closes it without saving.
+    click('[data-action="mail-signature"]');
+    expect(document.querySelector('[data-mail-signature]').value).toBe('Puja Rao\nGrowth Lead, Snilld AI');
+    click('[data-action="mail-signature-cancel"]');
+    expect(document.querySelector('[data-mail-signature]')).toBeNull();
+  });
+
   describe('what we saw on their site', () => {
     const UNLABELLED = 'I noticed 4 fields in the forms on your site have no label, so someone using a screen reader cannot tell what to type in them.';
     const LANG = 'I noticed your pages do not say which language they are written in, so a screen reader may read them aloud with the wrong pronunciation.';

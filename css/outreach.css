@@ -1590,3 +1590,14 @@ th[aria-sort="descending"] .sort-btn {
   max-width: 980px;
   margin-top: 16px;
 }
+
+.mail-list li.mail-signature-edit {
+  display: grid;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.mail-signature-edit textarea {
+  width: 100%;
+  font: inherit;
+}

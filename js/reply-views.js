@@ -33,7 +33,7 @@ function actions(reply, view) {
         ${problems}
         <div class="reply-send">
           <button type="button" class="btn primary" data-action="reply-send" data-id="${id}" ${busy}>${icon('email', 16)}Send answer</button>
-          <span class="muted small">Goes now from ${esc(reply.mailbox.email)}, in the same conversation.${view.live ? '' : ` ${answerNote(view, reply)}`}</span>
+          <span class="muted small">Goes now from ${esc(reply.mailbox.email)}, in the same conversation.${reply.mailbox.signed ? ' Its signature is added underneath.' : ''}${view.live ? '' : ` ${answerNote(view, reply)}`}</span>
         </div>`);
     }
     parts.push(`<button type="button" class="btn ghost" data-action="reply-meeting" data-id="${id}" ${busy}>${icon('calendar', 16)}Meeting booked</button>`);

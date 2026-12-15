@@ -5,7 +5,7 @@ import { tenantRepo } from '../repo.js';
 import { doNotContactPatch } from '../../js/campaigns.js';
 import { parseAddress, replyText } from './body.js';
 import { GmailError, accessToken, buildMime, fullMessage, mailClient, sendMessage } from './gmail.js';
-import { isSuppressed, lintEmail } from './lint.js';
+import { isSuppressed, lintEmail, signedProblems, withSignature } from './lint.js';
 import { cancelScheduled, changeLead, getMailbox, leadAndCampaign, mailSettings, suppressionList } from './store.js';
 import { REPLY_CATEGORIES, triageReply } from './triage.js';
 
@@ -127,7 +127,7 @@ async function viewOf(ctx, id) {
 
 function listQuery(ctx, where, values) {
   return ctx.db.prepare(`SELECT r.*, l.name AS lead_name, l.company_name AS lead_company, l.email AS lead_email, l.do_not_contact AS lead_dnc,
-      m.subject AS original_subject, m.body AS original_body, m.sent_at AS original_sent_at, b.email AS mailbox_email, b.status AS mailbox_status,
+      m.subject AS original_subject, m.body AS original_body, m.sent_at AS original_sent_at, b.email AS mailbox_email, b.status AS mailbox_status, b.signature AS mailbox_signature,
       b.token_enc IS NOT NULL AS mailbox_connected
     FROM mail_replies r
       LEFT JOIN lead_index l ON l.tenant_id = r.tenant_id AND l.contact_id = r.contact_id
@@ -142,7 +142,10 @@ function listItem(row, userId) {
     ...replyRow(row),
     lead: { name: row.lead_name || row.from_name || row.from_email, company: row.lead_company || '', email: row.lead_email || '', doNotContact: Boolean(row.lead_dnc) },
     original: row.original_subject == null ? null : { subject: row.original_subject, body: row.original_body, sentAt: row.original_sent_at },
-    mailbox: { email: row.mailbox_email || '', connected: Boolean(row.mailbox_connected) && row.mailbox_status !== 'disconnected', mine: row.owner_id === userId },
+    mailbox: {
+      email: row.mailbox_email || '', connected: Boolean(row.mailbox_connected) && row.mailbox_status !== 'disconnected', mine: row.owner_id === userId,
+      signed: Boolean(row.mailbox_signature),
+    },
   };
 }
 
@@ -229,7 +232,14 @@ export async function answerReply(ctx) {
   const original = await db.prepare('SELECT subject, rfc_message_id FROM mail_messages WHERE id = ?1').bind(reply.mailMessageId).first();
   const base = reply.subject || original?.subject || '';
   const subject = /^re:/i.test(base) ? base : `Re: ${base}`;
-  const problems = lintEmail({ subject, body: text, to: reply.fromEmail, footer: false });
+  // The mailbox's signature goes under the answer (or where the rep wrote {signature}). What is kept as the answer is the
+  // rep's own text, so a test answer can be sent for real later without a second signature.
+  const signed = withSignature(text, mailbox.signature);
+  const problems = signedProblems(
+    lintEmail({ subject, body: signed, to: reply.fromEmail, footer: false }),
+    lintEmail({ subject, body: withSignature(text, ''), to: reply.fromEmail, footer: false }),
+    mailbox,
+  );
   if (problems.length) return json({ error: 'needs_changes', message: 'This answer cannot be sent yet.', problems }, { status: 422 });
 
   // Live in production; on staging only when the person who wrote in is on the allow-list.
@@ -256,7 +266,7 @@ export async function answerReply(ctx) {
       const user = await db.prepare('SELECT name FROM users WHERE id = ?1').bind(mailbox.userId).first();
       const references = [original?.rfc_message_id, reply.rfcMessageId].filter(Boolean).join(' ');
       const mime = buildMime({
-        from: mailbox.email, fromName: user?.name || '', to: reply.fromEmail, subject, body: text,
+        from: mailbox.email, fromName: user?.name || '', to: reply.fromEmail, subject, body: signed,
         messageId: `<${reply.id}.answer@${mailbox.email.split('@')[1]}>`, inReplyTo: reply.rfcMessageId || original?.rfc_message_id || '', references,
       });
       gmailId = (await sendMessage(ctx.fetch, token, { mime, threadId: reply.threadId })).id || null;

@@ -20,6 +20,7 @@ const rampStartOf = (row) => (row.first_sent_at ? zoned(new Date(row.first_sent_
 export function mailboxRow(row) {
   return row && {
     id: row.id, tenantId: row.tenant_id, userId: row.user_id, email: row.email, dailyCap: row.daily_cap, rampStart: rampStartOf(row),
+    signature: row.signature || '',
     status: row.status, pauseReason: row.pause_reason || '', historyId: row.history_id, lastPolledAt: row.last_polled_at, hasToken: Boolean(row.token_enc),
   };
 }

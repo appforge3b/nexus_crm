@@ -24,9 +24,10 @@ export const ANSWERS = ['interested', 'question', 'other'];
 const STALE_MS = 60_000;
 
 /** A short starting point for an answer. The rep edits it; nothing is sent until they press Send answer. */
-export function suggestedAnswer(category, { leadName = '', myName = '' } = {}) {
+export function suggestedAnswer(category, { leadName = '', myName = '', signed = false } = {}) {
   const hi = fillMessage('Hi {firstName},', { contact: { name: leadName } });
-  const sign = myName ? `Best regards,\n${myName}` : 'Best regards,';
+  // With a mailbox signature the name comes from the signature, added underneath when the answer is sent.
+  const sign = myName && !signed ? `Best regards,\n${myName}` : 'Best regards,';
   if (category === 'interested') {
     return `${hi}\n\nThank you for getting back to me. I would be glad to set up a short call. Which day and time this week suit you (US Eastern)? I will send a calendar invite.\n\n${sign}`;
   }
@@ -120,7 +121,7 @@ export function createReplies({ cloud = null, render, toast, confirm, openDeal, 
   const patch = (id, body) => api.patch(`/api/mail/replies/${encodeURIComponent(id)}`, body);
   // After a test answer the reply stays open with that text, ready to be really sent once sending is live.
   const answerFor = (reply) => (reply.id in state.drafts ? state.drafts[reply.id]
-    : reply.answerStatus === 'dry_run' && reply.answerBody ? reply.answerBody : suggestedAnswer(reply.category, { leadName: reply.lead?.name || reply.fromName, myName: cloud?.firstName?.() || '' }));
+    : reply.answerStatus === 'dry_run' && reply.answerBody ? reply.answerBody : suggestedAnswer(reply.category, { leadName: reply.lead?.name || reply.fromName, myName: cloud?.firstName?.() || '', signed: Boolean(reply.mailbox?.signed) }));
 
   return {
     state,
