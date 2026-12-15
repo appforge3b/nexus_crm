@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 350" width="680" height="350" role="img" aria-labelledby="t d">
+  <title id="t">Your journey as an admin and campaign manager</title>
+  <desc id="d">Three parts. Set up the workspace once: invite the team from Settings, then Team; set the sending rules such as the postal address; import leads on the Import tab. Run a campaign: build it with its steps and audience, release leads in waves a batch at a time, then watch the results and finish it. Look after the team when needed: add a rep by inviting them and giving them leads, move the leads of a rep who leaves, and pause all sending to stop everything.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#5F5E5A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .band { font-size: 15px; font-weight: 600; fill: #2C2C2A; }
+      .admin { fill: #EEEDFE; stroke: #534AB7; stroke-width: 1; }
+      .admin-t { font-size: 15px; font-weight: 600; fill: #3C3489; }
+      .admin-s { font-size: 13px; fill: #534AB7; }
+      .rep { fill: #E1F5EE; stroke: #0F6E56; stroke-width: 1; }
+      .rep-t { font-size: 15px; font-weight: 600; fill: #085041; }
+      .rep-s { font-size: 13px; fill: #0F6E56; }
+      .nexus { fill: #F1EFE8; stroke: #5F5E5A; stroke-width: 1; }
+      .nexus-t { font-size: 15px; font-weight: 600; fill: #444441; }
+      .nexus-s { font-size: 13px; fill: #5F5E5A; }
+      .key { font-size: 13px; fill: #444441; }
+      .arr { stroke: #5F5E5A; stroke-width: 1.5; fill: none; }
+    </style>
+  </defs>
+  <rect width="680" height="350" fill="#ffffff"/>
+  <text class="band" x="40" y="34">1. Set up the workspace (once)</text>
+  <rect class="admin" x="40" y="46" width="180" height="60" rx="8"/>
+  <text class="admin-t" x="130" y="70" text-anchor="middle">Invite the team</text>
+  <text class="admin-s" x="130" y="92" text-anchor="middle">Settings, then Team</text>
+  <rect class="admin" x="250" y="46" width="180" height="60" rx="8"/>
+  <text class="admin-t" x="340" y="70" text-anchor="middle">Sending rules</text>
+  <text class="admin-s" x="340" y="92" text-anchor="middle">Postal address</text>
+  <rect class="admin" x="460" y="46" width="180" height="60" rx="8"/>
+  <text class="admin-t" x="550" y="70" text-anchor="middle">Import leads</text>
+  <text class="admin-s" x="550" y="92" text-anchor="middle">Import tab</text>
+  <line class="arr" x1="222" y1="76" x2="246" y2="76" marker-end="url(#arrow)"/>
+  <line class="arr" x1="432" y1="76" x2="456" y2="76" marker-end="url(#arrow)"/>
+  <text class="band" x="40" y="148">2. Run a campaign (see the next picture)</text>
+  <rect class="admin" x="40" y="160" width="180" height="60" rx="8"/>
+  <text class="admin-t" x="130" y="184" text-anchor="middle">Build it</text>
+  <text class="admin-s" x="130" y="206" text-anchor="middle">Steps and audience</text>
+  <rect class="admin" x="250" y="160" width="180" height="60" rx="8"/>
+  <text class="admin-t" x="340" y="184" text-anchor="middle">Release waves</text>
+  <text class="admin-s" x="340" y="206" text-anchor="middle">A batch at a time</text>
+  <rect class="admin" x="460" y="160" width="180" height="60" rx="8"/>
+  <text class="admin-t" x="550" y="184" text-anchor="middle">Watch and finish</text>
+  <text class="admin-s" x="550" y="206" text-anchor="middle">Results, then Finish</text>
+  <line class="arr" x1="222" y1="190" x2="246" y2="190" marker-end="url(#arrow)"/>
+  <line class="arr" x1="432" y1="190" x2="456" y2="190" marker-end="url(#arrow)"/>
+  <text class="band" x="40" y="262">3. Look after the team (when needed)</text>
+  <rect class="admin" x="40" y="274" width="180" height="60" rx="8"/>
+  <text class="admin-t" x="130" y="298" text-anchor="middle">Add a rep</text>
+  <text class="admin-s" x="130" y="320" text-anchor="middle">Invite, give leads</text>
+  <rect class="admin" x="250" y="274" width="180" height="60" rx="8"/>
+  <text class="admin-t" x="340" y="298" text-anchor="middle">A rep leaves</text>
+  <text class="admin-s" x="340" y="320" text-anchor="middle">Move their leads</text>
+  <rect class="admin" x="460" y="274" width="180" height="60" rx="8"/>
+  <text class="admin-t" x="550" y="298" text-anchor="middle">Stop everything</text>
+  <text class="admin-s" x="550" y="320" text-anchor="middle">Pause all sending</text>
+  <line class="arr" x1="222" y1="304" x2="246" y2="304" marker-end="url(#arrow)"/>
+  <line class="arr" x1="432" y1="304" x2="456" y2="304" marker-end="url(#arrow)"/>
+</svg>

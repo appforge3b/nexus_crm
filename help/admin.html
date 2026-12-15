@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin and campaign manager guide · NEXUS Help</title>
+<link rel="stylesheet" href="/help/help.css">
+</head>
+<body>
+<main>
+<p class="crumb no-print"><a href="/help">NEXUS Help</a></p>
+<h1>Admin and campaign manager guide</h1>
+<p class="lede">For the person who sets up NEXUS, runs the campaigns and looks after the sales reps. You need the Admin or Owner role.</p>
+
+<div class="box note">
+  <strong class="tag">How to read this guide</strong>
+  Words in a grey box, like <span class="ui">Release next wave</span>, are the exact names of buttons and tabs on your screen. Words in <span class="msg">italics</span> are messages NEXUS shows you, word for word. In the pictures, purple boxes are things you do, green boxes are things your reps do, and grey boxes are things NEXUS does.
+</div>
+
+<nav class="toc" aria-label="Contents">
+  <strong>Contents</strong>
+  <ol>
+    <li><a href="#big-picture">The big picture</a></li>
+    <li><a href="#setup">Set up the workspace</a></li>
+    <li><a href="#campaign">Run a campaign, start to finish</a></li>
+    <li><a href="#watch">Watch how it is going</a></li>
+    <li><a href="#team">Look after the team</a></li>
+    <li><a href="#writing">Writing the campaign emails</a></li>
+    <li><a href="#wrong">When something goes wrong</a></li>
+    <li><a href="#cheat">One-page cheat sheet</a></li>
+  </ol>
+</nav>
+
+<h2 id="big-picture">1. The big picture</h2>
+<p>Your work has three parts. You set up the workspace once. You run campaigns. And from time to time you look after the team.</p>
+<figure class="diagram">
+  <img src="/help/diagrams/admin-journey.svg" alt="Your journey as an admin and campaign manager. Set up the workspace once: invite the team from Settings, then Team; set the sending rules such as the postal address; import leads on the Import tab. Run a campaign: build it with its steps and audience, release leads in waves a batch at a time, then watch the results and finish it. Look after the team when needed: add a rep by inviting them and giving them leads, move the leads of a rep who leaves, and pause all sending to stop everything.">
+  <figcaption>Your journey, in three parts.</figcaption>
+</figure>
+<ul>
+  <li>A <strong>campaign</strong> is a plan of touches (emails, calls, LinkedIn messages) that each lead gets, day by day.</li>
+  <li>You decide <strong>who</strong> gets it and <strong>what</strong> they get. Your reps do the touches, one lead at a time, from their Queue.</li>
+  <li>NEXUS never sends an email that a rep has not read and approved.</li>
+</ul>
+
+<h2 id="setup">2. Set up the workspace</h2>
+<p>Do these once, before the first campaign.</p>
+
+<h3>Invite the team</h3>
+<ol class="steps">
+  <li>Open <span class="ui">Settings</span> from the menu.</li>
+  <li>In the <span class="ui">Team</span> panel, type the rep's Google account email.</li>
+  <li>Pick the role <span class="msg">Member</span> for a sales rep.</li>
+  <li>Press <span class="ui">Invite</span>. No email is sent: tell the rep to open NEXUS and sign in with Google using that address.</li>
+  <li>Until they sign in, they are listed under <span class="ui">Waiting to join</span>. <span class="ui">Revoke</span> cancels the invitation.</li>
+</ol>
+<p>Send each new rep the <a href="/help/sales-rep">sales rep guide</a>.</p>
+
+<h3>Set the sending rules</h3>
+<p>No email can be approved until the postal address is saved.</p>
+<ol class="steps">
+  <li>Go to <span class="ui">Outreach</span>, then the <span class="ui">Queue</span> tab, and scroll down to <span class="ui">Sending from NEXUS</span>.</li>
+  <li>Under <span class="ui">Rules for every email</span>, type the business postal address.</li>
+  <li>Check the opt-out line. The ready-made wording is fine.</li>
+  <li>Press <span class="ui">Save rules</span>.</li>
+</ol>
+<p>NEXUS adds both lines under every campaign email.</p>
+
+<h3>Import the leads</h3>
+<ol class="steps">
+  <li>Go to <span class="ui">Outreach</span>, then the <span class="ui">Import</span> tab.</li>
+  <li>Press <span class="ui">Choose a file</span> and pick a .csv or .xlsx file, one lead per row.</li>
+  <li>Check what NEXUS thinks each column is. Fix any it guessed wrong.</li>
+  <li>Press <span class="ui">Review import</span>. Read the counts: new, updated, skipped.</li>
+  <li>Press <span class="ui">Import</span>. Then <span class="ui">View these leads</span> to see them.</li>
+</ol>
+<p>Imported the wrong file? Find it under <span class="ui">Recent imports</span> and press <span class="ui">Undo</span>.</p>
+<p>People who must never be contacted go in <span class="ui">Settings</span>, <span class="ui">Never contact</span>, one email address or domain per line. Imports skip them.</p>
+
+<h2 id="campaign">3. Run a campaign, start to finish</h2>
+<figure class="diagram">
+  <img src="/help/diagrams/admin-campaign.svg" alt="A campaign from start to finish. You import leads on the Import tab, share them out to the reps with Share evenly, and press New campaign to give it a name and audience. You write the steps with Add a step, press Start campaign, then Release next wave. Your reps approve the emails in their Queue. NEXUS sends them between 8am and 1pm US Eastern. Your reps answer replies on the Replies tab. You press Finish when the leads run out.">
+  <figcaption>Purple is you, green is your reps, grey is NEXUS.</figcaption>
+</figure>
+
+<h3>Step 1. Share the leads out</h3>
+<p>Every lead needs an owner. Only the owner can approve its emails. A lead with no owner shows up in everyone's Queue.</p>
+<ol class="steps">
+  <li>Go to <span class="ui">Outreach</span>, then <span class="ui">Leads</span>.</li>
+  <li>Use <span class="ui">Filters</span> to show the leads for this campaign.</li>
+  <li>Tick the box at the top of the list, then <span class="ui">Select all</span> the leads that match.</li>
+  <li>Press <span class="ui">Assign to…</span> and choose <span class="ui">Share evenly</span> to split them across the team, or pick one rep.</li>
+</ol>
+
+<h3>Step 2. Create the campaign</h3>
+<ol class="steps">
+  <li>Go to <span class="ui">Outreach</span>, then <span class="ui">Campaigns</span>, and press <span class="ui">New campaign</span>.</li>
+  <li>Under <span class="ui">Setup</span>, give it a <span class="ui">Name</span> and a <span class="ui">Goal</span>.</li>
+  <li>In <span class="ui">Who it is for</span>, pick all leads, a saved view or a list.</li>
+  <li>In <span class="ui">How emails are approved</span>, keep <span class="ui">One at a time</span>. Choose <span class="ui">In batches</span> only for plain emails that read much the same for everyone.</li>
+</ol>
+
+<h3>Step 3. Write the steps</h3>
+<ol class="steps">
+  <li>Under <span class="ui">Sequence</span>, each step has a day, a kind (email, call or LinkedIn) and the words to use.</li>
+  <li>Press <span class="ui">Add a step</span> for each new touch. Up to 12 steps.</li>
+  <li>Day 1 is the day a lead joins the campaign. A step on Day 4 comes three days later.</li>
+  <li>Read <a href="#writing">section 6</a> before you write the emails.</li>
+</ol>
+
+<h3>Step 4. Start it and release the first wave</h3>
+<p>A wave is a batch of leads added to the campaign together. Releasing in waves keeps each rep's daily Queue manageable.</p>
+<ol class="steps">
+  <li>Press <span class="ui">Start campaign</span>.</li>
+  <li>Under <span class="ui">Waves</span>, set <span class="ui">Leads per wave</span>, for example 50.</li>
+  <li>In <span class="ui">For</span>, choose <span class="ui">Each person's own leads</span>, so each rep gets their own leads.</li>
+  <li>Press <span class="ui">Release next wave</span>. NEXUS adds the best-scored leads not already in the campaign.</li>
+  <li>The leads reach your reps' Queues on the day their first step is due.</li>
+</ol>
+
+<h3>Step 5. Keep it going, then finish</h3>
+<ul>
+  <li>When the Waves panel says <span class="msg">No touches waiting. Release a wave to fill the queue.</span>, press <span class="ui">Release next wave</span> again.</li>
+  <li>Need a break? Press <span class="ui">Pause</span>. Nothing more from this campaign reaches the Queues, and emails already approved for it are <strong>not</strong> sent: they show under <span class="ui">Did not go</span>. <span class="ui">Resume</span> starts it again, and reps approve those leads again.</li>
+  <li>When all the leads have had their touches, press <span class="ui">Finish</span>.</li>
+</ul>
+
+<h2 id="watch">4. Watch how it is going</h2>
+<p>Open the campaign from <span class="ui">Campaigns</span>.</p>
+<ul>
+  <li><span class="ui">Enrolled leads</span>: how many leads are active, waiting to send, finished or stopped, and who is due next. <span class="ui">See all</span> lists them.</li>
+  <li><span class="ui">Results</span>: from enrolled to meeting booked, how each step is doing, and a table per rep.</li>
+  <li><span class="ui">Replies</span> tab: you see every rep's replies. Only the rep whose mailbox got the reply can answer it, so nudge them if replies are waiting.</li>
+</ul>
+
+<h2 id="team">5. Look after the team</h2>
+
+<h3>A new rep joins</h3>
+<ol class="steps">
+  <li>Invite them (<a href="#setup">section 2</a>).</li>
+  <li>Give them leads with <span class="ui">Assign to…</span>.</li>
+  <li>Send them the <a href="/help/sales-rep">sales rep guide</a>. Their first day is in there.</li>
+</ol>
+
+<h3>A rep leaves</h3>
+<figure class="diagram">
+  <img src="/help/diagrams/admin-rep-leaves.svg" alt="When a rep leaves. First disconnect their mailbox in Sending from NEXUS, which cancels the emails still waiting to go from it. Then find their leads on the Leads tab with the Owner filter, select them all and use Assign to to pick the new rep. Then remove them from the team in Settings, then Team. The new rep approves the next steps from their own mailbox.">
+  <figcaption>Move their leads before you remove them.</figcaption>
+</figure>
+<ol class="steps">
+  <li>In <span class="ui">Sending from NEXUS</span>, press <span class="ui">Disconnect</span> on their mailbox. Their emails still waiting to go are cancelled.</li>
+  <li>On <span class="ui">Leads</span>, open <span class="ui">Filters</span> and choose their name under <span class="ui">Owner</span>.</li>
+  <li>Select all those leads, press <span class="ui">Assign to…</span> and pick the new rep.</li>
+  <li>In <span class="ui">Settings</span>, <span class="ui">Team</span>, press the bin icon on their row to remove them.</li>
+</ol>
+<p>The new rep approves the next steps from their own mailbox. Follow-ups then start a new email thread, because they come from a different address.</p>
+
+<h3>Stop all sending at once</h3>
+<p>Something looks wrong and you want everything to stop right now:</p>
+<ol class="steps">
+  <li>Go to <span class="ui">Sending from NEXUS</span>, under the Queue.</li>
+  <li>Press <span class="ui">Pause all sending</span>. Approved emails wait. Nothing is lost.</li>
+  <li>When it is safe, press <span class="ui">Resume all sending</span>.</li>
+</ol>
+
+<h2 id="writing">6. Writing the campaign emails</h2>
+<p>Your reps can only fix small things. Write the emails so they work as they are.</p>
+<ul>
+  <li><strong>Short.</strong> Under about 120 words.</li>
+  <li><strong>One clear ask:</strong> a short call.</li>
+  <li><strong>Plain text,</strong> and one link at most. A link in a rep's signature counts too.</li>
+  <li><strong>Never write</strong> compliant, certified, guaranteed or lawsuit-proof.</li>
+  <li><strong>Use the fill-ins</strong> so each email is personal: {firstName}, {company}, {website}. Use {field:Column name} for other columns from the import.</li>
+  <li><strong>Signatures:</strong> each rep adds their own, and NEXUS puts it at the end. So do not end the email with {myName}, or the rep's name shows twice.</li>
+  <li><strong>Follow-up emails</strong> can leave the subject blank. They then go as a reply in the same email thread.</li>
+</ul>
+
+<h2 id="wrong">7. When something goes wrong</h2>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>You see or hear</th><th>What to do</th></tr></thead>
+  <tbody>
+    <tr><td>Reps say no email can be approved: <span class="msg">An admin must add the business postal address in the sending settings first.</span></td><td>Save the postal address (<a href="#setup">section 2</a>).</td></tr>
+    <tr><td>A rep's Queue is empty: <span class="msg">No campaign is running.</span> or <span class="msg">Nothing to work yet.</span></td><td>Start the campaign, or press <span class="ui">Release next wave</span>.</td></tr>
+    <tr><td>A rep cannot approve: <span class="msg">Only the person who owns this lead can approve its emails.</span></td><td>Give the lead to that rep with <span class="ui">Assign to…</span>.</td></tr>
+    <tr><td>A mailbox says <span class="msg">Paused automatically: … emails bounced</span></td><td>Too many addresses failed. Check that list of leads before you press <span class="ui">Resume</span>.</td></tr>
+    <tr><td>A mailbox says <span class="msg">Connect it again.</span></td><td>Ask that rep to press <span class="ui">Connect another mailbox</span> and sign in to the same mailbox again.</td></tr>
+    <tr><td>Something is going badly wrong</td><td>Press <span class="ui">Pause all sending</span> first. Then find out.</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="cheat-page">
+<h2 id="cheat">8. One-page cheat sheet</h2>
+<p class="no-print">Print this page and keep it next to you. Only this last part needs printing.</p>
+<div class="cheat">
+  <h3>Once</h3>
+  <p><span class="ui">Settings</span> &rarr; <span class="ui">Team</span> &rarr; <span class="ui">Invite</span> &middot; <span class="ui">Rules for every email</span> &rarr; <span class="ui">Save rules</span> &middot; <span class="ui">Import</span> &rarr; <span class="ui">Choose a file</span></p>
+  <h3>Each campaign</h3>
+  <ol>
+    <li><span class="ui">Leads</span>: <span class="ui">Assign to…</span> &rarr; <span class="ui">Share evenly</span></li>
+    <li><span class="ui">Campaigns</span> &rarr; <span class="ui">New campaign</span>: name, audience, <span class="ui">Add a step</span></li>
+    <li><span class="ui">Start campaign</span> &rarr; <span class="ui">Waves</span>: <span class="ui">Each person's own leads</span> &rarr; <span class="ui">Release next wave</span></li>
+    <li>Watch <span class="ui">Results</span>; release more waves when touches run out</li>
+    <li><span class="ui">Finish</span></li>
+  </ol>
+  <h3>A rep leaves</h3>
+  <p><span class="ui">Disconnect</span> their mailbox &rarr; <span class="ui">Owner</span> filter &rarr; <span class="ui">Assign to…</span> new rep &rarr; remove them in <span class="ui">Team</span></p>
+  <h3>Emergency</h3>
+  <p><span class="ui">Pause all sending</span></p>
+  <h3>Never write</h3>
+  <p><strong>compliant &middot; certified &middot; guaranteed &middot; lawsuit-proof</strong></p>
+</div>
+</div>
+</main>
+</body>
+</html>
