@@ -1,0 +1,93 @@
+/* NEXUS Help: plain pages for people who are not technical. Big text, short lines, one idea per block. */
+:root {
+  --bg: #ffffff; --ink: #1d2230; --muted: #5b6375; --line: #dfe3ea; --soft: #f4f6f9;
+  --accent: #0f6e56; --accent-soft: #e1f5ee; --warn: #854f0b; --warn-soft: #faeeda;
+  --stop: #a32d2d; --stop-soft: #fcebeb; --ok: #3b6d11; --ok-soft: #eaf3de;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12151c; --ink: #e7eaf0; --muted: #a3abbb; --line: #2c3240; --soft: #1a1f29;
+    --accent: #5dcaa5; --accent-soft: #10302a; --warn: #f3b955; --warn-soft: #2e2512;
+    --stop: #ff8a80; --stop-soft: #3a1a18; --ok: #97c459; --ok-soft: #1c2a12;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 18px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+main { max-width: 820px; margin: 0 auto; padding: 24px 18px 72px; }
+h1 { font-size: 2rem; line-height: 1.2; margin: .4rem 0 .4rem; }
+h2 { font-size: 1.45rem; margin: 2.8rem 0 .6rem; padding-top: .9rem; border-top: 2px solid var(--line); }
+h3 { font-size: 1.15rem; margin: 1.8rem 0 .4rem; }
+p, li { max-width: 66ch; }
+a { color: var(--accent); }
+ol, ul { padding-left: 1.5rem; }
+li { margin: .45rem 0; }
+.crumb { font-size: .95rem; margin: 0; }
+.lede { color: var(--muted); font-size: 1.1rem; margin-top: 0; }
+
+/* A button or tab name, exactly as it is on screen. */
+.ui {
+  font-weight: 600; background: var(--soft); border: 1px solid var(--line);
+  border-radius: 6px; padding: 0 .35em; white-space: nowrap;
+}
+/* A message the app shows, word for word. */
+.msg { font-style: italic; }
+
+.box { border-radius: 12px; padding: 1rem 1.2rem; margin: 1.3rem 0; background: var(--soft); }
+.box > :first-child { margin-top: 0; }
+.box > :last-child { margin-bottom: 0; }
+.box strong.tag { display: block; margin-bottom: .3rem; }
+.box.note { background: var(--accent-soft); }
+.box.warn { background: var(--warn-soft); }
+.box.stop { background: var(--stop-soft); }
+.box.ok { background: var(--ok-soft); }
+
+nav.toc { background: var(--soft); border-radius: 12px; padding: .9rem 1.2rem; margin: 1.4rem 0; }
+nav.toc ol { margin: .3rem 0; }
+
+/* Pictures: always on a white card, so they read the same in dark mode and print well. */
+figure.diagram { margin: 1.4rem 0; padding: 12px; background: #fff; border: 1px solid var(--line); border-radius: 12px; }
+figure.diagram img { display: block; width: 100%; height: auto; }
+figure.diagram figcaption { color: #5b6375; font-size: .9rem; margin-top: .4rem; }
+
+/* Numbered steps: one action each, with the step number big enough to find again. */
+ol.steps { list-style: none; counter-reset: step; padding-left: 0; }
+ol.steps > li { counter-increment: step; position: relative; padding-left: 2.6rem; margin: .9rem 0; }
+ol.steps > li::before {
+  content: counter(step); position: absolute; left: 0; top: .05rem; width: 1.8rem; height: 1.8rem;
+  border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: .95rem;
+  display: flex; align-items: center; justify-content: center;
+}
+
+table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: 1rem; }
+th, td { text-align: left; vertical-align: top; padding: .6rem .7rem; border-bottom: 1px solid var(--line); }
+th { background: var(--soft); }
+.table-wrap { overflow-x: auto; }
+
+/* The start page: one card per person. */
+.people { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin: 1.4rem 0; padding: 0; list-style: none; }
+.people li { margin: 0; max-width: none; }
+.people a, .people .soon { display: block; height: 100%; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: 12px; text-decoration: none; color: var(--ink); }
+.people a:hover { border-color: var(--accent); }
+.people strong { display: block; font-size: 1.15rem; color: var(--accent); }
+.people .soon strong { color: var(--muted); }
+.people span { color: var(--muted); font-size: .95rem; }
+
+.cheat { border: 2px solid var(--ink); border-radius: 12px; padding: 1rem 1.2rem; }
+.cheat h3 { margin-top: .8rem; }
+
+@media (max-width: 600px) { body { font-size: 17px; } h1 { font-size: 1.7rem; } }
+@media print {
+  :root { --bg: #fff; --ink: #000; --muted: #444; --soft: #f3f3f3; }
+  body { font-size: 12pt; }
+  main { max-width: none; padding: 0; }
+  nav.toc, .no-print { display: none; }
+  h2 { break-after: avoid; }
+  h3 { break-after: avoid; }
+  .box, figure.diagram, table, .cheat, ol.steps > li { break-inside: avoid; }
+  .cheat-page { break-before: page; }
+  a { color: inherit; text-decoration: none; }
+}

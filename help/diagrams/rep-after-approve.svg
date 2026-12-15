@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 560" width="680" height="560" role="img" aria-labelledby="t d">
+  <title id="t">What happens after you press Approve and schedule</title>
+  <desc id="d">Three columns: you, NEXUS and the lead. You press Approve and schedule. NEXUS waits for a free time, Monday to Friday between 8am and 1pm US Eastern. Just before sending it checks again that the lead has not replied and nothing is paused. It then sends the email from your mailbox to the lead. If the lead replies, NEXUS stops the campaign for that lead and puts the reply on your Replies tab. You write your answer and press Send answer, and NEXUS sends it to the lead in the same conversation.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#444441" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .head { font-size: 15px; font-weight: 600; }
+      .you { fill: #E1F5EE; stroke: #0F6E56; stroke-width: 1; }
+      .you-t { fill: #085041; }
+      .nexus { fill: #F1EFE8; stroke: #5F5E5A; stroke-width: 1; }
+      .nexus-t { fill: #444441; }
+      .lead { fill: #FAECE7; stroke: #993C1D; stroke-width: 1; }
+      .lead-t { fill: #712B13; }
+      .life { stroke: #B4B2A9; stroke-width: 1; stroke-dasharray: 4 4; }
+      .msg { font-size: 13px; fill: #2C2C2A; }
+      .note-t { font-size: 13px; font-weight: 600; fill: #444441; }
+      .note-s { font-size: 12px; fill: #5F5E5A; }
+      .arr { stroke: #444441; stroke-width: 1.5; fill: none; }
+    </style>
+  </defs>
+  <rect width="680" height="560" fill="#ffffff"/>
+
+  <rect class="you" x="50" y="24" width="160" height="40" rx="8"/>
+  <text class="head you-t" x="130" y="49" text-anchor="middle">You</text>
+  <rect class="nexus" x="260" y="24" width="160" height="40" rx="8"/>
+  <text class="head nexus-t" x="340" y="49" text-anchor="middle">NEXUS</text>
+  <rect class="lead" x="470" y="24" width="160" height="40" rx="8"/>
+  <text class="head lead-t" x="550" y="49" text-anchor="middle">The lead</text>
+
+  <line class="life" x1="130" y1="64" x2="130" y2="540"/>
+  <line class="life" x1="340" y1="64" x2="340" y2="540"/>
+  <line class="life" x1="550" y1="64" x2="550" y2="540"/>
+
+  <text class="msg" x="235" y="98" text-anchor="middle">Approve and schedule</text>
+  <line class="arr" x1="132" y1="106" x2="336" y2="106" marker-end="url(#arrow)"/>
+
+  <rect class="nexus" x="245" y="124" width="190" height="48" rx="6"/>
+  <text class="note-t" x="340" y="144" text-anchor="middle">Waits for a free time</text>
+  <text class="note-s" x="340" y="162" text-anchor="middle">Mon to Fri, 8am to 1pm ET</text>
+
+  <rect class="nexus" x="245" y="186" width="190" height="48" rx="6"/>
+  <text class="note-t" x="340" y="206" text-anchor="middle">Checks again</text>
+  <text class="note-s" x="340" y="224" text-anchor="middle">Replied? Paused? Opted out?</text>
+
+  <text class="msg" x="445" y="262" text-anchor="middle">Email from your mailbox</text>
+  <line class="arr" x1="342" y1="270" x2="546" y2="270" marker-end="url(#arrow)"/>
+
+  <text class="msg" x="445" y="316" text-anchor="middle">They reply</text>
+  <line class="arr" x1="548" y1="324" x2="344" y2="324" marker-end="url(#arrow)"/>
+
+  <rect class="nexus" x="245" y="342" width="190" height="48" rx="6"/>
+  <text class="note-t" x="340" y="362" text-anchor="middle">Stops the campaign</text>
+  <text class="note-s" x="340" y="380" text-anchor="middle">For this lead only</text>
+
+  <text class="msg" x="235" y="418" text-anchor="middle">Reply on your Replies tab</text>
+  <line class="arr" x1="338" y1="426" x2="134" y2="426" marker-end="url(#arrow)"/>
+
+  <text class="msg" x="235" y="470" text-anchor="middle">Send answer</text>
+  <line class="arr" x1="132" y1="478" x2="336" y2="478" marker-end="url(#arrow)"/>
+
+  <text class="msg" x="445" y="514" text-anchor="middle">Your answer, same thread</text>
+  <line class="arr" x1="342" y1="522" x2="546" y2="522" marker-end="url(#arrow)"/>
+</svg>

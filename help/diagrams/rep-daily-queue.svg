@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 520" width="680" height="520" role="img" aria-labelledby="t d">
+  <title id="t">Working the Queue, one lead at a time</title>
+  <desc id="d">Open Outreach, then the Queue tab. For each lead, look at the kind of step. Email: read it, fix it, press Approve and schedule. Call: call them, then press the button for what happened. LinkedIn: copy the message, send it on LinkedIn, press Sent. The next lead then opens. Repeat while there are leads. When there are none, the Queue says You are done for today, and you check the Waiting to go list.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#5F5E5A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .title { font-size: 15px; font-weight: 600; fill: #085041; }
+      .sub { font-size: 13px; fill: #0F6E56; }
+      .you { fill: #E1F5EE; stroke: #0F6E56; stroke-width: 1; }
+      .ask { fill: #FAEEDA; stroke: #854F0B; stroke-width: 1; }
+      .ask-title { font-size: 15px; font-weight: 600; fill: #633806; }
+      .label { font-size: 13px; font-weight: 600; fill: #633806; }
+      .arr { stroke: #5F5E5A; stroke-width: 1.5; fill: none; }
+    </style>
+  </defs>
+  <rect width="680" height="520" fill="#ffffff"/>
+
+  <rect class="you" x="220" y="30" width="240" height="48" rx="8"/>
+  <text class="title" x="340" y="59" text-anchor="middle">Open Outreach, then Queue</text>
+  <line class="arr" x1="340" y1="80" x2="340" y2="104" marker-end="url(#arrow)"/>
+
+  <rect class="ask" x="220" y="108" width="240" height="48" rx="8"/>
+  <text class="ask-title" x="340" y="137" text-anchor="middle">What kind of step is it?</text>
+
+  <path class="arr" d="M340 158 L340 176 L130 176 L130 196" marker-end="url(#arrow)"/>
+  <path class="arr" d="M340 176 L550 176 L550 196" marker-end="url(#arrow)"/>
+  <line class="arr" x1="340" y1="158" x2="340" y2="196" marker-end="url(#arrow)"/>
+
+  <rect class="you" x="40" y="200" width="180" height="60" rx="8"/>
+  <text class="title" x="130" y="224" text-anchor="middle">Email</text>
+  <text class="sub" x="130" y="246" text-anchor="middle">Read, fix, Approve</text>
+  <rect class="you" x="250" y="200" width="180" height="60" rx="8"/>
+  <text class="title" x="340" y="224" text-anchor="middle">Call</text>
+  <text class="sub" x="340" y="246" text-anchor="middle">Call, then press result</text>
+  <rect class="you" x="460" y="200" width="180" height="60" rx="8"/>
+  <text class="title" x="550" y="224" text-anchor="middle">LinkedIn</text>
+  <text class="sub" x="550" y="246" text-anchor="middle">Copy, send, press Sent</text>
+
+  <path class="arr" d="M130 262 L130 282 L340 282"/>
+  <path class="arr" d="M550 262 L550 282 L340 282"/>
+  <line class="arr" x1="340" y1="262" x2="340" y2="300" marker-end="url(#arrow)"/>
+
+  <rect class="you" x="220" y="304" width="240" height="48" rx="8"/>
+  <text class="title" x="340" y="333" text-anchor="middle">The next lead opens</text>
+  <line class="arr" x1="340" y1="354" x2="340" y2="378" marker-end="url(#arrow)"/>
+
+  <rect class="ask" x="220" y="382" width="240" height="48" rx="8"/>
+  <text class="ask-title" x="340" y="411" text-anchor="middle">Any leads left?</text>
+
+  <path class="arr" d="M462 406 L660 406 L660 132 L464 132" marker-end="url(#arrow)"/>
+  <text class="label" x="474" y="398">Yes</text>
+
+  <line class="arr" x1="340" y1="432" x2="340" y2="456" marker-end="url(#arrow)"/>
+  <text class="label" x="350" y="450">No</text>
+
+  <rect class="you" x="220" y="460" width="240" height="52" rx="8"/>
+  <text class="title" x="340" y="482" text-anchor="middle">Done for today</text>
+  <text class="sub" x="340" y="501" text-anchor="middle">Check the Waiting to go list</text>
+</svg>
