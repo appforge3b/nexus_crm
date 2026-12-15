@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 400" width="680" height="400" role="img" aria-labelledby="t d">
+  <title id="t">What to press when a reply arrives</title>
+  <desc id="d">A reply arrives on the Replies tab. Check its category and change it if NEXUS guessed wrong. Interested or question: edit the suggested answer and press Send answer. Not now: pick a date and press Remind me. Asked to stop: press Never contact again, the same day. Not interested: press Mark not interested. Wrong person: press Mark wrong person.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="#5F5E5A" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .start { fill: #F1EFE8; stroke: #5F5E5A; stroke-width: 1; }
+      .start-t { font-size: 15px; font-weight: 600; fill: #444441; }
+      .start-s { font-size: 13px; fill: #5F5E5A; }
+      .cat { fill: #FAEEDA; stroke: #854F0B; stroke-width: 1; }
+      .cat-t { font-size: 14px; font-weight: 600; fill: #633806; }
+      .you { fill: #E1F5EE; stroke: #0F6E56; stroke-width: 1; }
+      .you-t { font-size: 14px; font-weight: 600; fill: #085041; }
+      .you-s { font-size: 12px; fill: #0F6E56; }
+      .stop { fill: #FCEBEB; stroke: #A32D2D; stroke-width: 1; }
+      .stop-t { font-size: 14px; font-weight: 600; fill: #791F1F; }
+      .stop-s { font-size: 12px; fill: #A32D2D; }
+      .arr { stroke: #5F5E5A; stroke-width: 1.5; fill: none; }
+    </style>
+  </defs>
+  <rect width="680" height="400" fill="#ffffff"/>
+
+  <rect class="start" x="40" y="168" width="170" height="64" rx="8"/>
+  <text class="start-t" x="125" y="194" text-anchor="middle">A reply arrives</text>
+  <text class="start-s" x="125" y="216" text-anchor="middle">Check its category</text>
+
+  <path class="arr" d="M212 200 L232 200 L232 62 L246 62" marker-end="url(#arrow)"/>
+  <path class="arr" d="M232 130 L246 130" marker-end="url(#arrow)"/>
+  <path class="arr" d="M212 200 L246 200" marker-end="url(#arrow)"/>
+  <path class="arr" d="M232 200 L232 338 L246 338" marker-end="url(#arrow)"/>
+  <path class="arr" d="M232 270 L246 270" marker-end="url(#arrow)"/>
+
+  <rect class="cat" x="250" y="40" width="180" height="44" rx="8"/>
+  <text class="cat-t" x="340" y="67" text-anchor="middle">Interested, question</text>
+  <rect class="cat" x="250" y="108" width="180" height="44" rx="8"/>
+  <text class="cat-t" x="340" y="135" text-anchor="middle">Not now</text>
+  <rect class="cat" x="250" y="178" width="180" height="44" rx="8"/>
+  <text class="cat-t" x="340" y="205" text-anchor="middle">Asked to stop</text>
+  <rect class="cat" x="250" y="248" width="180" height="44" rx="8"/>
+  <text class="cat-t" x="340" y="275" text-anchor="middle">Not interested</text>
+  <rect class="cat" x="250" y="316" width="180" height="44" rx="8"/>
+  <text class="cat-t" x="340" y="343" text-anchor="middle">Wrong person</text>
+
+  <line class="arr" x1="432" y1="62" x2="456" y2="62" marker-end="url(#arrow)"/>
+  <line class="arr" x1="432" y1="130" x2="456" y2="130" marker-end="url(#arrow)"/>
+  <line class="arr" x1="432" y1="200" x2="456" y2="200" marker-end="url(#arrow)"/>
+  <line class="arr" x1="432" y1="270" x2="456" y2="270" marker-end="url(#arrow)"/>
+  <line class="arr" x1="432" y1="338" x2="456" y2="338" marker-end="url(#arrow)"/>
+
+  <rect class="you" x="460" y="36" width="180" height="52" rx="8"/>
+  <text class="you-t" x="550" y="57" text-anchor="middle">Send answer</text>
+  <text class="you-s" x="550" y="76" text-anchor="middle">Edit the suggestion first</text>
+  <rect class="you" x="460" y="104" width="180" height="52" rx="8"/>
+  <text class="you-t" x="550" y="125" text-anchor="middle">Remind me</text>
+  <text class="you-s" x="550" y="144" text-anchor="middle">Pick the date first</text>
+  <rect class="stop" x="460" y="174" width="180" height="52" rx="8"/>
+  <text class="stop-t" x="550" y="195" text-anchor="middle">Never contact again</text>
+  <text class="stop-s" x="550" y="214" text-anchor="middle">Same day, for good</text>
+  <rect class="you" x="460" y="244" width="180" height="52" rx="8"/>
+  <text class="you-t" x="550" y="265" text-anchor="middle">Mark not interested</text>
+  <text class="you-s" x="550" y="284" text-anchor="middle">Campaign stops</text>
+  <rect class="you" x="460" y="312" width="180" height="52" rx="8"/>
+  <text class="you-t" x="550" y="333" text-anchor="middle">Mark wrong person</text>
+  <text class="you-s" x="550" y="352" text-anchor="middle">Tell your admin who</text>
+</svg>
