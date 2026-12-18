@@ -44,6 +44,17 @@ export function ftsQuery(text) {
 }
 
 /**
+ * The same query limited to one workspace inside the search table (its `tenant` column), so the search reads only
+ * this workspace's matches. Cloudflare counts every match the search returns as a row read, and the table holds the
+ * leads of every workspace in the database. The words are only looked for in the text columns.
+ */
+export function workspaceFtsQuery(tenantId, text) {
+  const words = ftsQuery(text);
+  if (!words) return '';
+  return `tenant:"${String(tenantId).replace(/"/g, '')}" AND {name company_name email title}: (${words})`;
+}
+
+/**
  * WHERE clause for a lead filter (see js/lead-filter.js). Always scoped to one tenant; values are only ever bound,
  * never interpolated. Lists go in as one JSON parameter each, which keeps the statement under D1's parameter limit.
  */
@@ -57,7 +68,7 @@ export function leadWhere(tenantId, rawFilter, { userId = null } = {}) {
   };
   const list = (values) => JSON.stringify(values);
 
-  const match = ftsQuery(filter.q);
+  const match = workspaceFtsQuery(tenantId, filter.q);
   if (match) add('l.rid IN (SELECT rowid FROM lead_fts WHERE lead_fts MATCH ?)', match);
   for (const tag of filter.tagsAll) add(`${tagged('lead_tags', 'tag_id')} = ?)`, tag);
   if (filter.tagsAny.length) add(`${tagged('lead_tags', 'tag_id')} IN ${inJson})`, list(filter.tagsAny));

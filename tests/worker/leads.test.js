@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { resetGoogleKeyCache } from '../../server/google.js';
-import { ftsQuery, leadOrder, leadWhere } from '../../server/leads.js';
+import { ftsQuery, leadOrder, leadWhere, workspaceFtsQuery } from '../../server/leads.js';
 import { addMember, call, contact, google, json, tenantWithOwner } from './helpers.js';
 
 beforeEach(() => {
@@ -177,6 +177,29 @@ describe('lead index and search', () => {
     expect(ftsQuery('  Bright roof ')).toBe('"bright"* "roof"*');
     expect(ftsQuery('a"b OR (c)')).toBe('"a"* "b"* "or"* "c"*');
     expect(ftsQuery('!!!')).toBe('');
+    expect(workspaceFtsQuery('t_ab"12', 'Bright roof')).toBe('tenant:"t_ab12" AND {name company_name email title}: ("bright"* "roof"*)');
+    expect(workspaceFtsQuery('t_ab12', '!!!')).toBe('');
+  });
+
+  it('searches only this workspace\'s leads, without reading the matches of other workspaces', async () => {
+    const { owner } = await seeded();
+    const other = await tenantWithOwner('Orbit', 'arjun@gmail.com');
+    // The other workspace is full of roofing leads, the word "Orbit" and an email at this workspace's domain.
+    await push(other.owner, Array.from({ length: 300 }, (_, n) => upsert('contacts', contact(`o${n}`, `Orbit Roofing ${n}`, { email: `x${n}@12oaks.example` }))));
+    expect(names(await leads(owner, { q: 'roofing' }))).toEqual(['Bright Roofing (office)']);
+    expect(names(await leads(owner, { q: '12oaks' }))).toEqual(['12 Oaks Dental (office)']);
+    expect((await leads(owner, { q: 'orbit' })).total).toBe(0);
+    expect((await facets(owner, { q: 'roofing' })).total).toBe(1);
+    expect((await leads(other.owner, { q: 'roofing' })).total).toBe(300);
+    // The workspace id is not something a search can match: only the text columns are searched.
+    const tenantId = (await json(await call('GET', '/api/me', { cookie: owner }))).body.tenant.id;
+    expect((await leads(owner, { q: tenantId })).total).toBe(0);
+
+    // Rows read stay near this workspace's size (4 leads), not the 300 matches next door.
+    const where = leadWhere(tenantId, { q: 'roofing' });
+    const counted = await env.DB.prepare(`SELECT COUNT(*) AS n FROM lead_index l WHERE ${where.sql}`).bind(...where.params).all();
+    expect(counted.results[0].n).toBe(1);
+    expect(counted.meta.rows_read).toBeLessThan(20);
   });
 });
 
