@@ -40,7 +40,7 @@ export const PAGE_ROWS = 500;
 export const STATEMENTS_PER_FILE = 50;
 /** Search tables are rebuilt, not copied. Only lead_fts exists; any other one stops the copy. */
 export const REBUILD = {
-  lead_fts: 'INSERT INTO lead_fts (rowid, name, company_name, email, title) SELECT rid, name, company_name, email, title FROM lead_index',
+  lead_fts: 'INSERT INTO lead_fts (rowid, tenant, name, company_name, email, title) SELECT rid, tenant_id, name, company_name, email, title FROM lead_index',
 };
 export const TABLES_SQL = "SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY rowid";
 export const MIGRATIONS_SQL = 'SELECT name FROM d1_migrations';

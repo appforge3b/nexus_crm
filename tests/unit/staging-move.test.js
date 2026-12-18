@@ -49,7 +49,11 @@ function seed(db) {
     record.run(`c${i}`, JSON.stringify({ name: `Name ${i}`, note: 'line1\nline2 "q" \'s', big: i === 7 ? 'x'.repeat(60_000) : null }), i);
     lead.run(i, `c${i}`, `Name ${i}`, `lead${i}@getnext.website`, i % 2 ? 'Orchard Dental' : 'Maple Clinic', i % 7);
   }
-  db.exec('INSERT INTO lead_fts (rowid, name, company_name, email, title) SELECT rid, name, company_name, email, title FROM lead_index');
+  // The search table has carried the workspace since migration 0012; an older database has it without.
+  const withTenant = db.prepare('PRAGMA table_info(lead_fts)').all().some((column) => column.name === 'tenant');
+  db.exec(withTenant
+    ? 'INSERT INTO lead_fts (rowid, tenant, name, company_name, email, title) SELECT rid, tenant_id, name, company_name, email, title FROM lead_index'
+    : 'INSERT INTO lead_fts (rowid, name, company_name, email, title) SELECT rid, name, company_name, email, title FROM lead_index');
 }
 
 const dump = (db, table) => db.prepare(`SELECT * FROM "${table}" ORDER BY ${orderBy(db.prepare(`PRAGMA table_info("${table}")`).all())}`).all();

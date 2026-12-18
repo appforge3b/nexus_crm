@@ -46,8 +46,8 @@ const CONTACT_STATEMENTS = [
        CAST(COALESCE(json_extract(o.value, '$.step'), 0) AS INTEGER), json_extract(o.value, '$.nextDueAt')
      FROM records r, json_each(r.data, '$.outreach') o
      WHERE r.tenant_id = ?1 AND r.collection = 'contacts' AND r.deleted = 0 AND r.id IN ${IDS} AND o.type = 'object'`,
-  `INSERT INTO lead_fts (rowid, name, company_name, email, title)
-     SELECT rid, name, company_name, email, title FROM lead_index WHERE tenant_id = ?1 AND contact_id IN ${IDS}`,
+  `INSERT INTO lead_fts (rowid, tenant, name, company_name, email, title)
+     SELECT rid, tenant_id, name, company_name, email, title FROM lead_index WHERE tenant_id = ?1 AND contact_id IN ${IDS}`,
 ];
 
 const MARK_DIRTY = `UPDATE lead_index SET dirty = 1 WHERE tenant_id = ?1
