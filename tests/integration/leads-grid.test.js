@@ -221,7 +221,8 @@ describe('the leads grid in a cloud workspace', () => {
         queries.push(params);
         const offset = Number(params.offset || 0);
         const limit = Math.min(Number(params.limit), 200);
-        return { rows: all.slice(offset, offset + limit), total: all.length, offset, limit, needsIndex: false };
+        // Like the server: asked with count=0, it leaves the total out.
+        return { rows: all.slice(offset, offset + limit), total: params.count === '0' ? null : all.length, offset, limit, needsIndex: false };
       },
     });
     expect(names()).toHaveLength(100);
@@ -233,7 +234,24 @@ describe('the leads grid in a cloud workspace', () => {
     expect(names()).toHaveLength(250);
     expect(names().at(-1)).toBe('Lead 249');
     expect(document.querySelector('[data-action="lead-more"]')).toBeNull();
-    expect(queries.map((query) => [query.offset || '0', query.limit])).toEqual([['0', '100'], ['100', '100'], ['200', '100']]);
+    expect(queries.map((query) => [query.offset || '0', query.limit, query.count ?? ''])).toEqual([['0', '100', ''], ['100', '100', '0'], ['200', '100', '0']]);
+  });
+
+  it('keeps the filter counts when only the sort changes, and fetches them again for a new filter', async () => {
+    let facetCalls = 0;
+    const server = await boot({
+      'GET /api/leads': () => ({ rows: [lead('c1', 'Lead 1')], total: 1, offset: 0, limit: 100, needsIndex: false }),
+    });
+    server.routes['GET /api/leads/facets'] = () => { facetCalls += 1; return facets; };
+    click('[data-action="lead-sort"][data-sort="name"]');
+    await settle();
+    expect(facetCalls).toBe(0);
+    click('[data-action="lead-toggle-filters"]');
+    await settle();
+    expect(facetCalls).toBe(0);
+    click('[data-action="lead-toggle-touched"][data-id="never"]');
+    await settle();
+    expect(facetCalls).toBe(1);
   });
 
   it('asks for the extra details only while a shown column needs them', async () => {

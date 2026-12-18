@@ -2,6 +2,7 @@ import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { handleRequest } from '../../server/app.js';
 import { resetGoogleKeyCache } from '../../server/google.js';
+import { SCOPE_CHECK_MS, tenantRepo } from '../../server/repo.js';
 import { ORIGIN, addMember, call, contact, google, json, tenantWithOwner } from './helpers.js';
 
 beforeEach(() => {
@@ -118,6 +119,41 @@ describe('working-set sync', () => {
     expect((await pull(owner, `&since=${cursor}&have=full`)).mode).toBe('snapshot');
     expect((await pull(owner, `&since=${cursor}&have=working`)).mode).toBe('delta');
     expect((await pull(owner, `&since=${cursor}`)).mode).toBe('delta');
+  });
+});
+
+describe('how often a workspace\'s size is measured', () => {
+  it('counts the leads once an hour, not on every pull', async () => {
+    const { owner, tenant } = await seeded();
+    const repo = tenantRepo(env.DB, tenant.id);
+    const at = new Date('2026-12-18T10:00:00.000Z');
+    const later = (ms) => new Date(at.getTime() + ms);
+    expect(await repo.syncScope(10, at)).toBe('full');
+    const kept = await env.DB.prepare('SELECT scope_check FROM tenants WHERE id = ?1').bind(tenant.id).first();
+    expect(JSON.parse(kept.scope_check)).toEqual({ threshold: 10, large: false, at: at.toISOString() });
+
+    // The workspace grows past the size: within the hour the kept answer stands, after it the leads are counted again.
+    await push(owner, Array.from({ length: 6 }, (_, n) => upsert('contacts', contact(`more-${n}`, `More ${n}`))));
+    expect(await repo.syncScope(10, later(SCOPE_CHECK_MS - 1))).toBe('full');
+    expect(await repo.syncScope(10, later(SCOPE_CHECK_MS))).toBe('working');
+    // A different size is measured on its own, and a kept answer from the future (a clock fix) is not trusted.
+    expect(await repo.syncScope(100, later(SCOPE_CHECK_MS))).toBe('full');
+    expect(await repo.syncScope(10, at)).toBe('working');
+  });
+
+  it('measures again once a rebuild of the lead tables finishes', async () => {
+    const { owner, tenant } = await seeded();
+    const repo = tenantRepo(env.DB, tenant.id);
+    expect(await repo.syncScope(2)).toBe('working');
+    await env.DB.prepare('UPDATE tenants SET lead_index_ready = 0 WHERE id = ?1').bind(tenant.id).run();
+    expect(await repo.syncScope(2)).toBe('full');
+    let next = null;
+    do {
+      next = (await post(owner, '/api/leads/reindex', { next })).body.next;
+    } while (next);
+    const row = await env.DB.prepare('SELECT scope_check FROM tenants WHERE id = ?1').bind(tenant.id).first();
+    expect(row.scope_check).toBeNull();
+    expect(await repo.syncScope(2)).toBe('working');
   });
 });
 
