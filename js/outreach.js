@@ -80,6 +80,8 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
   let token = 0;
   let localRows = null;
   let localIds = [];
+  // The filter the counts in state.facets were fetched for (remote only); null when they must be fetched again.
+  let facetsPath = null;
   let membersRequested = false;
   let pendingBulk = null;
   const importer = createLeadImport({ store, cloud, render, toast, confirm, navigate, leadHash, now });
@@ -134,7 +136,10 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     try {
       const path = `f=${encode(query.filter)}`;
       const list = () => api.get(`/api/leads?${path}&sort=${query.sort}&dir=${query.dir}&limit=${PAGE}${wantExtras() ? '&extras=1' : ''}`);
-      let [page, facets] = await Promise.all([list(), api.get(`/api/leads/facets?${path}`)]);
+      // The filter counts depend on the filter only: changing the sort or the columns keeps them (each fetch reads every
+      // matching lead on the server).
+      const facetsFetch = facetsPath === path && state.facets ? Promise.resolve(state.facets) : api.get(`/api/leads/facets?${path}`);
+      let [page, facets] = await Promise.all([list(), facetsFetch]);
       if (mine !== token) return;
       if (page.needsIndex) {
         // First visit after the lead tables were added: build them once, then ask again.
@@ -146,6 +151,7 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
       state.rows = page.rows;
       state.total = page.total;
       state.facets = facets;
+      facetsPath = path;
     } catch (error) {
       if (mine !== token) return;
       state.indexing = false;
@@ -171,11 +177,11 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
     state.loadingMore = true;
     render();
     try {
-      const page = await api.get(`/api/leads?f=${encode(query.filter)}&sort=${query.sort}&dir=${query.dir}&offset=${state.rows.length}&limit=${PAGE}${wantExtras() ? '&extras=1' : ''}`);
+      const page = await api.get(`/api/leads?f=${encode(query.filter)}&sort=${query.sort}&dir=${query.dir}&offset=${state.rows.length}&limit=${PAGE}&count=0${wantExtras() ? '&extras=1' : ''}`);
       if (mine === token) {
         const seen = new Set(state.rows.map((row) => row.id));
         state.rows = [...state.rows, ...page.rows.filter((row) => !seen.has(row.id))];
-        state.total = page.total;
+        state.total = page.total ?? state.total;
       }
     } catch (error) {
       toast('error', error?.message || 'More leads could not be loaded');
@@ -270,6 +276,7 @@ export function createOutreach({ store, cloud = null, render, toast, confirm, na
   }
 
   function reload() {
+    facetsPath = null;
     state.key = null;
     render();
   }

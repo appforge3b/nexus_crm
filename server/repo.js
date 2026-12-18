@@ -10,6 +10,19 @@ const CHUNK_BYTES = 900_000;
 
 const iso = (date) => date.toISOString();
 
+/** How long a workspace's "is it large" answer is kept before its leads are counted again. */
+export const SCOPE_CHECK_MS = 60 * 60 * 1000;
+
+function readScopeCheck(text) {
+  try {
+    const value = text ? JSON.parse(text) : null;
+    const at = Date.parse(value?.at);
+    return Number.isFinite(at) && typeof value.large === 'boolean' ? { threshold: value.threshold, large: value.large, at } : null;
+  } catch {
+    return null;
+  }
+}
+
 function membershipRow(row) {
   return { tenantId: row.tenant_id, name: row.name, slug: row.slug, role: row.role };
 }
@@ -299,12 +312,24 @@ export function tenantRepo(db, tenantId) {
      * One page of a snapshot (live rows in primary-key order) or of a delta (rows after `since`, in seq order).
      * `after` is the `next` token from the previous page. Returns the response body as a JSON string.
      */
-    /** 'working' when this workspace is large enough, and its lead index complete, to sync only the leads in play. */
-    async syncScope(threshold = DEFAULT_THRESHOLD) {
-      const row = await db.prepare(`SELECT t.lead_index_ready AS ready,
-        (SELECT COUNT(*) FROM (SELECT 1 FROM lead_index WHERE tenant_id = ?1 LIMIT ?2)) AS n FROM tenants t WHERE t.id = ?1`)
+    /**
+     * 'working' when this workspace is large enough, and its lead index complete, to sync only the leads in play.
+     * Every browser asks on every pull (once a minute per open tab), and counting up to the threshold reads that many
+     * rows each time, which alone used up the database's daily read allowance. So the answer is kept on the tenant
+     * for SCOPE_CHECK_MS and counted again only after that (or for a different threshold).
+     */
+    async syncScope(threshold = DEFAULT_THRESHOLD, now = new Date()) {
+      const row = await db.prepare('SELECT lead_index_ready AS ready, scope_check AS checked FROM tenants WHERE id = ?1').bind(tenantId).first();
+      if (!row?.ready) return 'full';
+      const checked = readScopeCheck(row.checked);
+      const age = checked ? now.getTime() - checked.at : -1;
+      if (checked && checked.threshold === threshold && age >= 0 && age < SCOPE_CHECK_MS) return checked.large ? 'working' : 'full';
+      const count = await db.prepare('SELECT COUNT(*) AS n FROM (SELECT 1 FROM lead_index WHERE tenant_id = ?1 LIMIT ?2)')
         .bind(tenantId, threshold + 1).first();
-      return row?.ready && row.n > threshold ? 'working' : 'full';
+      const large = count.n > threshold;
+      await db.prepare('UPDATE tenants SET scope_check = ?2 WHERE id = ?1')
+        .bind(tenantId, JSON.stringify({ threshold, large, at: iso(now) })).run();
+      return large ? 'working' : 'full';
     },
 
     /** Where the rebuild of the lead tables has got to: a position for reindexPage, or null when none is under way. */
@@ -320,7 +345,7 @@ export function tenantRepo(db, tenantId) {
     /** Records the next position of a rebuild. Reaching the end (null) is what marks the workspace as indexed. */
     async saveIndexProgress(next) {
       if (next) await db.prepare('UPDATE tenants SET lead_index_cursor = ?2 WHERE id = ?1').bind(tenantId, JSON.stringify(next)).run();
-      else await db.prepare('UPDATE tenants SET lead_index_cursor = NULL, lead_index_ready = 1 WHERE id = ?1').bind(tenantId).run();
+      else await db.prepare('UPDATE tenants SET lead_index_cursor = NULL, lead_index_ready = 1, scope_check = NULL WHERE id = ?1').bind(tenantId).run();
     },
 
     async page({ since = null, after = null, limit, scope = 'full' }) {

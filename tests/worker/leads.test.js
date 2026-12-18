@@ -57,6 +57,10 @@ describe('lead index and search', () => {
     const page = await leads(owner, {}, '&sort=name&dir=desc&limit=2&offset=1');
     expect(names(page)).toEqual(['Summit Digital', 'Bright Roofing (office)']);
     expect(page.total).toBe(4);
+    // "Load more" already knows the total, so it can skip the count (which reads every matching lead).
+    const more = await leads(owner, {}, '&sort=name&dir=desc&limit=2&offset=1&count=0');
+    expect(names(more)).toEqual(names(page));
+    expect(more.total).toBeNull();
     expect(names(await leads(owner, {}, '&sort=lastTouch&dir=desc'))[0]).toBe('12 Oaks Dental (office)');
   });
 

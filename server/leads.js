@@ -128,20 +128,24 @@ function leadRow(row) {
   };
 }
 
-/** GET /api/leads?f=<filter JSON>&sort=name&dir=asc&offset=0&limit=100 */
+/**
+ * GET /api/leads?f=<filter JSON>&sort=name&dir=asc&offset=0&limit=100. `count=0` (asked by "Load more", which already
+ * knows the total) leaves out the count, which reads every matching lead; `total` is then null.
+ */
 export async function searchLeads(ctx) {
   const { url, db, auth } = ctx;
   const where = leadWhere(auth.tenantId, readFilter(url), { userId: auth.user.id });
   const order = leadOrder(url.searchParams.get('sort'), url.searchParams.get('dir'));
   const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 100, 1), MAX_LIMIT);
   const offset = Math.max(Number(url.searchParams.get('offset')) || 0, 0);
+  const counted = url.searchParams.get('count') !== '0';
   const [rows, count, indexState] = await db.batch([
     db.prepare(`SELECT l.*,
         (SELECT json_group_array(t.tag_id) FROM lead_tags t WHERE t.tenant_id = l.tenant_id AND t.contact_id = l.contact_id) AS tags,
         (SELECT json_group_array(t.list_id) FROM lead_lists t WHERE t.tenant_id = l.tenant_id AND t.contact_id = l.contact_id) AS lists
       FROM lead_index l WHERE ${where.sql}
       ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...where.params, limit, offset),
-    db.prepare(`SELECT COUNT(*) AS n FROM lead_index l WHERE ${where.sql}`).bind(...where.params),
+    counted ? db.prepare(`SELECT COUNT(*) AS n FROM lead_index l WHERE ${where.sql}`).bind(...where.params) : db.prepare('SELECT NULL AS n'),
     // A workspace that predates the lead tables, or whose rebuild was interrupted, is not marked as indexed.
     // Until it is, what this search returns may be only part of the workspace, so the caller is told to finish it.
     db.prepare(`SELECT t.lead_index_ready AS ready,
@@ -205,30 +209,38 @@ async function addExtras(db, tenantId, page) {
 export async function leadFacets(ctx) {
   const { url, db, auth } = ctx;
   const where = leadWhere(auth.tenantId, readFilter(url), { userId: auth.user.id });
-  const grouped = (column) => db.prepare(`SELECT ${column} AS k, COUNT(*) AS n FROM lead_index l WHERE ${where.sql} GROUP BY ${column}`).bind(...where.params);
   const joined = (table, column) => db.prepare(`SELECT t.${column} AS k, COUNT(*) AS n FROM ${table} t
     JOIN lead_index l ON l.tenant_id = t.tenant_id AND l.contact_id = t.contact_id WHERE ${where.sql} GROUP BY t.${column}`).bind(...where.params);
-  const [totals, owners, leadStatus, status, tags, lists] = await db.batch([
-    db.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(l.touch_count = 0), 0) AS never,
-      COALESCE(SUM(l.do_not_contact), 0) AS dnc, COALESCE(SUM(l.email != ''), 0) AS email,
-      COALESCE(SUM(l.phone != ''), 0) AS phone, COALESCE(SUM(l.linkedin != ''), 0) AS linkedin
-      FROM lead_index l WHERE ${where.sql}`).bind(...where.params),
-    grouped('l.owner_id'),
-    grouped('l.lead_status'),
-    grouped('l.status'),
+  // One pass over the matching leads gives the totals and the owner and status breakdowns (grouped by all three, a
+  // few dozen groups at most), instead of a pass for each: the database is billed for every row each pass reads.
+  const [groups, tags, lists] = await db.batch([
+    db.prepare(`SELECT l.owner_id AS owner, l.lead_status AS lead_status, l.status AS status, COUNT(*) AS total,
+      COALESCE(SUM(l.touch_count = 0), 0) AS never, COALESCE(SUM(l.do_not_contact), 0) AS dnc,
+      COALESCE(SUM(l.email != ''), 0) AS email, COALESCE(SUM(l.phone != ''), 0) AS phone, COALESCE(SUM(l.linkedin != ''), 0) AS linkedin
+      FROM lead_index l WHERE ${where.sql} GROUP BY l.owner_id, l.lead_status, l.status`).bind(...where.params),
     joined('lead_tags', 'tag_id'),
     joined('lead_lists', 'list_id'),
   ]);
   const counts = (result, blank = null) => Object.fromEntries(result.results.map((row) => [row.k ?? blank, row.n]));
-  const t = totals.results[0];
+  const t = { total: 0, never: 0, dnc: 0, email: 0, phone: 0, linkedin: 0 };
+  const owners = {};
+  const leadStatus = {};
+  const status = {};
+  const add = (into, key, n) => { into[key] = (into[key] || 0) + n; };
+  for (const row of groups.results) {
+    for (const field of Object.keys(t)) t[field] += row[field];
+    add(owners, row.owner ?? 'none', row.total);
+    add(leadStatus, row.lead_status, row.total);
+    add(status, row.status, row.total);
+  }
   return json({
     total: t.total,
     neverTouched: t.never,
     doNotContact: t.dnc,
     has: { email: t.email, phone: t.phone, linkedin: t.linkedin },
-    owners: counts(owners, 'none'),
-    leadStatus: counts(leadStatus),
-    status: counts(status),
+    owners,
+    leadStatus,
+    status,
     tags: counts(tags),
     lists: counts(lists),
   });

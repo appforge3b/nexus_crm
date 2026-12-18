@@ -198,7 +198,7 @@ export async function pull(ctx) {
     // `scope=auto` lets a large workspace send only the leads in play (server/working-set.js). A browser whose cache
     // was built under the other scope (`have`) starts again from a snapshot, as one whose cursor is ahead does.
     const scope = ctx.url.searchParams.get('scope') === 'auto'
-      ? await repo.syncScope(Number(ctx.env.WORKING_SET_MIN) || undefined)
+      ? await repo.syncScope(Number(ctx.env.WORKING_SET_MIN) || undefined, ctx.now)
       : 'full';
     const have = ctx.url.searchParams.get('have');
     const restart = since != null && (since > (await repo.cursor()) || (have != null && have !== '' && have !== scope));
